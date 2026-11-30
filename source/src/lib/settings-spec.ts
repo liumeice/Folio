@@ -93,6 +93,14 @@ export const ITEMS: readonly SettingItem[] = [
     get: (s) => s.language,
     set: (_s, v) => ({ language: v as Settings["language"] }),
   },
+  {
+    // 阅读窗就地编辑铅笔显隐（需求 2026-11-30）：只控悬停铅笔；右键「编辑此处」不受影响
+    key: "showEditPencil", group: "appearance", labelKey: "settings.item.showEditPencil.label",
+    hintKey: "settings.item.showEditPencil.hint",
+    control: { kind: "switch" },
+    get: (s) => s.showEditPencil,
+    set: (_s, v) => ({ showEditPencil: v === true }),
+  },
   // 侧栏宽度不列设置行：它由分隔条拖拽决定（Splitter + settings.sideWidth 持久化），
   // 再放一个 stepper 只会与拖拽各说一套、且改起来反而费劲。
   {

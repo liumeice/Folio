@@ -218,7 +218,10 @@ test("GitHub 扩展·脚注：首引编号/定义内嵌 Markdown/未定义回落
   assert.ok(h.includes("<strong>不先</strong>"), "定义内 Markdown 生效");
   assert.ok(h.includes("[^没]"), "无定义标签回落字面文本");
   const sec = h.slice(h.indexOf('class="footnotes"'));
-  assert.ok(sec.includes('<li id="fn-1">') && sec.indexOf("后定义") < sec.indexOf("先定义"), "汇总节按编号排序");
+  assert.ok(sec.includes('<li id="fn-1"') && sec.indexOf("后定义") < sec.indexOf("先定义"), "汇总节按编号排序");
+  // 汇总节行锚（2026-11-30 需求）：li 带定义首行绝对行号，供阅读窗铅笔定位；体内段落同基准
+  assert.ok(/<li id="fn-1" data-line-start="6" data-line-end="6">/.test(sec), "fn-1（[^b] 定义）行锚=源第 7 行");
+  assert.ok(/<li id="fn-2" data-line-start="4" data-line-end="5">/.test(sec), "fn-2（[^a] 定义跨两行）行锚=4..5");
   assert.ok(sec.includes('href="#fnref-2"'), "回跳链接");
   assert.equal((h.match(/data-task/g) ?? []).length, 1, "真任务 data-task 单枚");
   // 定义块含真任务：占位打在定义位置，DOM 文档序 ↔ Rust 计数一致

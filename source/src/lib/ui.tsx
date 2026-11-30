@@ -390,6 +390,8 @@ export interface EditorBridge {
   jumpToLine(line: number): void;
   /** 跳到整数源码行（0 起）行首：阅读窗就地编辑 / 快速定位用 */
   jumpToLineStart(line: number): void;
+  /** 光标落到该行行首但不顶贴：可见即零滚动（就地编辑视口同步口径） */
+  focusLineStart(line: number): void;
   topLine(): number | null;
   /** 编辑器实时正文（P1-3）：保存/搜索按需取一次，不再每次按键复制整篇 */
   docText(): string;
@@ -466,6 +468,12 @@ export function setEditorTouched(v: boolean) { editorTouched = v; }
 export function getEditorTouched(): boolean { return editorTouched; }
 export function takePendingEditorJump(): number | null {
   const v = pendingEditorJump; pendingEditorJump = null; return v;
+}
+/** 阅读窗就地编辑的"光标落点行"（0 起）：视口照常按阅读顶行同步，挂载后把光标补到该行行首 */
+let pendingEditorCursor: number | null = null;
+export function setPendingEditorCursor(line: number | null) { pendingEditorCursor = line; }
+export function takePendingEditorCursor(): number | null {
+  const v = pendingEditorCursor; pendingEditorCursor = null; return v;
 }
 
 /* 逐块锚点补偿与排版落定标记在 lib/nav.ts（渲染模块只依赖 nav，不经 ui.tsx——ui 含 solid 信号，

@@ -285,6 +285,7 @@ function sanitizeSettings(raw: unknown): Settings | null {
     tableDensity: en(o.tableDensity, ["compact", "standard", "loose"] as const, D.tableDensity),
     restoreOnLaunch: typeof o.restoreOnLaunch === "boolean" ? o.restoreOnLaunch : D.restoreOnLaunch,
     softBreakBr: typeof o.softBreakBr === "boolean" ? o.softBreakBr : D.softBreakBr,
+    showEditPencil: typeof o.showEditPencil === "boolean" ? o.showEditPencil : D.showEditPencil,
     language: en(o.language, ["auto", "zh-CN", "en-US"] as const, D.language),
   };
 }

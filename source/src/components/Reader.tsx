@@ -61,7 +61,7 @@ export default function Reader() {
    * closest("[data-line-start]") 的精确 0 起行号，代码块再按行内光标/行高细分。 */
   let pencil!: HTMLButtonElement;
   let pencilHideTimer = 0;
-  const [readerCtx, setReaderCtx] = createSignal<{ x: number; y: number; line: number; text: string } | null>(null);
+  const [readerCtx, setReaderCtx] = createSignal<{ x: number; y: number; line: number; text: string; sel: string } | null>(null);
 
   /* 渲染 chrome 文案（P4b，设计 §4.6.1）：随 locale() 重算；mdToHtml/图表渲染器共用这一份。
    * callout 五标签复用 editor.callout.*（与编辑右键菜单同术语）。 */
@@ -816,7 +816,8 @@ export default function Reader() {
     const ar = article.getBoundingClientRect();
     const padLeft = parseFloat(getComputedStyle(article).paddingLeft) || 0;
     const left = Math.max(4, ar.left + padLeft - vr.left - 34);
-    const top = rect.top - vr.top + view.scrollTop + Math.max(0, (rect.height - 24) / 2);
+    // 铅笔与文本行居中对齐：top = 行框中心 − 半个按钮（行框矮于 24px 时也要居中，不得钳到 0）
+    const top = rect.top - vr.top + view.scrollTop + (rect.height - 24) / 2;
     pencil.style.left = left + "px";
     pencil.style.top = top + "px";
     pencil.dataset.line = String(targetLineOf(el, e));
@@ -824,7 +825,7 @@ export default function Reader() {
     cancelPencilHide();
   }
   function onReaderPointerMove(e: PointerEvent) {
-    if (s.mode() === "edit") { hidePencilNow(); return; }
+    if (s.mode() === "edit" || !s.settings().showEditPencil) { hidePencilNow(); return; }
     const tgt = e.target as HTMLElement;
     if (tgt.closest(".read-pencil")) { cancelPencilHide(); return; }
     const el = anchorFor(e);
@@ -847,8 +848,10 @@ export default function Reader() {
     const line = targetLineOf(el, e);
     const node = tgt.closest<HTMLElement>("li,tr,pre") ?? el;
     const text = (node.innerText || node.textContent || "").trim();
+    // 「搜索选中」：捕获右键时的选中文本；无选区则回退按段落（见 ctxFind）
+    const sel = (document.getSelection()?.toString() || "").replace(/\s+/g, " ").trim();
     hidePencilNow();
-    setReaderCtx({ x: e.clientX, y: e.clientY, line, text });
+    setReaderCtx({ x: e.clientX, y: e.clientY, line, text, sel });
   }
   function onPencilClick(e: MouseEvent) {
     e.preventDefault();
@@ -876,14 +879,17 @@ export default function Reader() {
     const c = readerCtx();
     if (!c) return;
     closeReaderCtx();
-    ui.setSearchSeed(c.text.replace(/\s+/g, " ").slice(0, 60));
+    // 有选区只搜选中文本；无选区回退段落内容（原「搜索文中」行为）
+    const q = c.sel || c.text.replace(/\s+/g, " ").trim();
+    ui.setSearchSeed(q.slice(0, 60));
     ui.setSearchOpen(true);
   }
 
-  /* 文档或模式变化：旧铅笔/菜单指向旧内容，立即收起 */
+  /* 文档/模式/铅笔开关变化：旧铅笔/菜单指向旧内容或已禁用，立即收起 */
   createEffect(() => {
     s.displayDoc();
     s.mode();
+    s.settings().showEditPencil;
     hidePencilNow();
     closeReaderCtx();
   });
@@ -1093,7 +1099,7 @@ export default function Reader() {
       </div>
       <Show when={readerCtx()}>
         {(c) => (
-          <div class="ctxmenu reader-ctx open" role="menu"
+          <div class="reader-ctx" role="menu"
             style={{ left: c().x + "px", top: c().y + "px" }}
             ref={(el) => {
               queueMicrotask(() => {
@@ -1102,21 +1108,24 @@ export default function Reader() {
                 const w = el.offsetWidth, h = el.offsetHeight;
                 el.style.left = Math.max(8, Math.min(cur.x, window.innerWidth - w - 8)) + "px";
                 el.style.top = Math.max(8, Math.min(cur.y, window.innerHeight - h - 8)) + "px";
-                el.querySelector<HTMLElement>(".mi")?.focus();
+                el.querySelector<HTMLElement>(".rc-item")?.focus();
               });
             }}>
-            <div class="mgrp">{t("reader.lineLabel", { line: c().line + 1 })}</div>
-            <button type="button" class="mi primary" role="menuitem" onClick={ctxEdit}>
+            {/* 结构与视觉按原型 folio-inline-edit-prototype-standalone.html #reader-ctx 口径：
+                编辑项行内右侧显目标行，编辑与复制/搜索之间一条分隔线 */}
+            <button type="button" class="rc-item" role="menuitem" data-act="edit" onClick={ctxEdit}>
               <svg class="ico ico-14" aria-hidden="true"><use href="#i-edit" /></svg>
-              <span class="t">{t("reader.ctx.edit")}</span><kbd>Enter</kbd>
+              <span class="rc-label">{t("reader.ctx.edit")}</span>
+              <span class="rc-hint">{t("reader.lineLabel", { line: c().line + 1 })}</span>
             </button>
-            <button type="button" class="mi" role="menuitem" onClick={ctxCopy}>
+            <div class="rc-sep" role="separator" />
+            <button type="button" class="rc-item" role="menuitem" data-act="copy" onClick={ctxCopy}>
               <svg class="ico ico-14" aria-hidden="true"><use href="#i-copy" /></svg>
-              <span class="t">{t("reader.ctx.copy")}</span><kbd>Ctrl C</kbd>
+              <span class="rc-label">{t("reader.ctx.copy")}</span><kbd>Ctrl C</kbd>
             </button>
-            <button type="button" class="mi" role="menuitem" onClick={ctxFind}>
+            <button type="button" class="rc-item" role="menuitem" data-act="find" onClick={ctxFind}>
               <svg class="ico ico-14" aria-hidden="true"><use href="#i-search" /></svg>
-              <span class="t">{t("reader.ctx.find")}</span><kbd>Ctrl F</kbd>
+              <span class="rc-label">{t("reader.ctx.find")}</span><kbd>Ctrl F</kbd>
             </button>
           </div>
         )}

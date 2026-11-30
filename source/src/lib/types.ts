@@ -91,6 +91,8 @@ export interface Settings {
   restoreOnLaunch: boolean;
   /** 段落内单个换行按换行显示（false = 按 GFM 折叠为空格；true = 逐行显示，需求 2026-11-23） */
   softBreakBr: boolean;
+  /** 阅读窗悬停正文块时左侧显示编辑铅笔（false = 隐藏；右键「编辑此处」不受影响；需求 2026-11-30） */
+  showEditPencil: boolean;
   /** 界面语言：auto=跟随系统 / zh-CN / en-US（多语言支持设计 2026-11-24） */
   language: LanguagePref;
 }

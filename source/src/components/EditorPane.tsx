@@ -114,6 +114,17 @@ export default function EditorPane() {
   function jumpToLineStart(line: number) {
     jumpToLine(Math.max(0, line));
   }
+  /** 就地编辑视口口径（2026-11-30 修正）：光标落目标行行首、scrollIntoView "nearest"——
+   *  视口顶行已按阅读侧同步，目标行可见即零滚动；仅不可见时最小挪动。程序滚动不计 touched。 */
+  function focusLineStart(line: number) {
+    const v = view;
+    if (!v || !s.current()) return;
+    const ln = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, Math.floor(line) + 1)));
+    v.dispatch({ selection: { anchor: ln.from }, effects: EditorView.scrollIntoView(ln.from, { y: "nearest", yMargin: 20 }) });
+    v.focus();
+    ui.setEditorTouched(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
+  }
 
   /** 整篇替换（源码格式化专用）：
    *  ① 只替换公共前缀/后缀之间的中段——光标在未变化区域时原样保留；
@@ -543,6 +554,7 @@ export default function EditorPane() {
     ui.registerEditorBridge({
       jumpToLine,
       jumpToLineStart,
+      focusLineStart,
       topLine,
       docText: () => view?.state.doc.toString() ?? s.draftSrc(),
       replaceAll,
@@ -575,6 +587,9 @@ export default function EditorPane() {
     view.contentDOM.addEventListener("contextmenu", onContextMenu);
     const pj = ui.takePendingEditorJump();
     if (pj != null && pj >= 0) jumpToLine(pj);   // 0 是合法首行（就地编辑点第一段）
+    // 就地编辑：视口同步完再补光标落点（可见即不动画，不顶贴）
+    const pc = ui.takePendingEditorCursor();
+    if (pc != null && pc >= 0) focusLineStart(pc);
     // 基线：跳转落定后的顶行（用户没滚动前一直有效）
     requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
     // 用户真实滚动输入（滚轮/滚动条拖动/翻页键）才标记 touched；程序跳转与显隐测量不算

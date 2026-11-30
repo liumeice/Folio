@@ -610,10 +610,12 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     // 不能清脏：进编辑前可能已有打勾待存（缓冲此刻即 cur.src，recompute 结果不变）
     recomputeDirty();
   }
-  /** 阅读窗就地编辑（2026-11-30）：按 0 起源码行进入/恢复编辑并定位。
-   *  - 无会话：enterEdit(target) 经 pendingEditorJump 在编辑器挂载后跳；
-   *  - 预览会话：resumeEdit 后等隐藏转可见（双 rAF）再跳，草稿/历史/选区分叉不重置；
-   *  - 已在编辑：直接跳。 */
+  /** 阅读窗就地编辑（2026-11-30；同日视口口径修正）：按 0 起源码行进入/恢复编辑并落光标。
+   *  视口与顶部「阅读/编辑」切换同口径——编辑器顶行=阅读视口顶行，目标行只落光标不顶贴
+   *  （可见即零滚动；204 前把目标行 scrollIntoView 到顶部，导致每次点铅笔都跳行首）。
+   *  - 无会话：pendingEditorJump=阅读顶行 + pendingEditorCursor=目标行，挂载后先后消费；
+   *  - 预览会话：resumeEdit 自带顶行同步，等隐藏转可见（双 rAF）后 focusLineStart 补光标；
+   *  - 已在编辑：目标行顶贴跳（无阅读现场可同步，保留显式定位语义）。 */
   function enterEditAt(line: number) {
     const cur = current();
     if (!cur) return;
@@ -623,10 +625,11 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     } else if (editorSessionAlive()) {
       resumeEdit();
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        ui.getEditorBridge()?.jumpToLineStart(target);
+        ui.getEditorBridge()?.focusLineStart(target);
       }));
     } else {
-      enterEdit(target);
+      ui.setPendingEditorCursor(target);
+      enterEdit();
     }
     toast(t("reader.editLocated", { line: target + 1 }));
   }

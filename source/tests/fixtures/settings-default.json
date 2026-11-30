@@ -16,5 +16,6 @@
   "tableDensity": "standard",
   "restoreOnLaunch": true,
   "softBreakBr": true,
-  "language": "auto"
+  "language": "auto",
+  "showEditPencil": true
 }

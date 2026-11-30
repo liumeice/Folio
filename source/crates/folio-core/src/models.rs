@@ -187,6 +187,9 @@ pub struct Settings {
     /// 界面语言偏好："auto"（跟随系统）| "zh-CN" | "en-US"。
     /// 设计：docs/设计方案/设计文档-多语言支持-20261124.md §2.3。旧库 JSON 缺字段 → auto。
     pub language: String,
+    /// 阅读窗悬停正文块时左侧显示编辑铅笔（需求 2026-11-30）；false = 隐藏铅笔图标，
+    /// 右键「编辑此处」不受此开关影响。旧库 JSON 缺此字段 → true，无需数据库迁移。
+    pub show_edit_pencil: bool,
 }
 
 impl Default for Settings {
@@ -211,6 +214,7 @@ impl Default for Settings {
             restore_on_launch: true,
             soft_break_br: true,
             language: "auto".into(),
+            show_edit_pencil: true,
         }
     }
 }

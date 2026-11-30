@@ -21,5 +21,6 @@ export const DEFAULT_SETTINGS: Settings = {
   tableDensity: "standard",
   restoreOnLaunch: true,
   softBreakBr: true,
+  showEditPencil: true,
   language: "auto",
 };

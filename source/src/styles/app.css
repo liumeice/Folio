@@ -261,10 +261,26 @@ svg{display:block}
 .read-pencil.on,.read-pencil:focus-visible{opacity:1;transform:none;pointer-events:auto;transition-delay:0s}
 .read-pencil:hover{background:var(--bg-hover);color:var(--accent);border-color:var(--line-hi)}
 .read-pencil .ico{width:13px;height:13px}
-.reader-ctx{min-width:220px}
-.reader-ctx .mi.primary{color:var(--text)}
-.reader-ctx .mi.primary .ico{color:var(--accent)}
-.reader-ctx .mi:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* 阅读窗右键菜单：规格逐条对齐原型 folio-inline-edit-prototype-standalone.html #reader-ctx
+ *（224 宽、31 高项、编辑项行内右侧显行号、编辑与复制/搜索间 1px 分隔线） */
+.reader-ctx{position:fixed;z-index:180;width:min(224px,calc(100vw - 16px));padding:5px;
+  background:var(--bg-raise);border:1px solid var(--line-hi);border-radius:10px;
+  box-shadow:var(--shadow-pop);font-family:var(--font-ui)}
+.reader-ctx .rc-item{display:flex;align-items:center;gap:9px;width:100%;height:31px;padding:0 9px;border:0;border-radius:6px;
+  background:transparent;color:var(--text-2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;
+  white-space:nowrap;transition:background .12s,color .12s}
+.reader-ctx .rc-item .ico{width:15px;height:15px;flex:none;color:var(--text-3)}
+.reader-ctx .rc-item[data-act="edit"]{color:var(--text);font-weight:550}
+.reader-ctx .rc-item[data-act="edit"] .ico{color:var(--accent)}
+.reader-ctx .rc-item .rc-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.reader-ctx .rc-item kbd,.reader-ctx .rc-item .rc-hint{
+  flex:none;color:var(--text-3);font-family:var(--font-mono);font-size:9.5px;letter-spacing:.01em}
+.reader-ctx .rc-item kbd{padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--bg-side);line-height:1.4}
+.reader-ctx .rc-item:hover{background:var(--bg-hover);color:var(--text)}
+.reader-ctx .rc-item:hover .ico{color:var(--text)}
+.reader-ctx .rc-item[data-act="edit"]:hover .ico{color:var(--accent)}
+.reader-ctx .rc-sep{height:1px;margin:4px 6px;background:var(--line)}
+.reader-ctx .rc-item:focus,.reader-ctx .rc-item:focus-visible{outline:none}
 .pgbar{position:sticky;top:0;height:2px;z-index:4;margin-bottom:-2px;background:transparent;pointer-events:none}
 .pgbar i{display:block;height:100%;width:0;background:var(--accent);opacity:.8}
 /* 高亮 ==文字==：随主题的浅色底，正文颜色不变（暗色下不刺眼） */
@@ -1057,7 +1073,7 @@ html[lang="en-US"] .st-hint{line-height:1.5}
   #root{position:static!important;inset:auto!important;height:auto!important;max-height:none!important;overflow:visible!important;background:transparent!important}
   .win,.body,.center{display:block!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;background:transparent!important}
   .tbar,.rail,.side,.splitter,.pane-bar,.crumb-bar,.status,.pgbar,.editor-wrap,
-  .overlay,.st-panel,.ctxmenu,.toast-zone,.copypop,.exporting,.scanning,.hitnav,.read-pencil,#dropveil{display:none!important}
+  .overlay,.st-panel,.ctxmenu,.reader-ctx,.toast-zone,.copypop,.exporting,.scanning,.hitnav,.read-pencil,#dropveil{display:none!important}
   /* 黑边框真凶（2026-11-17 实测）：#boot-splash 是 position:fixed 的全屏深色层——Chromium 打印把
    * fixed 元素逐页重复渲染；揭幕未完成（5s 兜底窗口内）时导出，每页都会铺一层 #080D18。
    * 揭幕后它也只从 DOM 移除、不保证时序，打印介质下必须显式隐藏。 */

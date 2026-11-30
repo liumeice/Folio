@@ -2013,15 +2013,22 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
     // 任务不可勾选——可勾选序号的坐标系占位已打在正文里定义块的位置（与 $$ 隐藏占位同方案）。
     const f = FN;
     const labels = [...f.defs.keys()].filter((l) => f.num.has(l)).sort((a, b) => f.num.get(a)! - f.num.get(b)!);
+    // 标签 → 定义首行绝对行号区间（starts 是 行号→label，此处反建）。脚注汇总区过去不带行锚，
+    // 点铅笔会几何回退落到全文首块（文档顶）——需求 2026-11-30 修正：li 带 data-line-start/end，
+    // 且 renderBlocks 以定义首行作 baseLine，让体内段落也用绝对行号（body 逐行 1:1，含空行）。
+    const lineOf = new Map<string, { s: number; e: number }>();
+    for (const [ln, info] of f.starts) if (!lineOf.has(info.label)) lineOf.set(info.label, { s: ln, e: info.end });
     let s = `<div class="footnotes" role="doc-endnotes"><hr><div class="fn-title"${langAttr()}>${escapeHtml(RO.footnotes)}</div><ol>`;
     for (const l of labels) {
       const n = f.num.get(l)!;
+      const pos = lineOf.get(l);
       // 回跳 ↩ 与正文同行（需求 2026-11-23）：插进最后一段的 </p> 之前（追加在 <p> 之后会被块级换行）；
       // 末块非段落（列表/代码等）时退回末尾追加。
-      const fnInner = renderBlocks(f.defs.get(l)!.join("\n"), defs, true, 0);
+      const fnInner = renderBlocks(f.defs.get(l)!.join("\n"), defs, true, pos ? pos.s : 0);
       const fnBack = `<a class="fnback" href="#fnref-${n}" title="${escapeHtml(RO.footnoteBack)}">↩</a>`;
       const fnWithBack = /<\/p>\s*$/.test(fnInner) ? fnInner.replace(/<\/p>\s*$/, `${fnBack}</p>`) : fnInner + fnBack;
-      s += `<li id="fn-${n}">${fnWithBack}</li>`;
+      const la = pos ? ` data-line-start="${pos.s}" data-line-end="${pos.e}"` : "";
+      s += `<li id="fn-${n}"${la}>${fnWithBack}</li>`;
     }
     out.push(s + "</ol></div>");
   }
