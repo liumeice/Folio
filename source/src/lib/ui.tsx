@@ -390,8 +390,8 @@ export interface EditorBridge {
   jumpToLine(line: number): void;
   /** 跳到整数源码行（0 起）行首：阅读窗就地编辑 / 快速定位用 */
   jumpToLineStart(line: number): void;
-  /** 光标落到该行行首但不顶贴：可见即零滚动（就地编辑视口同步口径） */
-  focusLineStart(line: number): void;
+  /** 光标落到该行行首；off=该行在阅读视口内的像素偏移 → 编辑视口把该行摆到同一窗口高度 */
+  focusLineStart(line: number, offsetPx?: number | null): void;
   topLine(): number | null;
   /** 编辑器实时正文（P1-3）：保存/搜索按需取一次，不再每次按键复制整篇 */
   docText(): string;
@@ -469,10 +469,13 @@ export function getEditorTouched(): boolean { return editorTouched; }
 export function takePendingEditorJump(): number | null {
   const v = pendingEditorJump; pendingEditorJump = null; return v;
 }
-/** 阅读窗就地编辑的"光标落点行"（0 起）：视口照常按阅读顶行同步，挂载后把光标补到该行行首 */
-let pendingEditorCursor: number | null = null;
-export function setPendingEditorCursor(line: number | null) { pendingEditorCursor = line; }
-export function takePendingEditorCursor(): number | null {
+/** 阅读窗就地编辑的"光标落点行"（0 起）：视口照常按阅读顶行同步，挂载后把光标补到该行行首。
+ *  off = 目标行在阅读视口内的像素偏移（顶部到行顶）：编辑器把该行摆到同一窗口高度（等高对齐）。 */
+let pendingEditorCursor: { line: number; off: number | null } | null = null;
+export function setPendingEditorCursor(line: number | null, off: number | null = null) {
+  pendingEditorCursor = line == null ? null : { line, off };
+}
+export function takePendingEditorCursor(): { line: number; off: number | null } | null {
   const v = pendingEditorCursor; pendingEditorCursor = null; return v;
 }
 

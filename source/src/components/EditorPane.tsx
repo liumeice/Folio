@@ -114,16 +114,32 @@ export default function EditorPane() {
   function jumpToLineStart(line: number) {
     jumpToLine(Math.max(0, line));
   }
-  /** 就地编辑视口口径（2026-11-30 修正）：光标落目标行行首、scrollIntoView "nearest"——
-   *  视口顶行已按阅读侧同步，目标行可见即零滚动；仅不可见时最小挪动。程序滚动不计 touched。 */
-  function focusLineStart(line: number) {
+  /** 就地编辑视口口径（2026-11-30 定稿）：光标落目标行行首。
+   *  offsetPx 携带时做"等高对齐"：该行在编辑窗口内距顶的像素 = 阅读时距阅读窗口顶的像素；
+   *  没带时退回 nearest（可见即零滚动）。程序滚动不计 touched。 */
+  function focusLineStart(line: number, offsetPx?: number | null) {
     const v = view;
     if (!v || !s.current()) return;
     const ln = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, Math.floor(line) + 1)));
-    v.dispatch({ selection: { anchor: ln.from }, effects: EditorView.scrollIntoView(ln.from, { y: "nearest", yMargin: 20 }) });
+    v.dispatch({ selection: { anchor: ln.from } });
+    if (typeof offsetPx === "number" && isFinite(offsetPx)) {
+      // 等高对齐的滚动必须等 CM 自己的 scrollIntoView（jumpToLine 排的异步 effect）落定后再做，
+      // 否则会被覆盖回顶行同步位；双 rAF 同时兼作显隐后的布局测量（避免量到 0 高度）。
+      const offWanted = offsetPx;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const block = v.lineBlockAt(ln.from);
+        const maxTop = Math.max(0, v.scrollDOM.scrollHeight - v.scrollDOM.clientHeight);
+        const off = Math.max(0, Math.min(offWanted, v.scrollDOM.clientHeight - Math.min(block.height, v.scrollDOM.clientHeight)));
+        v.scrollDOM.scrollTop = Math.max(0, Math.min(maxTop, block.top - off));
+        ui.setEditorTouched(false);
+        requestAnimationFrame(() => ui.setEditorBaseline(topLine()));
+      }));
+    } else {
+      v.dispatch({ effects: EditorView.scrollIntoView(ln.from, { y: "nearest", yMargin: 20 }) });
+      requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
+    }
     v.focus();
     ui.setEditorTouched(false);
-    requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
   }
 
   /** 整篇替换（源码格式化专用）：
@@ -587,9 +603,9 @@ export default function EditorPane() {
     view.contentDOM.addEventListener("contextmenu", onContextMenu);
     const pj = ui.takePendingEditorJump();
     if (pj != null && pj >= 0) jumpToLine(pj);   // 0 是合法首行（就地编辑点第一段）
-    // 就地编辑：视口同步完再补光标落点（可见即不动画，不顶贴）
+    // 就地编辑：视口同步完再补光标落点（等高对齐：行位与阅读窗口一致）
     const pc = ui.takePendingEditorCursor();
-    if (pc != null && pc >= 0) focusLineStart(pc);
+    if (pc && pc.line >= 0) focusLineStart(pc.line, pc.off);
     // 基线：跳转落定后的顶行（用户没滚动前一直有效）
     requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
     // 用户真实滚动输入（滚轮/滚动条拖动/翻页键）才标记 touched；程序跳转与显隐测量不算

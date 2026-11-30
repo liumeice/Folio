@@ -91,8 +91,9 @@ export interface Store {
   /** 主动跳转的硬展开：目标章节祖先链写进大纲 overrides（压过用户此前的收起） */
   revealOutline(sec: number | null | undefined): void;
   enterEdit(targetLine?: number): void;
-  /** 阅读窗就地编辑：按源码行（0 起）进入/恢复编辑并定位到行首 */
-  enterEditAt(line: number): void;
+  /** 阅读窗就地编辑：按源码行（0 起）进入/恢复编辑并定位到行首；
+   *  offsetPx=该行在阅读视口的像素偏移（等高对齐），缺省退回 nearest 可见 */
+  enterEditAt(line: number, offsetPx?: number | null): void;
   toggleEdit(): void;
   /** 仅退回阅读态（不保存 / 不丢弃 / 不动脏标记）：编辑器未能挂载时的退路 */
   cancelEdit(): void;
@@ -610,25 +611,27 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     // 不能清脏：进编辑前可能已有打勾待存（缓冲此刻即 cur.src，recompute 结果不变）
     recomputeDirty();
   }
-  /** 阅读窗就地编辑（2026-11-30；同日视口口径修正）：按 0 起源码行进入/恢复编辑并落光标。
-   *  视口与顶部「阅读/编辑」切换同口径——编辑器顶行=阅读视口顶行，目标行只落光标不顶贴
-   *  （可见即零滚动；204 前把目标行 scrollIntoView 到顶部，导致每次点铅笔都跳行首）。
-   *  - 无会话：pendingEditorJump=阅读顶行 + pendingEditorCursor=目标行，挂载后先后消费；
-   *  - 预览会话：resumeEdit 自带顶行同步，等隐藏转可见（双 rAF）后 focusLineStart 补光标；
-   *  - 已在编辑：目标行顶贴跳（无阅读现场可同步，保留显式定位语义）。 */
-  function enterEditAt(line: number) {
+  /** 阅读窗就地编辑（2026-11-30 定稿）：按 0 起源码行进入/恢复编辑并落光标。
+   *  等高对齐口径（需求方同日定夺）：目标行在编辑窗口的窗口相对高度 = 阅读时该行的高度。
+   *  offsetPx=点击时该行在阅读视口内的像素偏移（顶部→行顶），编辑器按它摆位；
+   *  未携带 offset（如外部调用）时退回 nearest 可见即零滚动。
+   *  - 无会话：pendingEditorJump=阅读顶行（视口兜底同步）+ pendingEditorCursor={行,偏移}，挂载后消费；
+   *  - 预览会话：resumeEdit 顶行同步后双 rAF 再摆光标+偏移；
+   *  - 已在编辑：目标行顶贴跳（无阅读现场，保留显式定位语义）。 */
+  function enterEditAt(line: number, offsetPx?: number | null) {
     const cur = current();
     if (!cur) return;
     const target = Math.max(0, Math.floor(line));
+    const off = typeof offsetPx === "number" && isFinite(offsetPx) ? offsetPx : null;
     if (mode() === "edit") {
       ui.getEditorBridge()?.jumpToLineStart(target);
     } else if (editorSessionAlive()) {
       resumeEdit();
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        ui.getEditorBridge()?.focusLineStart(target);
+        ui.getEditorBridge()?.focusLineStart(target, off);
       }));
     } else {
-      ui.setPendingEditorCursor(target);
+      ui.setPendingEditorCursor(target, off);
       enterEdit();
     }
     toast(t("reader.editLocated", { line: target + 1 }));

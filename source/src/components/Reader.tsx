@@ -61,7 +61,7 @@ export default function Reader() {
    * closest("[data-line-start]") 的精确 0 起行号，代码块再按行内光标/行高细分。 */
   let pencil!: HTMLButtonElement;
   let pencilHideTimer = 0;
-  const [readerCtx, setReaderCtx] = createSignal<{ x: number; y: number; line: number; text: string; sel: string } | null>(null);
+  const [readerCtx, setReaderCtx] = createSignal<{ x: number; y: number; line: number; off: number | null; text: string; sel: string; raw: string } | null>(null);
 
   /* 渲染 chrome 文案（P4b，设计 §4.6.1）：随 locale() 重算；mdToHtml/图表渲染器共用这一份。
    * callout 五标签复用 editor.callout.*（与编辑右键菜单同术语）。 */
@@ -691,14 +691,14 @@ export default function Reader() {
   }
   type LineRect = { top: number; height: number };
 
-  function caretRangeAt(e: MouseEvent | PointerEvent): Range | null {
+  function caretRangeAt(x: number, y: number): Range | null {
     const d = document as Document & {
       caretRangeFromPoint?: (x: number, y: number) => Range | null;
       caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
     };
-    if (typeof d.caretRangeFromPoint === "function") return d.caretRangeFromPoint(e.clientX, e.clientY);
+    if (typeof d.caretRangeFromPoint === "function") return d.caretRangeFromPoint(x, y);
     if (typeof d.caretPositionFromPoint === "function") {
-      const pos = d.caretPositionFromPoint(e.clientX, e.clientY);
+      const pos = d.caretPositionFromPoint(x, y);
       if (!pos) return null;
       const r = document.createRange();
       r.setStart(pos.offsetNode, pos.offset);
@@ -707,11 +707,43 @@ export default function Reader() {
     }
     return null;
   }
-  function caretLineRect(container: HTMLElement, e: MouseEvent | PointerEvent): LineRect | null {
-    const range = caretRangeAt(e);
+  /** gutter 探测点：热区坐标离文字太远时 Chrome caret 会吸附到错误行，
+   *  把 x 夹到块内文字列左缘，y 保持——caret 的行命中即精确（需求条目 3/6，2026-11-30 清单）。
+   *  任务项的内容左缘是勾选框（caret 会绑到框上），须夹到 .tline 文本列，铅笔才与文字行居中。 */
+  function gutterProbe(el: HTMLElement, e: MouseEvent | PointerEvent): { x: number; y: number } {
+    const tline = el.querySelector<HTMLElement>(":scope > .tline");
+    const cs = getComputedStyle(el);
+    const base = tline ? tline.getBoundingClientRect().left
+      : el.getBoundingClientRect().left + (parseFloat(cs.paddingLeft) || 0);
+    return { x: Math.max(e.clientX, base + 2), y: e.clientY };
+  }
+  /** 块内可视行对应的源码行偏移（相对块首行，0 起）：逐行显示模式软换行落为 <br>、
+   *  折叠模式落为文本节点 \n——两者都一次换行计一格；长句折行的多个可视行不新增计数，
+   *  自然归回同一源行（比按行高除法精确）。caret 不可用时返回 null，调用方回退块首行。 */
+  function sourceLineIdxInBlock(el: HTMLElement, x: number, y: number): number | null {
+    const range = caretRangeAt(x, y);
+    if (!range || !el.contains(range.startContainer)) return null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let idx = 0;
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (node === range.startContainer) {
+        if (node.nodeType === Node.TEXT_NODE) idx += ((node.textContent || "").slice(0, range.startOffset).match(/\n/g) || []).length;
+        return idx;
+      }
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if ((node as HTMLElement).tagName === "BR") idx += 1;
+      } else {
+        idx += ((node.textContent || "").match(/\n/g) || []).length;
+      }
+    }
+    return null;
+  }
+  function caretLineRect(container: HTMLElement, x: number, y: number): LineRect | null {
+    const range = caretRangeAt(x, y);
     if (!range || !container.contains(range.startContainer)) return null;
     const rects = Array.from(range.getClientRects());
-    const hit = rects.find((r) => e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2) ?? rects[0];
+    const hit = rects.find((r) => y >= r.top - 2 && y <= r.bottom + 2) ?? rects[0];
     if (hit && hit.height > 0) return { top: hit.top, height: hit.height };
     const b = range.getBoundingClientRect();
     return b.height > 0 ? { top: b.top, height: b.height } : null;
@@ -723,9 +755,9 @@ export default function Reader() {
     return (parseFloat(cs.fontSize) || 12.5) * 1.6;
   }
   /** 代码块内当前行下标（0 起，相对 pre 首内容行） */
-  function codeLineIndex(pre: HTMLElement, e: MouseEvent | PointerEvent): number {
+  function codeLineIndex(pre: HTMLElement, x: number, y: number): number {
     const code = pre.querySelector("code") ?? pre;
-    const range = caretRangeAt(e);
+    const range = caretRangeAt(x, y);
     if (range && (code.contains(range.startContainer) || pre.contains(range.startContainer))) {
       try {
         const before = document.createRange();
@@ -737,7 +769,7 @@ export default function Reader() {
     const cs = getComputedStyle(pre);
     const padTop = parseFloat(cs.paddingTop) || 0;
     const top = pre.getBoundingClientRect().top + padTop - pre.scrollTop;
-    return Math.floor((e.clientY - top) / codeLineHeight(pre));
+    return Math.floor((y - top) / codeLineHeight(pre));
   }
   /* ── 目标块解析（2026-11-30 真窗缺陷修复）──
    * ① ol/ul/table 容器自身也带 data-line-start；list-style 为 outside 时序号画在 li 矩形之外，
@@ -772,7 +804,7 @@ export default function Reader() {
     const tgt = e.target as HTMLElement;
     const hit = tgt.closest<HTMLElement>("[data-line-start]");
     if (hit && article.contains(hit)) return refineAnchor(hit, e.clientY);
-    const range = caretRangeAt(e);
+    const range = caretRangeAt(e.clientX, e.clientY);   // 找"哪一块"用原始点即可；行级精确由 probe 负责
     const cn = range?.startContainer;
     const cel = cn ? (cn.nodeType === 3 ? cn.parentElement : cn as HTMLElement) : null;
     if (cel && article.contains(cel)) {
@@ -781,12 +813,24 @@ export default function Reader() {
     }
     return verticalRefine([...article.querySelectorAll<HTMLElement>("[data-line-start]")], e.clientY);
   }
-  /** 当前指针所在块的精确 0 起源码行 */
+  /** 当前指针所在块的精确 0 起源码行（需求清单条目 6，2026-11-30 定稿）：
+   *  - 段落/标题：可视行对应的源码行——<br>/\n 精确计数（正式版算法，非原型行高除法）；
+   *  - 列表项=该项行、表格行=该行、代码=该行：各元素自带逐行精确锚；
+   *  - 引用等复合块取 caret 命中的内层段落；计数不可用时回退块首行。 */
   function targetLineOf(el: HTMLElement, e: MouseEvent | PointerEvent): number {
     const start = Number(el.dataset.lineStart ?? 0);
     if (el.tagName === "PRE") {
       const end = Number(el.dataset.lineEnd ?? start);
-      return Math.min(end, Math.max(start, start + codeLineIndex(el, e)));
+      const pr = gutterProbe(el, e);
+      return Math.min(end, Math.max(start, start + codeLineIndex(el, pr.x, pr.y)));
+    }
+    if (el.tagName === "P" || /^H[1-6]$/.test(el.tagName)) {
+      const end = Number(el.dataset.lineEnd ?? start);
+      if (end > start) {
+        const pr = gutterProbe(el, e);
+        const idx = sourceLineIdxInBlock(el, pr.x, pr.y);
+        if (idx != null) return Math.min(end, start + idx);
+      }
     }
     return start;
   }
@@ -798,10 +842,11 @@ export default function Reader() {
       const padTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
       return { top: el.getBoundingClientRect().top + padTop - el.scrollTop + idx * lh, height: lh };
     }
-    const hit = caretLineRect(el, e);
+    // 探测点夹到块内容左缘后 caret 行命中即精确（热区/正文同一口径，需求条目 3 垂直跟随）
+    const pr = gutterProbe(el, e);
+    const hit = caretLineRect(el, pr.x, pr.y);
     if (hit) return hit;
     const r = el.getBoundingClientRect();
-    // caret 拿不到且指针在块横向范围外（左侧 gutter/块间缝）：以鼠标所在可视行为行带，铅笔贴指针走
     if (e.clientX < r.left - 4 || e.clientX > r.right + 4) {
       const lh = Math.max(12, parseFloat(getComputedStyle(el).lineHeight) || 24);
       return { top: e.clientY - lh / 2, height: lh };
@@ -821,20 +866,41 @@ export default function Reader() {
     pencil.style.left = left + "px";
     pencil.style.top = top + "px";
     pencil.dataset.line = String(targetLineOf(el, e));
+    // 等高对齐用：该行在阅读视口内的像素偏移（顶→行顶），点击时带给编辑器
+    pencil.dataset.off = String(Math.round(rect.top - vr.top));
     pencil.classList.add("on");
     cancelPencilHide();
   }
+  /* pointermove 合流到每帧一次（原型 gutterRaf 口径）：热区/正文高频移动只在 rAF 里做一次
+   * caret 与几何解析，避免每事件全表扫描。 */
+  let moveRaf = 0;
+  let movePending: { clientX: number; clientY: number; target: HTMLElement } | null = null;
   function onReaderPointerMove(e: PointerEvent) {
     if (s.mode() === "edit" || !s.settings().showEditPencil) { hidePencilNow(); return; }
-    const tgt = e.target as HTMLElement;
-    if (tgt.closest(".read-pencil")) { cancelPencilHide(); return; }
+    movePending = { clientX: e.clientX, clientY: e.clientY, target: e.target as HTMLElement };
+    if (moveRaf) return;
+    moveRaf = requestAnimationFrame(() => {
+      moveRaf = 0;
+      const p = movePending; movePending = null;
+      if (p) handleReaderMove(p);
+    });
+  }
+  /* 触发面（需求清单条目 1/4/5，2026-11-30 定稿）：只有鼠标进入块左缘 gutter 带才显示铅笔；
+   * 正文文字区与带外一律隐藏。鼠标滑向铅笔时由铅笔自身的 pointerenter/邻近续命兜住，
+   * 保持可见可点；铅笔为裸图标，不再有块级 ::before 热区（避免被表格/代码的 overflow 裁切，条目 7）。 */
+  function handleReaderMove(p: { clientX: number; clientY: number; target: HTMLElement }) {
+    const e = p as unknown as MouseEvent;
+    if (p.target.closest(".read-pencil")) { cancelPencilHide(); return; }
     const el = anchorFor(e);
-    if (el) { showPencil(el, e); return; }
-    // 光标从正文走向铅笔：穿过 prose 左内边距时先不隐藏，进入铅笔附近即续命
+    if (el) {
+      const r = el.getBoundingClientRect();
+      if (p.clientX < r.left - 2 && p.clientX > r.left - 64) { showPencil(el, e); return; }
+    }
+    // 带与铅笔按钮之间 2px 缝：进入铅笔外圈即续命（条目 4），但不覆盖正文区
     if (pencil?.classList.contains("on")) {
       const pr = pencil.getBoundingClientRect();
-      if (e.clientX >= pr.left - 8 && e.clientX <= pr.right + 18 &&
-          e.clientY >= pr.top - 10 && e.clientY <= pr.bottom + 10) { cancelPencilHide(); return; }
+      if (p.clientX >= pr.left - 6 && p.clientX <= pr.right + 6 &&
+          p.clientY >= pr.top - 8 && p.clientY <= pr.bottom + 8) { cancelPencilHide(); return; }
     }
     schedulePencilHide();
   }
@@ -848,30 +914,38 @@ export default function Reader() {
     const line = targetLineOf(el, e);
     const node = tgt.closest<HTMLElement>("li,tr,pre") ?? el;
     const text = (node.innerText || node.textContent || "").trim();
-    // 「搜索选中」：捕获右键时的选中文本；无选区则回退按段落（见 ctxFind）
-    const sel = (document.getSelection()?.toString() || "").replace(/\s+/g, " ").trim();
+    // 等高对齐：目标行在阅读视口内的像素偏移（与铅笔同口径）
+    const lr = lineRectOf(el, e);
+    const off = lr ? Math.round(lr.top - view.getBoundingClientRect().top) : null;
+    // 选中文本存两份：raw=原样（保留换行，供「复制选中」，2026-11-30 缺陷修正：
+    // 上一版把折叠空白的归一化文本拿去复制，多行列表会混成一段）；
+    // sel=折叠归一（供「搜索选中」，行内软换行与源文本空白差异不影响检索）。无选区搜索回退段落。
+    const raw = document.getSelection()?.toString() || "";
+    const sel = raw.replace(/\s+/g, " ").trim();
     hidePencilNow();
-    setReaderCtx({ x: e.clientX, y: e.clientY, line, text, sel });
+    setReaderCtx({ x: e.clientX, y: e.clientY, line, off, text, sel, raw });
   }
   function onPencilClick(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
     const line = Number(pencil.dataset.line ?? "0");
+    const off = Number(pencil.dataset.off);
     hidePencilNow();
-    s.enterEditAt(line);
+    s.enterEditAt(line, isFinite(off) ? off : null);
   }
   function ctxEdit() {
     const c = readerCtx();
     if (!c) return;
     closeReaderCtx();
-    s.enterEditAt(c.line);
+    s.enterEditAt(c.line, c.off);
   }
   function ctxCopy() {
     const c = readerCtx();
     if (!c) return;
     closeReaderCtx();
-    if (!c.text) { s.toast(t("reader.copyParagraphEmpty")); return; }
-    navigator.clipboard?.writeText(c.text)
+    // 「复制选中」：原样复制选区文本（含换行）；无选区时该项已禁用
+    if (!c.sel) return;
+    navigator.clipboard?.writeText(c.raw)
       .then(() => s.toast(t("reader.copyParagraph")))
       .catch(() => s.toast(t("side.status.clipboardFail")));
   }
@@ -1071,6 +1145,8 @@ export default function Reader() {
       document.removeEventListener("click", onReaderDocClick);
       document.removeEventListener("keydown", onReaderEsc, true);
       window.clearTimeout(pencilHideTimer);
+      if (moveRaf) cancelAnimationFrame(moveRaf);
+      moveRaf = 0; movePending = null;
       ui.registerArticle(null);
       ui.registerSectionNav(null);
       ui.registerViewBridge(null);
@@ -1108,7 +1184,7 @@ export default function Reader() {
                 const w = el.offsetWidth, h = el.offsetHeight;
                 el.style.left = Math.max(8, Math.min(cur.x, window.innerWidth - w - 8)) + "px";
                 el.style.top = Math.max(8, Math.min(cur.y, window.innerHeight - h - 8)) + "px";
-                el.querySelector<HTMLElement>(".rc-item")?.focus();
+                // 需求条目 8：菜单打开不默认选中任何项（不抢焦点），悬停才有背景高亮
               });
             }}>
             {/* 结构与视觉按原型 folio-inline-edit-prototype-standalone.html #reader-ctx 口径：
@@ -1119,7 +1195,7 @@ export default function Reader() {
               <span class="rc-hint">{t("reader.lineLabel", { line: c().line + 1 })}</span>
             </button>
             <div class="rc-sep" role="separator" />
-            <button type="button" class="rc-item" role="menuitem" data-act="copy" onClick={ctxCopy}>
+            <button type="button" class="rc-item" role="menuitem" data-act="copy" disabled={!c().sel} onClick={ctxCopy}>
               <svg class="ico ico-14" aria-hidden="true"><use href="#i-copy" /></svg>
               <span class="rc-label">{t("reader.ctx.copy")}</span><kbd>Ctrl C</kbd>
             </button>

@@ -250,17 +250,17 @@ svg{display:block}
 .path .path-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .path i{font-style:normal;opacity:.55}.path b{font-weight:500;color:var(--text-2)}
 .view{flex:1;min-width:0;overflow-y:auto;position:relative;background:var(--bg-view)}
-/* ── 阅读窗就地编辑（2026-11-30）：共享铅笔 + 右键菜单 ──
- * 铅笔绝对定位在 .view 内（随内容滚动），Reader 按 pointermove 的 caret 行设置 top/left；
- * 隐藏延迟 100ms，给“从文字移到铅笔”留出穿越左侧内边距的时间。 */
+/* ── 阅读窗就地编辑（2026-11-30 需求清单定稿）：共享裸图标铅笔 + 右键菜单 ──
+ * 触发面仅块左缘 gutter 带（坐标判定，无 ::before 伪元素——表格/代码的 overflow 裁不到，条目 7）。
+ * 裸图标口径（条目 2）：无边框/背景/圆角底/阴影/焦点框；悬停只变强调色+轻微放大（条目 4）。
+ * 铅笔绝对定位在 .view 内（随内容滚动），按 gutterProbe 的 caret 行设置 top/left。 */
 .read-pencil{position:absolute;z-index:6;width:24px;height:24px;display:grid;place-items:center;
-  border:1px solid var(--line);border-radius:6px;background:var(--bg-raise);color:var(--text-3);
-  opacity:0;pointer-events:none;transform:translateX(-2px);cursor:pointer;user-select:none;
-  transition:opacity .14s .1s,transform .14s .1s,background .14s,color .14s,border-color .14s;
-  box-shadow:var(--shadow-pop)}
-.read-pencil.on,.read-pencil:focus-visible{opacity:1;transform:none;pointer-events:auto;transition-delay:0s}
-.read-pencil:hover{background:var(--bg-hover);color:var(--accent);border-color:var(--line-hi)}
-.read-pencil .ico{width:13px;height:13px}
+  border:0;background:none;box-shadow:none;outline:none;color:var(--text-3);
+  opacity:0;pointer-events:none;cursor:pointer;user-select:none;
+  transition:opacity .14s .1s,transform .14s .1s,color .14s}
+.read-pencil.on,.read-pencil:focus-visible{opacity:1;pointer-events:auto;transition-delay:0s}
+.read-pencil:hover,.read-pencil:focus-visible{color:var(--accent);transform:scale(1.12)}
+.read-pencil .ico{width:15px;height:15px}
 /* 阅读窗右键菜单：规格逐条对齐原型 folio-inline-edit-prototype-standalone.html #reader-ctx
  *（224 宽、31 高项、编辑项行内右侧显行号、编辑与复制/搜索间 1px 分隔线） */
 .reader-ctx{position:fixed;z-index:180;width:min(224px,calc(100vw - 16px));padding:5px;
@@ -276,8 +276,10 @@ svg{display:block}
 .reader-ctx .rc-item kbd,.reader-ctx .rc-item .rc-hint{
   flex:none;color:var(--text-3);font-family:var(--font-mono);font-size:9.5px;letter-spacing:.01em}
 .reader-ctx .rc-item kbd{padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--bg-side);line-height:1.4}
-.reader-ctx .rc-item:hover{background:var(--bg-hover);color:var(--text)}
-.reader-ctx .rc-item:hover .ico{color:var(--text)}
+.reader-ctx .rc-item:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
+.reader-ctx .rc-item:hover:not(:disabled) .ico{color:var(--text)}
+/* 禁用态必须看得出禁用（界面不许说谎）：复制选中无选区时置灰 */
+.reader-ctx .rc-item:disabled{opacity:.4;cursor:default}
 .reader-ctx .rc-item[data-act="edit"]:hover .ico{color:var(--accent)}
 .reader-ctx .rc-sep{height:1px;margin:4px 6px;background:var(--line)}
 .reader-ctx .rc-item:focus,.reader-ctx .rc-item:focus-visible{outline:none}
@@ -311,18 +313,29 @@ svg{display:block}
 .prose li[style*="--mnr"]::marker{font-family:"Times New Roman",Georgia,serif}
 .prose.sans ol > li::marker,
 .prose.sans li[style*="--mnr"]::marker{font-family:var(--font-ui)}
+/* 任务清单布局主路走 .task/.done 类（md.ts 渲染时必打）：
+   旧 WebView2 内核（无 :has()，系统自带回退版可能 <105）会把含 :has 的整条规则丢弃，
+   症状=勾选框块级掉行、文字换到下一行（需求方 2026-11-30 截图）。逗号混写也不行——
+   选择器组里任一选择器无法识别即整条失效，所以类版本必须独立成条。:has 版本保留兜底。 */
+.prose li.task,.prose li.done{list-style:none;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;padding:3px 0;margin-left:-26px}
+/* tline 必须 flex-basis:0（不能 auto）：flex-wrap 的换行判定用假设主轴尺寸（basis），发生在收缩之前——
+   basis:auto 时长文本按 max-content 判宽超出整行容量 → 被挤到下一行（勾选框独占一行，2026-11-30 真窗缺陷）。 */
+.prose li.task>.tline,.prose li.done>.tline{flex:1 1 0;min-width:0}
+.prose li.task>:not(.cbx):not(.tline),.prose li.done>:not(.cbx):not(.tline){flex:0 0 calc(100% - 27px);margin-left:27px}
 .prose li:has(>.cbx){list-style:none;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;padding:3px 0;margin-left:-26px}
 /* 嵌套有序列表层级编号（需求 2026-11-22）：md.ts 给带有序祖先的子项拼 --mnr:'2.1. '，
    标记按该串显示；顶层有序列表与脚注等无 --mnr 的走原生十进制，零回归。 */
 .prose li[style*="--mnr"]::marker{content:var(--mnr)}
-.prose li:has(>.cbx)>.tline{flex:1 1 auto;min-width:0}
+.prose li:has(>.cbx)>.tline{flex:1 1 0;min-width:0}
 /* 任务项带块级内容（嵌套列表/段落/引用/代码块/表格）：每条整行挂在文本列下方。
    不换行时它们是 flex 行内项，会被横排到父任务文字右侧，缩进层级"看起来丢了"（2026-11-22 修复）。
    27px = 勾选框 17 + 间距 10，与 .tline 首字对齐。 */
 .prose li:has(>.cbx)>:not(.cbx):not(.tline){flex:0 0 calc(100% - 27px);margin-left:27px}
 .prose li.done{color:var(--text-3)}
 .prose li.done .tline{text-decoration:line-through}
-.cbx{width:17px;height:17px;flex:none;margin-top:4px;border-radius:5px;border:1.5px solid var(--line-hi);display:grid;place-items:center;color:transparent;background:var(--bg-raise);cursor:pointer}
+/* 勾选框与首行文本垂直居中（需求 2026-11-30）：margin-top 按实际行高 1lh 计算（含用户行高设置），
+   17px 框中心=行框中心；旧内核不认 lh 单位时回退 4px（近似值，旧版一直如此）。 */
+.cbx{width:17px;height:17px;flex:none;margin-top:4px;margin-top:calc((1lh - 17px) / 2);border-radius:5px;border:1.5px solid var(--line-hi);display:grid;place-items:center;color:transparent;background:var(--bg-raise);cursor:pointer}
 .cbx:hover{border-color:var(--accent)}
 .cbx.done{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .cbx svg{width:12px;height:12px;stroke-width:2.6}
