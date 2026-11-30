@@ -20,6 +20,6 @@ export const DEFAULT_SETTINGS: Settings = {
   codeFs: 12.5,
   tableDensity: "standard",
   restoreOnLaunch: true,
-  softBreakBr: false,
+  softBreakBr: true,
   language: "auto",
 };

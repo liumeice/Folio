@@ -24,6 +24,14 @@ export default function SearchPalette() {
   createEffect(() => {
     if (ui.searchOpen()) requestAnimationFrame(() => { inputEl.focus(); inputEl.select(); });
   });
+  // 阅读窗「搜索文中」：打开时消费一次预填词（空串不处理）
+  createEffect(() => {
+    if (!ui.searchOpen()) return;
+    const seed = ui.searchSeed();
+    if (!seed) return;
+    ui.setSearchSeed("");
+    onInput(seed);
+  });
   // 语言切换后结果状态回到 idle，不残留旧语言字符串（多语言设计 §2.4-3）
   createEffect(() => { locale(); setStatus(idleStatus()); });
 

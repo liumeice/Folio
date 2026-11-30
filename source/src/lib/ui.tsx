@@ -11,6 +11,8 @@ export const [menuOpen, setMenuOpen] = createSignal<string | null>(null);
 // 设置中心（右侧面板）：取代原 FontPopover 小浮层与挤在一起的 TypeDrawer
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [searchOpen, setSearchOpen] = createSignal(false);
+/** 阅读窗「搜索文中」预填词：SearchPalette 打开时消费一次（空串=不预填） */
+export const [searchSeed, setSearchSeed] = createSignal("");
 // 默认范围与原型一致：当前文档（「全部已登记」= 库成员 + 仅在最近打开里的文件，右侧芯片显式切换）
 export const [searchScope, setSearchScope] = createSignal<"current" | "library">("current");
 export const [keysOpen, setKeysOpen] = createSignal(false);
@@ -386,6 +388,8 @@ export interface ViewBridge {
 export interface EditorBridge {
   /** 精确跳到小数行号：floor 行 scrollIntoView + 下一帧 coordsAtPos 贴顶校正 */
   jumpToLine(line: number): void;
+  /** 跳到整数源码行（0 起）行首：阅读窗就地编辑 / 快速定位用 */
+  jumpToLineStart(line: number): void;
   topLine(): number | null;
   /** 编辑器实时正文（P1-3）：保存/搜索按需取一次，不再每次按键复制整篇 */
   docText(): string;

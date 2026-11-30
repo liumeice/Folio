@@ -106,6 +106,13 @@ export default function EditorPane() {
     const target = ln.from + Math.min(ln.length, Math.round(frac * ln.length));
     v.dispatch({ selection: { anchor: target }, effects: EditorView.scrollIntoView(target, { y: "start" }) });
     v.focus();
+    // 程序跳转：滚动落定后刷新交接基线；不计入“用户滚动过”，避免阅读⇄编辑像素还原漂移
+    ui.setEditorTouched(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
+  }
+  /** 阅读窗就地编辑：跳到整数行行首（0 起） */
+  function jumpToLineStart(line: number) {
+    jumpToLine(Math.max(0, line));
   }
 
   /** 整篇替换（源码格式化专用）：
@@ -535,6 +542,7 @@ export default function EditorPane() {
     }
     ui.registerEditorBridge({
       jumpToLine,
+      jumpToLineStart,
       topLine,
       docText: () => view?.state.doc.toString() ?? s.draftSrc(),
       replaceAll,
@@ -566,7 +574,7 @@ export default function EditorPane() {
     view.contentDOM.addEventListener("mousedown", onMouseDown, true);
     view.contentDOM.addEventListener("contextmenu", onContextMenu);
     const pj = ui.takePendingEditorJump();
-    if (pj != null && pj > 0) jumpToLine(pj);
+    if (pj != null && pj >= 0) jumpToLine(pj);   // 0 是合法首行（就地编辑点第一段）
     // 基线：跳转落定后的顶行（用户没滚动前一直有效）
     requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
     // 用户真实滚动输入（滚轮/滚动条拖动/翻页键）才标记 touched；程序跳转与显隐测量不算
@@ -670,7 +678,7 @@ export default function EditorPane() {
         {/* §8.2 按钮组口径：等宽、dismiss（放弃修改）居左 */}
         <span class="mfb">
           <button class="btn" title={t("editorpane.discard.title")} onClick={() => s.discard()}>{t("editorpane.discard")}</button>
-          <button class="btn primary" title={t("editorpane.save.title")} onClick={() => void s.save()}>
+          <button class="btn primary" title={t("editorpane.save.title")} disabled={s.saving()} onClick={() => void s.saveAndReturn()}>
             <svg class="ico ico-14"><use href="#i-save" /></svg>{t("editorpane.saveAndReturn")}
           </button>
         </span>

@@ -424,9 +424,10 @@ function applyEmphasis(toks: Tok[]): Tok[] {
  * 硬换行判定挪到这里（CC 6.7）：\n 前 ≥2 空格/tab → <br>；\n 前行尾单个反斜杠（非 ESCAPED 对）
  * → 吃掉反斜杠出 <br>；其余 \n 原样输出为软换行。块层不再预注入控制符——代码段/HTML 属性
  * 里的行尾空格保持原字符（audit #640-643），段末反斜杠不再丢字符（#644）。 */
-/** 段落内软换行显示策略（设置项 softBreakBr，需求 2026-11-23）：false=按 GFM/CommonMark
- *  折叠为一个空格（默认）；true=软换行输出 <br>，逐行显示（Typora 习惯）。只影响显示，不改源文本。 */
-let softBreakBr = false;
+/** 段落内软换行显示策略（设置项 softBreakBr，需求 2026-11-23）：
+ *  2026-11-30 起默认 true=软换行输出 <br> 逐行显示（Typora 习惯）；
+ *  false=按 GFM/CommonMark 折叠为一个空格。只影响显示，不改源文本。 */
+let softBreakBr = true;
 export function setSoftBreakBr(on: boolean): void { softBreakBr = on; }
 
 function emitTextLeaf(t: string): string {
@@ -442,7 +443,7 @@ function emitTextLeaf(t: string): string {
       const pre = t.slice(last, i);
       if (/[ \t]{2,}$/.test(pre)) out += escapeText(pre.replace(/[ \t]+$/, "")) + "<br>";
       else if (pre.endsWith("\\") && !(pre.length >= 2 && pre[pre.length - 2] === ESCAPED)) out += escapeText(pre.slice(0, -1)) + "<br>";
-      else out += escapeText(pre) + (softBreakBr ? "<br>" : "\n");   // 软换行：默认折叠（规范口径），开关开启逐行
+      else out += escapeText(pre) + (softBreakBr ? "<br>" : "\n");   // 软换行：默认逐行（2026-11-30），关闭时按规范折叠
       last = i + 1;
     }
   }

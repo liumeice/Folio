@@ -1,6 +1,6 @@
 /* 阅读视图：渲染 + 滚动联动 + 位置源注册 + 导航执行 + 任务勾选/外链/图片。
  * 语义全部对齐 PRD：FR-2（渲染）、FR-3（大纲联动/判据）、FR-4（恢复）、FR-5（历史）、FR-7.6（勾选）。 */
-import { createEffect, createMemo, on, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useStore } from "../lib/store";
 import { api } from "../lib/api";
 import * as ui from "../lib/ui";
@@ -56,6 +56,12 @@ export default function Reader() {
   const s = useStore();
   let view!: HTMLDivElement;
   let article!: HTMLElement;
+  /* 阅读窗就地编辑（2026-11-30）：全文共享一支铅笔 + 右键菜单。
+   * 铅笔在 .view 内绝对定位（随内容滚动），垂直跟随光标所在可视行；目标行取
+   * closest("[data-line-start]") 的精确 0 起行号，代码块再按行内光标/行高细分。 */
+  let pencil!: HTMLButtonElement;
+  let pencilHideTimer = 0;
+  const [readerCtx, setReaderCtx] = createSignal<{ x: number; y: number; line: number; text: string } | null>(null);
 
   /* 渲染 chrome 文案（P4b，设计 §4.6.1）：随 locale() 重算；mdToHtml/图表渲染器共用这一份。
    * callout 五标签复用 editor.callout.*（与编辑右键菜单同术语）。 */
@@ -556,6 +562,8 @@ export default function Reader() {
 
   /* ── 滚动联动（FR-3.2）与位置源（FR-4.1/4.3） ── */
   function onScroll() {
+    hidePencilNow();
+    closeReaderCtx();
     // 让路判定：程序滚动豁免窗内续窗（平滑滚动/补偿连发的 scroll 事件异步到达，窗口太窄会误判）；
     // 窗外的 scroll 事件才是用户滚动 → 作废终局重放（方案 §4.2；防"补偿滚动判成用户滚动→重放永不执行"）
     const t = Date.now();
@@ -669,6 +677,216 @@ export default function Reader() {
     if (sec) s.requestAnchor(sec, true);
   }
   function toTop() { view.scrollTo({ top: 0, behavior: "smooth" }); }
+
+  /* ── 阅读窗就地编辑：共享铅笔 + 右键菜单（2026-11-30） ──
+   * 目标行一律取 closest("[data-line-start]") 的 0 起行号；列表项/表格行/代码块 pre 各自带锚。
+   * 代码块没有逐行元素：用行内光标（caretRangeFromPoint）或行高把鼠标 Y 折算到 pre 的某一行。 */
+  function hidePencilNow() {
+    if (pencil) pencil.classList.remove("on");
+  }
+  function cancelPencilHide() { window.clearTimeout(pencilHideTimer); }
+  function schedulePencilHide() {
+    window.clearTimeout(pencilHideTimer);
+    pencilHideTimer = window.setTimeout(hidePencilNow, 120);
+  }
+  type LineRect = { top: number; height: number };
+
+  function caretRangeAt(e: MouseEvent | PointerEvent): Range | null {
+    const d = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    };
+    if (typeof d.caretRangeFromPoint === "function") return d.caretRangeFromPoint(e.clientX, e.clientY);
+    if (typeof d.caretPositionFromPoint === "function") {
+      const pos = d.caretPositionFromPoint(e.clientX, e.clientY);
+      if (!pos) return null;
+      const r = document.createRange();
+      r.setStart(pos.offsetNode, pos.offset);
+      r.collapse(true);
+      return r;
+    }
+    return null;
+  }
+  function caretLineRect(container: HTMLElement, e: MouseEvent | PointerEvent): LineRect | null {
+    const range = caretRangeAt(e);
+    if (!range || !container.contains(range.startContainer)) return null;
+    const rects = Array.from(range.getClientRects());
+    const hit = rects.find((r) => e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2) ?? rects[0];
+    if (hit && hit.height > 0) return { top: hit.top, height: hit.height };
+    const b = range.getBoundingClientRect();
+    return b.height > 0 ? { top: b.top, height: b.height } : null;
+  }
+  function codeLineHeight(pre: HTMLElement): number {
+    const cs = getComputedStyle(pre);
+    const lh = parseFloat(cs.lineHeight);
+    if (lh > 0) return lh;
+    return (parseFloat(cs.fontSize) || 12.5) * 1.6;
+  }
+  /** 代码块内当前行下标（0 起，相对 pre 首内容行） */
+  function codeLineIndex(pre: HTMLElement, e: MouseEvent | PointerEvent): number {
+    const code = pre.querySelector("code") ?? pre;
+    const range = caretRangeAt(e);
+    if (range && (code.contains(range.startContainer) || pre.contains(range.startContainer))) {
+      try {
+        const before = document.createRange();
+        before.setStart(code, 0);
+        before.setEnd(range.startContainer, range.startOffset);
+        return before.toString().split("\n").length - 1;
+      } catch { /* 跨节点测量失败：走行高估算 */ }
+    }
+    const cs = getComputedStyle(pre);
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    const top = pre.getBoundingClientRect().top + padTop - pre.scrollTop;
+    return Math.floor((e.clientY - top) / codeLineHeight(pre));
+  }
+  /* ── 目标块解析（2026-11-30 真窗缺陷修复）──
+   * ① ol/ul/table 容器自身也带 data-line-start；list-style 为 outside 时序号画在 li 矩形之外，
+   *    closest() 落到容器 → 行号退化成第一项。故容器锚一律按指针 Y 下钻到所涵盖的 li/tr。
+   * ② 文字左侧空白（prose 内边距、块间缝、页边）不属于任何块元素：closest 落空 → 铅笔不跟随。
+   *    回落顺序：caretRangeFromPoint 最近文字位所在块 → 全文档锚按 Y 找最内层涵盖块
+   *    （无涵盖取最近，缝隙>120px 视为块外不显示）。 */
+  const isContainerAnchor = (el: HTMLElement) =>
+    el.tagName === "OL" || el.tagName === "UL" || el.tagName === "TABLE" || el.classList.contains("tw-tbl");
+  /** 候选里垂直涵盖 y 的最内层（高度最小）；无涵盖取最近（>120px 放弃） */
+  function verticalRefine(cands: HTMLElement[], y: number): HTMLElement | null {
+    let best: HTMLElement | null = null, bestH = Infinity;
+    let near: HTMLElement | null = null, nearGap = Infinity;
+    for (const el of cands) {
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0) continue;
+      if (y >= r.top && y <= r.bottom) {
+        if (r.height < bestH) { best = el; bestH = r.height; }
+      } else {
+        const gap = y < r.top ? r.top - y : y - r.bottom;
+        if (gap < nearGap) { near = el; nearGap = gap; }
+      }
+    }
+    return best ?? (nearGap <= 120 ? near : null);
+  }
+  function refineAnchor(el: HTMLElement, y: number): HTMLElement {
+    if (!isContainerAnchor(el)) return el;
+    const kids = [...el.querySelectorAll<HTMLElement>("li[data-line-start],tr[data-line-start]")];
+    return verticalRefine(kids, y) ?? el;
+  }
+  function anchorFor(e: MouseEvent | PointerEvent): HTMLElement | null {
+    const tgt = e.target as HTMLElement;
+    const hit = tgt.closest<HTMLElement>("[data-line-start]");
+    if (hit && article.contains(hit)) return refineAnchor(hit, e.clientY);
+    const range = caretRangeAt(e);
+    const cn = range?.startContainer;
+    const cel = cn ? (cn.nodeType === 3 ? cn.parentElement : cn as HTMLElement) : null;
+    if (cel && article.contains(cel)) {
+      const c = cel.closest<HTMLElement>("[data-line-start]");
+      if (c) return refineAnchor(c, e.clientY);
+    }
+    return verticalRefine([...article.querySelectorAll<HTMLElement>("[data-line-start]")], e.clientY);
+  }
+  /** 当前指针所在块的精确 0 起源码行 */
+  function targetLineOf(el: HTMLElement, e: MouseEvent | PointerEvent): number {
+    const start = Number(el.dataset.lineStart ?? 0);
+    if (el.tagName === "PRE") {
+      const end = Number(el.dataset.lineEnd ?? start);
+      return Math.min(end, Math.max(start, start + codeLineIndex(el, e)));
+    }
+    return start;
+  }
+  function lineRectOf(el: HTMLElement, e: MouseEvent | PointerEvent): LineRect | null {
+    if (el.tagName === "PRE") {
+      const start = Number(el.dataset.lineStart ?? 0);
+      const idx = targetLineOf(el, e) - start;
+      const lh = codeLineHeight(el);
+      const padTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
+      return { top: el.getBoundingClientRect().top + padTop - el.scrollTop + idx * lh, height: lh };
+    }
+    const hit = caretLineRect(el, e);
+    if (hit) return hit;
+    const r = el.getBoundingClientRect();
+    // caret 拿不到且指针在块横向范围外（左侧 gutter/块间缝）：以鼠标所在可视行为行带，铅笔贴指针走
+    if (e.clientX < r.left - 4 || e.clientX > r.right + 4) {
+      const lh = Math.max(12, parseFloat(getComputedStyle(el).lineHeight) || 24);
+      return { top: e.clientY - lh / 2, height: lh };
+    }
+    return { top: r.top, height: Math.max(18, r.height) };
+  }
+  function showPencil(el: HTMLElement, e: MouseEvent | PointerEvent) {
+    if (!pencil || s.mode() === "edit") return;
+    const rect = lineRectOf(el, e);
+    if (!rect) return;
+    const vr = view.getBoundingClientRect();
+    const ar = article.getBoundingClientRect();
+    const padLeft = parseFloat(getComputedStyle(article).paddingLeft) || 0;
+    const left = Math.max(4, ar.left + padLeft - vr.left - 34);
+    const top = rect.top - vr.top + view.scrollTop + Math.max(0, (rect.height - 24) / 2);
+    pencil.style.left = left + "px";
+    pencil.style.top = top + "px";
+    pencil.dataset.line = String(targetLineOf(el, e));
+    pencil.classList.add("on");
+    cancelPencilHide();
+  }
+  function onReaderPointerMove(e: PointerEvent) {
+    if (s.mode() === "edit") { hidePencilNow(); return; }
+    const tgt = e.target as HTMLElement;
+    if (tgt.closest(".read-pencil")) { cancelPencilHide(); return; }
+    const el = anchorFor(e);
+    if (el) { showPencil(el, e); return; }
+    // 光标从正文走向铅笔：穿过 prose 左内边距时先不隐藏，进入铅笔附近即续命
+    if (pencil?.classList.contains("on")) {
+      const pr = pencil.getBoundingClientRect();
+      if (e.clientX >= pr.left - 8 && e.clientX <= pr.right + 18 &&
+          e.clientY >= pr.top - 10 && e.clientY <= pr.bottom + 10) { cancelPencilHide(); return; }
+    }
+    schedulePencilHide();
+  }
+  function closeReaderCtx() { setReaderCtx(null); }
+  function onReaderContextMenu(e: MouseEvent) {
+    if (s.mode() === "edit") return;
+    const tgt = e.target as HTMLElement;
+    const el = anchorFor(e);
+    if (!el) return;
+    e.preventDefault();
+    const line = targetLineOf(el, e);
+    const node = tgt.closest<HTMLElement>("li,tr,pre") ?? el;
+    const text = (node.innerText || node.textContent || "").trim();
+    hidePencilNow();
+    setReaderCtx({ x: e.clientX, y: e.clientY, line, text });
+  }
+  function onPencilClick(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const line = Number(pencil.dataset.line ?? "0");
+    hidePencilNow();
+    s.enterEditAt(line);
+  }
+  function ctxEdit() {
+    const c = readerCtx();
+    if (!c) return;
+    closeReaderCtx();
+    s.enterEditAt(c.line);
+  }
+  function ctxCopy() {
+    const c = readerCtx();
+    if (!c) return;
+    closeReaderCtx();
+    if (!c.text) { s.toast(t("reader.copyParagraphEmpty")); return; }
+    navigator.clipboard?.writeText(c.text)
+      .then(() => s.toast(t("reader.copyParagraph")))
+      .catch(() => s.toast(t("side.status.clipboardFail")));
+  }
+  function ctxFind() {
+    const c = readerCtx();
+    if (!c) return;
+    closeReaderCtx();
+    ui.setSearchSeed(c.text.replace(/\s+/g, " ").slice(0, 60));
+    ui.setSearchOpen(true);
+  }
+
+  /* 文档或模式变化：旧铅笔/菜单指向旧内容，立即收起 */
+  createEffect(() => {
+    s.displayDoc();
+    s.mode();
+    hidePencilNow();
+    closeReaderCtx();
+  });
 
   /* ── 正文交互：复制代码块 / 任务勾选 / 外链拦截 / 图片放大 ── */
   async function onArticleClick(e: MouseEvent) {
@@ -818,6 +1036,20 @@ export default function Reader() {
     }));
     view.addEventListener("scroll", onScroll, { passive: true });
     article.addEventListener("click", onArticleClick);
+    // 就地编辑：共享铅笔跟随 + 右键菜单（仅阅读态；编辑态由 EditorPane 自己的菜单接管）
+    view.addEventListener("pointermove", onReaderPointerMove);
+    view.addEventListener("pointerleave", schedulePencilHide);
+    article.addEventListener("contextmenu", onReaderContextMenu);
+    const onReaderDocClick = (e: MouseEvent) => {
+      if (readerCtx() && !(e.target as HTMLElement | null)?.closest?.(".reader-ctx")) closeReaderCtx();
+    };
+    const onReaderEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (readerCtx()) { e.preventDefault(); e.stopPropagation(); closeReaderCtx(); return; }
+      if (pencil?.classList.contains("on")) { e.preventDefault(); e.stopPropagation(); hidePencilNow(); }
+    };
+    document.addEventListener("click", onReaderDocClick);
+    document.addEventListener("keydown", onReaderEsc, true);
     article.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement).closest(".co-head")) {
         e.preventDefault();
@@ -827,6 +1059,12 @@ export default function Reader() {
     onCleanup(() => {
       view.removeEventListener("scroll", onScroll);
       article.removeEventListener("click", onArticleClick);
+      view.removeEventListener("pointermove", onReaderPointerMove);
+      view.removeEventListener("pointerleave", schedulePencilHide);
+      article.removeEventListener("contextmenu", onReaderContextMenu);
+      document.removeEventListener("click", onReaderDocClick);
+      document.removeEventListener("keydown", onReaderEsc, true);
+      window.clearTimeout(pencilHideTimer);
       ui.registerArticle(null);
       ui.registerSectionNav(null);
       ui.registerViewBridge(null);
@@ -836,14 +1074,53 @@ export default function Reader() {
   });
 
   return (
-    <div class="view" id="scroll-area" ref={view}>
-      <div class="pgbar"><i style={{ width: (ui.readPct() * 100).toFixed(1) + "%" }} /></div>
-      <article class="prose" ref={article}
-        classList={{
-          sans: !s.settings().serif,
-          "density-compact": s.settings().tableDensity === "compact",
-          "density-loose": s.settings().tableDensity === "loose",
-        }} />
-    </div>
+    <>
+      <div class="view" id="scroll-area" ref={view}>
+        <div class="pgbar"><i style={{ width: (ui.readPct() * 100).toFixed(1) + "%" }} /></div>
+        <article class="prose" ref={article}
+          classList={{
+            sans: !s.settings().serif,
+            "density-compact": s.settings().tableDensity === "compact",
+            "density-loose": s.settings().tableDensity === "loose",
+          }} />
+        {/* 共享铅笔：全页一支，pointermove 时定位到光标所在可视行（目标行取 data-line-start） */}
+        <button type="button" class="read-pencil" ref={pencil}
+          title={t("reader.ctx.edit")} aria-label={t("reader.ctx.edit")}
+          onPointerEnter={cancelPencilHide} onPointerLeave={schedulePencilHide}
+          onClick={onPencilClick}>
+          <svg class="ico ico-14" aria-hidden="true"><use href="#i-edit" /></svg>
+        </button>
+      </div>
+      <Show when={readerCtx()}>
+        {(c) => (
+          <div class="ctxmenu reader-ctx open" role="menu"
+            style={{ left: c().x + "px", top: c().y + "px" }}
+            ref={(el) => {
+              queueMicrotask(() => {
+                const cur = readerCtx();
+                if (!cur || !el) return;
+                const w = el.offsetWidth, h = el.offsetHeight;
+                el.style.left = Math.max(8, Math.min(cur.x, window.innerWidth - w - 8)) + "px";
+                el.style.top = Math.max(8, Math.min(cur.y, window.innerHeight - h - 8)) + "px";
+                el.querySelector<HTMLElement>(".mi")?.focus();
+              });
+            }}>
+            <div class="mgrp">{t("reader.lineLabel", { line: c().line + 1 })}</div>
+            <button type="button" class="mi primary" role="menuitem" onClick={ctxEdit}>
+              <svg class="ico ico-14" aria-hidden="true"><use href="#i-edit" /></svg>
+              <span class="t">{t("reader.ctx.edit")}</span><kbd>Enter</kbd>
+            </button>
+            <button type="button" class="mi" role="menuitem" onClick={ctxCopy}>
+              <svg class="ico ico-14" aria-hidden="true"><use href="#i-copy" /></svg>
+              <span class="t">{t("reader.ctx.copy")}</span><kbd>Ctrl C</kbd>
+            </button>
+            <button type="button" class="mi" role="menuitem" onClick={ctxFind}>
+              <svg class="ico ico-14" aria-hidden="true"><use href="#i-search" /></svg>
+              <span class="t">{t("reader.ctx.find")}</span><kbd>Ctrl F</kbd>
+            </button>
+          </div>
+        )}
+      </Show>
+    </>
   );
 }

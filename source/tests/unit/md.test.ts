@@ -598,17 +598,18 @@ test("段落后缩进代码块（2026-11-23 规范修正）：空行结束段落
   assert.equal(lineKinds("- 项\n\n    续段\n")[2], "para");
 });
 
-test("软换行设置（2026-11-23）：默认按 GFM 折叠、开启后逐行 <br>", () => {
+test("软换行设置（2026-11-30 默认开）：默认逐行 <br>，关闭后按 GFM 折叠", () => {
   const src = "第一行\n第二行\n";
   const def = mdToHtml(src);
-  assert.ok(def.includes("第一行\n第二行") && !def.includes("<br>"), "默认无 <br>（折叠为空格）");
-  setSoftBreakBr(true);
+  assert.ok(def.includes("第一行<br>第二行"), "默认逐行显示");
+  setSoftBreakBr(false);
   try {
-    assert.ok(mdToHtml(src).includes("第一行<br>第二行"), "开关开启逐行显示");
+    const off = mdToHtml(src);
+    assert.ok(off.includes("第一行\n第二行") && !off.includes("<br>"), "关闭后折叠为空格");
   } finally {
-    setSoftBreakBr(false);
+    setSoftBreakBr(true);
   }
-  assert.ok(!mdToHtml(src).includes("<br>"), "复位后回到折叠");
+  assert.ok(mdToHtml(src).includes("<br>"), "复位后回到逐行");
 });
 
 test("徽章行不受软换行开关影响（需求 2026-11-23 定夺：无论开关都横排）", () => {
@@ -622,7 +623,7 @@ test("徽章行不受软换行开关影响（需求 2026-11-23 定夺：无论�
     assert.ok(on.includes('class="imgrow"'), "开关开启仍横排（忽略开关）");
     assert.ok(!on.includes("<br>"), "图片行内不得混入 <br>");
   } finally {
-    setSoftBreakBr(false);
+    setSoftBreakBr(true);
   }
 });
 

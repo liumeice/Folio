@@ -63,6 +63,7 @@ export interface Store {
   // ui
   mode: () => "read" | "edit";
   dirty: () => boolean;
+  saving: () => boolean;
   side: () => SideView;
   focusMode: () => boolean;
   activeSec: () => number | null;
@@ -89,7 +90,9 @@ export interface Store {
   requestAnchor(sec: number, record: boolean): void;
   /** 主动跳转的硬展开：目标章节祖先链写进大纲 overrides（压过用户此前的收起） */
   revealOutline(sec: number | null | undefined): void;
-  enterEdit(): void;
+  enterEdit(targetLine?: number): void;
+  /** 阅读窗就地编辑：按源码行（0 起）进入/恢复编辑并定位到行首 */
+  enterEditAt(line: number): void;
   toggleEdit(): void;
   /** 仅退回阅读态（不保存 / 不丢弃 / 不动脏标记）：编辑器未能挂载时的退路 */
   cancelEdit(): void;
@@ -103,6 +106,8 @@ export interface Store {
   saveSmart(): Promise<boolean>;
   /** 另存为…（Ctrl+Shift+S）：写副本并把当前页签原位切到新文件，原文件不动 */
   saveAs(): Promise<boolean>;
+  /** 「保存并返回阅读」按钮：保存成功后结束编辑会话回到阅读（save 本身按 2026-11-24 口径留在编辑） */
+  saveAndReturn(): Promise<boolean>;
   discard(): void;
   /** 外部修改事件（notify）：只对当前文档生效，顶部弹提示 */
   noteExternalChange(ev: FileChangedEvent): void;
@@ -177,6 +182,8 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   const [positionsMap, setPositionsMap] = createSignal<Record<number, Position>>({});
   const [mode, setMode] = createSignal<"read" | "edit">("read");
   const [dirty, setDirty] = createSignal(false);
+  /** 保存进行中：防按钮连点重复写盘 */
+  const [saving, setSaving] = createSignal(false);
   /** 已点过「稍后/保留」的外部变化 stamp：同一变化不再重复弹提示 */
   let extAck: { path: string; mtime: number; size: number } | null = null;
   const samePath = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -588,19 +595,40 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   let lastReadY: number | null = null;
   let lastReadText: string | null = null;
 
-  function enterEdit() {
+  function enterEdit(targetLine?: number) {
     if (!current()) return;
-    // 进入编辑：阅读视口的顶行号暂存（EditorPane 挂载消费）；同时记录像素现场
+    // 进入编辑：阅读视口的顶行号暂存（EditorPane 挂载消费）；同时记录像素现场。
+    // targetLine（0 起）来自阅读窗就地编辑，优先于视口顶行。
     lastReadLine = ui.getViewBridge()?.topLine() ?? null;
     lastReadY = ui.getViewBridge()?.scrollTop() ?? null;
     lastReadText = displayDoc()?.src ?? current()!.src;
-    ui.setPendingEditorJump(lastReadLine);
+    ui.setPendingEditorJump(targetLine ?? lastReadLine);
     setDraftSrc(displayDoc()?.src ?? current()!.src);   // 预览态进编辑：以草稿为准
     setPreviewDoc(null);                                // 编辑器成为唯一事实来源
     setEditorSessionAlive(true);
     setMode("edit");
     // 不能清脏：进编辑前可能已有打勾待存（缓冲此刻即 cur.src，recompute 结果不变）
     recomputeDirty();
+  }
+  /** 阅读窗就地编辑（2026-11-30）：按 0 起源码行进入/恢复编辑并定位。
+   *  - 无会话：enterEdit(target) 经 pendingEditorJump 在编辑器挂载后跳；
+   *  - 预览会话：resumeEdit 后等隐藏转可见（双 rAF）再跳，草稿/历史/选区分叉不重置；
+   *  - 已在编辑：直接跳。 */
+  function enterEditAt(line: number) {
+    const cur = current();
+    if (!cur) return;
+    const target = Math.max(0, Math.floor(line));
+    if (mode() === "edit") {
+      ui.getEditorBridge()?.jumpToLineStart(target);
+    } else if (editorSessionAlive()) {
+      resumeEdit();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        ui.getEditorBridge()?.jumpToLineStart(target);
+      }));
+    } else {
+      enterEdit(target);
+    }
+    toast(t("reader.editLocated", { line: target + 1 }));
   }
   /** 预览阅读（v1.1）：不写盘、不结束会话；编辑器和历史隐藏保留，阅读窗展示草稿渲染 */
   function previewEdit() {
@@ -710,6 +738,16 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     }, 250);
   }
   async function save(customMsg?: string, force = false): Promise<boolean> {
+    // 保存中防重入：按钮连点 / Ctrl+S 与按钮同时触发都只跑一趟
+    if (saving()) return false;
+    setSaving(true);
+    try {
+      return await saveInner(customMsg, force);
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function saveInner(customMsg?: string, force = false): Promise<boolean> {
     const cur = current();
     if (!cur) return false;
     /* 新建文档草稿的首次保存：2026-11-17 起改弹 Windows 原生「另存为」系统对话框（同名覆盖由系统确认）→
@@ -782,7 +820,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
           ],
         });
         if (pick === "reload") { setDraftSrc(cur.src); setDirty(false); await openPath(cur.meta.path); return true; }
-        if (pick === "overwrite") return await save(customMsg, true);
+        if (pick === "overwrite") return await saveInner(customMsg, true);
         return false;
       }
       toast(t("store.saveFailed") + ui.fmtErr(e));
@@ -892,7 +930,23 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     await applyExternalReload(doc);
   }
 
-  /** Ctrl+S / 菜单「保存」统一入口（§6.4）：编辑态=保存并返回阅读；
+  /** 「保存并返回阅读」按钮（2026-11-30 口径）：
+   *  - 有未保存改动或是新建草稿 → await save()；失败/取消/冲突未决 → 留在编辑；
+   *  - 本来无改动 → 不弹「没有可保存的内容」，直接结束会话回阅读；
+   *  - 保存期间按钮禁用（saving 守卫），防连点重复写盘。 */
+  async function saveAndReturn(): Promise<boolean> {
+    if (mode() !== "edit") return false;
+    const cur = current();
+    if (!cur) return false;
+    if (dirty() || ui.isDraftPath(cur.meta.path)) {
+      const ok = await save();
+      if (!ok) return false;
+    }
+    if (mode() === "edit") endEdit();
+    return true;
+  }
+
+  /** Ctrl+S / 菜单「保存」统一入口（§6.4）：编辑态=只保存并留在编辑；
    *  阅读态有待存改动（打勾）→ 写盘；干净 → 如实告知无事可存。 */
   async function saveSmart(): Promise<boolean> {
     if (!current()) return false;
@@ -1230,10 +1284,10 @@ export function StoreProvider(props: ParentProps): JSX.Element {
 
   const store: Store = {
     docs, recents, roots, current, displayDoc, editorSessionAlive, settings, positionsMap,
-    mode, dirty, side, focusMode, activeSec, toasts, navRequest, histIdx, histLen: () => history.length, draftSrc,
+    mode, dirty, saving, side, focusMode, activeSec, toasts, navRequest, histIdx, histLen: () => history.length, draftSrc,
     tabs, activeTabId, closeTab,
     refreshDocs, openMeta, openPath, openSlug, requestAnchor, revealOutline,
-    enterEdit, toggleEdit, cancelEdit, pushHist, setDraft, markDraftChanged, save, saveSmart, saveAs, discard, applySaved, applyFormatted, applyRenamed, applyRenamedFolder,
+    enterEdit, enterEditAt, toggleEdit, cancelEdit, pushHist, setDraft, markDraftChanged, save, saveSmart, saveAndReturn, saveAs, discard, applySaved, applyFormatted, applyRenamed, applyRenamedFolder,
     noteExternalChange, reloadExternal, applyExternalReload, keepExternal, dismissExternal, manualReload,
     saveSettings, flushSettings, setSide, toggleFocus, toast, setActiveSec,
     schedulePosition, flushPosition, providePositionSource,
