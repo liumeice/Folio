@@ -10,7 +10,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 VER="${1:-$(cat .build-version)}"
-: "${BAIDU_NETDISK_ACCESS_TOKEN:*** BAIDU_NETDISK_ACCESS_TOKEN（百度网盘 OAuth token，约每月到期需重新授权）}"
+if [ -z "${BAIDU_NETDISK_ACCESS_TOKEN:-}" ]; then
+  echo "请先设置 BAIDU_NETDISK_ACCESS_TOKEN（百度网盘 OAuth token，约每月到期需重新授权）" >&2
+  exit 1
+fi
 
 REPO=liumeice/Folio
 STAGE="$(mktemp -d)"
