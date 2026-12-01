@@ -436,14 +436,25 @@ svg{display:block}
 .anno-icon-btn.anno-del:hover{background:rgba(199,53,60,.09);color:#C7353C}
 .app[data-theme="dark"] .anno-icon-btn.anno-del{color:#FF7B81}
 .app[data-theme="dark"] .anno-icon-btn.anno-del:hover{background:rgba(255,123,129,.12);color:#FF7B81}
-.anno-pick-list{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto;margin-bottom:8px}
-.anno-pick{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:1px solid var(--line);
-  border-radius:7px;background:var(--bg-edit);color:var(--text-2);font:inherit;font-size:12px;cursor:pointer;
-  text-align:left}
-.anno-pick:hover{background:var(--bg-hover);color:var(--text)}
-.anno-pick-quote{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.anno-pick-note{flex:0 1 auto;max-width:46%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  color:var(--text-3);font-size:11px}
+/* 一行多书签弹层（2026-12-01，视觉按 prototype/folio-multi-bookmark-popup.html）：
+ * 与单条编辑弹窗共用 .anno-pop 容器，multi 态覆盖尺寸与列表样式；颜色全走主题变量。 */
+.anno-pop.multi{width:288px;max-width:calc(100vw - 24px);padding:7px 8px 8px;border-radius:10px}
+.anno-pop.multi .anno-pop-head{margin:0 3px 3px;gap:7px}
+.anno-pop.multi .anno-pop-mode-icon{width:15px;height:15px}
+.anno-pop.multi .anno-pop-mode-icon .ico{width:14px;height:14px}
+.bm-count{flex:none;padding:1px 6px;border-radius:999px;background:var(--accent-bg);color:var(--accent);
+  font:600 9.5px/1.5 var(--font-mono);letter-spacing:.02em}
+.bm-list{display:flex;flex-direction:column;gap:1px;max-height:200px;overflow-x:hidden;overflow-y:auto;
+  overscroll-behavior:contain}
+.bm-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:7px;
+  width:100%;height:30px;padding:0 4px;border:0;border-radius:6px;background:transparent;
+  color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .12s}
+.bm-row:hover,.bm-row:focus-visible{background:var(--bg-hover);outline:none}
+.bm-idx{align-self:stretch;display:flex;align-items:center;justify-content:flex-end;
+  font:600 10.5px/1 var(--font-mono);color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.bm-quote{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text)}
+.bm-note{max-width:92px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:10.5px;color:var(--text-3)}
 .prose mark.anno-hl{background:color-mix(in srgb,var(--accent) 16%,transparent);
   border-bottom:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:2px;padding:0 1px;
   color:inherit;cursor:pointer}
@@ -627,9 +638,15 @@ svg{display:block}
 .editor-wrap.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:36px minmax(0,1fr);overflow:hidden}
 .editor-wrap.split .editor-bar{grid-column:1/-1;grid-row:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .editor-wrap.split .editor-bar::-webkit-scrollbar{display:none}
-.editor-wrap.split .editor-bar > *{flex:none}
+/* 不锁 flex:none（2026-12-01）：分栏开关会改变工具条内容宽度，锁死收缩会让预览按钮
+ * 随开关左右位移，用户在原位再点会落空。允许按常态收缩后，按钮位置稳定、可连续切换。 */
 .editor-wrap.split .editor-bar .sp{flex:1 1 auto}
 .editor-wrap.split .editor-main{grid-column:1;grid-row:2;border-right:1px solid var(--line)}
+/* 隐藏优先（0.3.1.238 修）：638 行 .editor-wrap.split 的 display:grid 与 632 行
+ * .editor-wrap.is-hidden 的 display:none 同权重且写在后面，会把隐藏顶掉——分栏预览开着时
+ * 点标题栏「阅读」/ Ctrl+E，编辑器仍盖在阅读窗上，看起来"切不回去"。补一条 0-3-0 复合选择器，
+ * 让 is-hidden 在任何分栏变体下都成立；日后新增 .editor-wrap.* 显示态必须一并复核。 */
+.editor-wrap.split.is-hidden{display:none}
 .preview-pane{grid-column:2;grid-row:2;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;
   background:var(--bg-view)}
 .preview-pane .prose{max-width:none;margin:0;padding:24px 32px 90px 52px}

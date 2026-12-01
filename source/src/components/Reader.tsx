@@ -1298,10 +1298,26 @@ export default function Reader() {
   function positionAnnoPop() {
     const cur = annoPop();
     if (!cur || !annoPopEl) return;
+    const multi = cur.mode === "mark" && cur.ids.length > 1 && !annoEditId();
+    // 多书签弹层固定 288 宽：清掉单条编辑态可能残留的内联宽度/高度
+    if (multi) {
+      annoPopEl.style.width = "";
+      annoPopEl.style.maxHeight = "";
+      annoPopEl.style.overflowY = "";
+    }
     const w = annoPopEl.offsetWidth;
     const h = annoPopEl.offsetHeight;
     let left: number;
     let top: number;
+    if (multi) {
+      // 原型口径：优先落在旗标左上方，避免盖住被标注的源码行；上方不足时翻到下方
+      left = cur.ax - w - 10;
+      top = cur.ay - 9 - h - 8;
+      if (top < 12) top = cur.ay + 9 + 8;
+      annoPopEl.style.left = Math.max(12, Math.min(left, window.innerWidth - w - 12)) + "px";
+      annoPopEl.style.top = Math.max(12, Math.min(top, window.innerHeight - h - 12)) + "px";
+      return;
+    }
     if (cur.mode === "mark") {
       left = cur.ax - w - 13;
       top = cur.ay - h / 2;
@@ -1950,7 +1966,7 @@ export default function Reader() {
           右下角垃圾桶/关闭/保存小图标；宽高随内容自适应并限制在窗口内 */}
       <Show when={annoPop()}>
         {(p2) => (
-          <div class="anno-pop"
+          <div class="anno-pop" classList={{ multi: p2().ids.length > 1 && !annoEditId() }}
             ref={(el) => {
               annoPopEl = el;
               queueMicrotask(() => {
@@ -1974,22 +1990,32 @@ export default function Reader() {
                 aria-label={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}>
                 <svg class="ico"><use href="#i-bookmark" /></svg>
               </span>
-              <span class="anno-pop-sec">
-                {annoQuoteOf(annoEditId())}
-              </span>
-              <span class="anno-pop-line">
-                {t("reader.lineLabel", {
-                  line: annoEditId() ? annoLineOf(annoEditId()!) : (p2().ids[0] ? annoLineOf(p2().ids[0]) : 1),
-                })}
-              </span>
+              <Show when={p2().ids.length > 1 && !annoEditId()}
+                fallback={<>
+                  <span class="anno-pop-sec">
+                    {annoQuoteOf(annoEditId())}
+                  </span>
+                  <span class="anno-pop-line">
+                    {t("reader.lineLabel", {
+                      line: annoEditId() ? annoLineOf(annoEditId()!) : (p2().ids[0] ? annoLineOf(p2().ids[0]) : 1),
+                    })}
+                  </span>
+                </>}>
+                <span class="anno-pop-sec">
+                  {t("reader.lineLabel", { line: p2().ids[0] ? annoLineOf(p2().ids[0]) : 1 })}
+                </span>
+                <span class="sp" />
+                <span class="bm-count">{t("anno.count", { n: p2().ids.length })}</span>
+              </Show>
             </div>
             <Show when={p2().ids.length > 1 && !annoEditId()}>
-              <div class="anno-pick-list">
+              <div class="bm-list">
                 <For each={p2().ids}>
-                  {(id) => (
-                    <button type="button" class="anno-pick" onClick={() => pickAnnoFromList(id)}>
-                      <span class="anno-pick-quote">{annoQuoteOf(id) || t("anno.markTitle")}</span>
-                      <span class="anno-pick-note">{s.bookmarks().find((b) => b.id === id)?.note ?? ""}</span>
+                  {(id, i) => (
+                    <button type="button" class="bm-row" onClick={() => pickAnnoFromList(id)}>
+                      <span class="bm-idx">{i() + 1}</span>
+                      <span class="bm-quote">{annoQuoteOf(id) || t("anno.markTitle")}</span>
+                      <span class="bm-note">{s.bookmarks().find((b) => b.id === id)?.note ?? ""}</span>
                     </button>
                   )}
                 </For>

@@ -302,6 +302,7 @@ export const zhCN = {
   "anno.markTitle": "查看书签",
   "anno.tipEmpty": "暂无备注",
   "anno.multi": "该行有 {n} 条书签",
+  "anno.count": "{n} 条",
   "anno.newTitle": "新建书签",
   "anno.editTitle": "编辑书签",
   "anno.notePlaceholder": "写下你的想法…",

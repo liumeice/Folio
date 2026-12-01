@@ -265,10 +265,12 @@ export default function TitleBar() {
 
       <div class="tbar-right">
         <div class="seg">
-          <button classList={{ on: s.mode() !== "edit" }} title={t("titlebar.mode.read.title")} onClick={() => { if (s.mode() === "edit") s.toggleEdit(); }}>
+          <button classList={{ on: s.mode() !== "edit" }} title={t("titlebar.mode.read.title")}
+            onClick={() => { if (s.mode() !== "read") s.toggleEdit(); }}>
             <svg class="ico ico-14"><use href="#i-eye" /></svg>{t("titlebar.mode.read")}
           </button>
-          <button classList={{ on: s.mode() === "edit" }} title={t("titlebar.mode.edit.title")} onClick={() => s.toggleEdit()}>
+          <button classList={{ on: s.mode() === "edit" }} title={t("titlebar.mode.edit.title")}
+            onClick={() => { if (s.mode() !== "edit") s.toggleEdit(); }}>
             <svg class="ico ico-14"><use href="#i-type" /></svg>{t("titlebar.mode.edit")}
           </button>
         </div>

@@ -295,6 +295,7 @@ export const enUS: Record<MessageKey, string> = {
   "anno.markTitle": "View bookmark",
   "anno.tipEmpty": "No note yet",
   "anno.multi": "{n} bookmarks on this line",
+  "anno.count": "{n} bookmarks",
   "anno.newTitle": "New bookmark",
   "anno.editTitle": "Edit bookmark",
   "anno.notePlaceholder": "Write your thoughts…",
