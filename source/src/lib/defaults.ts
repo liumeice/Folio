@@ -22,5 +22,6 @@ export const DEFAULT_SETTINGS: Settings = {
   restoreOnLaunch: true,
   softBreakBr: true,
   showEditPencil: true,
+  showLineNumbers: true,
   language: "auto",
 };

@@ -17,5 +17,6 @@
   "restoreOnLaunch": true,
   "softBreakBr": true,
   "language": "auto",
-  "showEditPencil": true
+  "showEditPencil": true,
+  "showLineNumbers": true
 }

@@ -554,3 +554,244 @@ mod tests {
         assert_eq!(dims_of(&b), Some((640, 480)));
     }
 }
+
+/* ══ 阅读标注书签 .mk 同目录存储（方案 2026-11-30）══════════════════════════
+ * 路径由 md 路径唯一推导，前端只传文档路径（SEC：不接受任意 bmk 路径）。
+ * .md 用「替换扩展名」foo.mk；.markdown/.txt 用「完整文件名+.mk」避免多扩展名互撞。
+ * 读写只做文本层；JSON 校验在 tauri 命令层（serde_json 在壳侧依赖）。 */
+
+/// 书签文件扩展名：2026-12-01 起 `.mk`；旧版 `.bmk` 仅作只读兼容。
+pub const BMK_EXT: &str = "mk";
+/// 旧版书签扩展名（0.3.0.222 及更早写出），只读兼容，不再新写。
+pub const BMK_EXT_LEGACY: &str = "bmk";
+
+fn bmk_path_with_ext(md: &Path, ext: &str) -> PathBuf {
+    let de = md.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if de == "markdown" || de == "txt" {
+        let name = md.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        md.with_file_name(format!("{name}.{ext}"))
+    } else {
+        md.with_extension(ext)
+    }
+}
+
+/// 书签文件路径推导：foo.md → foo.mk；foo.markdown → foo.markdown.mk；foo.txt → foo.txt.mk
+pub fn bmk_path_for(md: &Path) -> PathBuf {
+    bmk_path_with_ext(md, BMK_EXT)
+}
+
+/// 旧版 `.bmk` 路径（只读兼容）：foo.md → foo.bmk 等，规则同上。
+pub fn bmk_legacy_path_for(md: &Path) -> PathBuf {
+    bmk_path_with_ext(md, BMK_EXT_LEGACY)
+}
+
+/// 读取书签文件文本：不存在 → Ok(None)（空书签）；只接受受支持文档路径。
+/// `.mk` 缺失时回退读旧版 `.bmk`（不落盘、不迁移，保存时自然写回 `.mk`）。
+pub fn bmk_read_text(md: &Path) -> Result<Option<String>> {
+    if !is_supported(md) {
+        return Err(CoreError::Unsupported(md.display().to_string()));
+    }
+    let p = bmk_path_for(md);
+    if !p.is_file() {
+        let legacy = bmk_legacy_path_for(md);
+        if !legacy.is_file() {
+            return Ok(None);
+        }
+        return read_text(&legacy).map(Some);
+    }
+    read_text(&p).map(Some)
+}
+
+/// 原子写书签：同目录唯一临时文件 + 替换；返回正式路径。
+pub fn bmk_write_text(md: &Path, text: &str) -> Result<PathBuf> {
+    if !is_supported(md) {
+        return Err(CoreError::Unsupported(md.display().to_string()));
+    }
+    let path = bmk_path_for(md);
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("bookmark.mk").to_string();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!(".{name}.tmp-{}-{stamp}", std::process::id()));
+    fs::write(&tmp, text.as_bytes())?;
+    if path.exists() {
+        fs::remove_file(&path)?; // Windows 上 rename 不覆盖既有文件
+    }
+    if let Err(e) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(path)
+}
+
+/// 删除书签文件（不存在视为成功）。只接受受支持文档路径；旧版 `.bmk` 一并清掉。
+pub fn bmk_delete(md: &Path) -> Result<()> {
+    if !is_supported(md) {
+        return Err(CoreError::Unsupported(md.display().to_string()));
+    }
+    for p in [bmk_path_for(md), bmk_legacy_path_for(md)] {
+        if p.is_file() {
+            fs::remove_file(&p)?;
+        }
+    }
+    Ok(())
+}
+
+/// 文档改名时同步改名书签文件（目标已存在时报冲突，绝不静默覆盖）。
+/// 旧版 `.bmk` 源文件改名为新文档的 `.mk`（顺带完成迁移）。
+pub fn bmk_rename(old_md: &Path, new_md: &Path) -> Result<()> {
+    if !is_supported(old_md) || !is_supported(new_md) {
+        return Err(CoreError::Unsupported(format!(
+            "{} -> {}",
+            old_md.display(),
+            new_md.display()
+        )));
+    }
+    let src = {
+        let cur = bmk_path_for(old_md);
+        if cur.is_file() {
+            cur
+        } else {
+            let legacy = bmk_legacy_path_for(old_md);
+            if legacy.is_file() {
+                legacy
+            } else {
+                return Ok(());
+            }
+        }
+    };
+    let new = bmk_path_for(new_md);
+    if new.exists() {
+        return Err(CoreError::Invalid("BMK_CONFLICT".into()));
+    }
+    fs::rename(&src, &new)?;
+    Ok(())
+}
+
+
+#[cfg(test)]
+mod bmk_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// 并行测试下 SystemTime 分辨率可能重复，追加原子序号保证目录唯一。
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn tmpdir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "folio-bmk-test-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn bmk_path_rules() {
+        assert_eq!(bmk_path_for(Path::new("D:/docs/foo.md")), PathBuf::from("D:/docs/foo.mk"));
+        assert_eq!(
+            bmk_path_for(Path::new("D:/docs/foo.markdown")),
+            PathBuf::from("D:/docs/foo.markdown.mk")
+        );
+        assert_eq!(bmk_path_for(Path::new("D:/docs/foo.txt")), PathBuf::from("D:/docs/foo.txt.mk"));
+        // 大小写扩展名同规则
+        assert_eq!(bmk_path_for(Path::new("D:/docs/FOO.MD")), PathBuf::from("D:/docs/FOO.mk"));
+        // 带点与 Unicode 文件名
+        assert_eq!(bmk_path_for(Path::new("D:/docs/v1.2.notes.md")), PathBuf::from("D:/docs/v1.2.notes.mk"));
+        assert_eq!(
+            bmk_path_for(Path::new("D:/docs/阅读与编辑.md")),
+            PathBuf::from("D:/docs/阅读与编辑.mk")
+        );
+        // 旧版扩展名同一套推导规则（只读兼容 + 改名迁移）
+        assert_eq!(bmk_legacy_path_for(Path::new("D:/docs/foo.md")), PathBuf::from("D:/docs/foo.bmk"));
+        assert_eq!(
+            bmk_legacy_path_for(Path::new("D:/docs/foo.txt")),
+            PathBuf::from("D:/docs/foo.txt.bmk")
+        );
+    }
+
+    #[test]
+    fn bmk_legacy_bmk_read_compat() {
+        let d = tmpdir();
+        let md = d.join("a.md");
+        fs::write(&md, "").unwrap();
+        fs::write(bmk_legacy_path_for(&md), "old").unwrap();
+        assert_eq!(bmk_read_text(&md).unwrap().unwrap(), "old", ".mk 缺失时读旧 .bmk");
+        bmk_write_text(&md, "new").unwrap();
+        assert!(bmk_path_for(&md).exists(), "新写一律落 .mk");
+        assert_eq!(bmk_read_text(&md).unwrap().unwrap(), "new", ".mk 优先于旧 .bmk");
+        bmk_delete(&md).unwrap();
+        assert!(!bmk_path_for(&md).exists() && !bmk_legacy_path_for(&md).exists());
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn bmk_legacy_rename_migrates_to_mk() {
+        let d = tmpdir();
+        let a = d.join("a.md");
+        let b = d.join("b.md");
+        fs::write(&a, "").unwrap();
+        fs::write(bmk_legacy_path_for(&a), "legacy").unwrap();
+        bmk_rename(&a, &b).unwrap();
+        assert!(!bmk_legacy_path_for(&a).exists());
+        assert_eq!(fs::read_to_string(bmk_path_for(&b)).unwrap(), "legacy");
+        assert_eq!(bmk_read_text(&b).unwrap().unwrap(), "legacy");
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn bmk_roundtrip_write_read_delete() {
+        let d = tmpdir();
+        let md = d.join("a.md");
+        fs::write(&md, "# t
+").unwrap();
+        assert_eq!(bmk_read_text(&md).unwrap(), None, "缺文件 → None");
+        bmk_write_text(&md, "{\"format\":\"folio-bmk\"}").unwrap();
+        assert_eq!(bmk_read_text(&md).unwrap().unwrap(), "{\"format\":\"folio-bmk\"}");
+        // 覆盖写（原文件存在时走删+改名）
+        bmk_write_text(&md, "v2").unwrap();
+        assert_eq!(bmk_read_text(&md).unwrap().unwrap(), "v2");
+        // 无临时文件残留
+        let leftovers: Vec<_> = fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
+        bmk_delete(&md).unwrap();
+        assert_eq!(bmk_read_text(&md).unwrap(), None);
+        bmk_delete(&md).unwrap(); // 再删不报错
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn bmk_rename_moves_and_conflicts() {
+        let d = tmpdir();
+        let a = d.join("a.md");
+        let b = d.join("b.md");
+        fs::write(&a, "").unwrap();
+        bmk_write_text(&a, "x").unwrap();
+        bmk_rename(&a, &b).unwrap();
+        assert!(!bmk_path_for(&a).exists());
+        assert_eq!(bmk_read_text(&b).unwrap().unwrap(), "x");
+        // 目标已存在 → BMK_CONFLICT（不覆盖）
+        bmk_write_text(&a, "y").unwrap();
+        let err = bmk_rename(&a, &b).unwrap_err().to_string();
+        assert!(err.contains("BMK_CONFLICT"), "{err}");
+        assert_eq!(bmk_read_text(&b).unwrap().unwrap(), "x", "冲突时目标保持原样");
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn bmk_rejects_unsupported_path() {
+        assert!(bmk_read_text(Path::new("D:/docs/a.png")).is_err());
+        assert!(bmk_write_text(Path::new("D:/docs/a.png"), "x").is_err());
+    }
+}

@@ -21,6 +21,10 @@ export default function Icons() {
       <symbol id="i-open-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M8.5 16.5 14 11"/><path d="M10.5 11H14v3.5"/></symbol>
       <symbol id="i-open-folder" viewBox="0 0 24 24"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.96 2.5L19.5 18a2 2 0 0 1-1.96 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
       <symbol id="i-recent" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 8.5-8.5 9.75 9.75 0 0 0-6.37 2.6L3.5 8"/><path d="M3.5 4.5v4h4"/><path d="M12 8v4l3.5 2"/></symbol>
+      <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 3.75h10A2.25 2.25 0 0 1 19.25 6v14.15a.85.85 0 0 1-1.34.7L12 16.5l-5.91 4.35a.85.85 0 0 1-1.34-.7V6A2.25 2.25 0 0 1 7 3.75Z"/><path d="M9.1 7.5h5.8"/></symbol>
+      <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="6.5" ry="2.5"/><path d="M5.5 6v6c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5V6"/><path d="M5.5 12v6c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-6"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-2.9 7.8-7 10-4.1-2.2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+      <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 8.5c2.5-2 5.6-3 9-3 3.4 0 6.5 1 9 3M6 12c1.7-1.3 3.8-2 6-2 2.2 0 4.3.7 6 2M9 15.5c1-.8 2-1.2 3-1.2 1 0 2 .4 3 1.2"/><circle cx="12" cy="19" r="1"/><path d="M4 4l16 16"/></symbol>
       <symbol id="i-outline" viewBox="0 0 24 24"><path d="M5 6h.01"/><path d="M9 6h11"/><path d="M9 12h.01"/><path d="M13 12h7"/><path d="M9 18h.01"/><path d="M13 18h7"/></symbol>
       <symbol id="i-file" viewBox="0 0 24 24"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4"/></symbol>
       {/* 另存为（2026-11-18）：软盘轮廓 + 出离箭头，线条制式同工具图标集 */}

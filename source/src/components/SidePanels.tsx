@@ -48,6 +48,9 @@ export function Rail() {
       <button title={t("rail.outline")} classList={{ on: s.side() === "outline" }} onClick={() => s.setSide("outline")}>
         <svg class="ico ico-20"><use href="#i-outline" /></svg>
       </button>
+      <button title={t("rail.bookmarks")} classList={{ on: s.side() === "bookmarks" }} onClick={() => toggle("bookmarks")}>
+        <svg class="ico ico-20"><use href="#i-bookmark" /></svg>
+      </button>
       {/* 2026-11-16：rail 底部 ⚙ 与 ⊕ 搜索钮都已撤——搜索入口=标题栏钮 / Ctrl+F / 「文档」菜单 */}
     </div>
   );
@@ -438,6 +441,83 @@ function RecentItem(props: { r: RecentDoc }) {
         <svg class="ico ico-12"><use href="#i-x" /></svg>
       </span>
     </div>
+  );
+}
+
+
+/** 书签面板（方案 2026-11-30，交互与卡片样式按原型）：当前文档书签列表；
+ *  数据源是 Reader 解析后的 ui.annoItems（含 ok/moved/dead 状态）；点击经 gotoAnno 回跳。 */
+export function BookmarksPanel() {
+  const s = useStore();
+  const items = () => ui.annoItems();
+  const alive = () => items().filter((x) => x.state !== "dead");
+  const dead = () => items().filter((x) => x.state === "dead");
+  return (
+    <>
+      <div class="side-head">
+        <div class="side-title">
+          {t("side.bookmarks.title")}
+          <span class="sp" />
+          <span class="anno-count">{String(items().length)}</span>
+        </div>
+      </div>
+      <div class="side-body">
+        <Show when={items().length > 0} fallback={
+          <div class="anno-empty">
+            {t("anno.empty")}
+            <br />
+            {t("anno.emptyHint")}
+          </div>
+        }>
+          <div id="anno-list">
+            <For each={alive()}>
+              {(it) => (
+                <div class="anno-card" role="button" tabindex="0" title={t("anno.gotoHint")}
+                  onClick={() => ui.gotoAnno(it.id)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ui.gotoAnno(it.id); } }}>
+                  <div class="anno-card-head">
+                    <span class="anno-sec">{it.quote || t("anno.markTitle")}</span>
+                    <span class="anno-acts">
+                      <button class="anno-act" type="button" title={t("anno.delete")}
+                        onClick={(e) => { e.stopPropagation(); s.removeBookmark(it.id); s.toast(t("anno.deleted")); }}>
+                        <svg class="ico ico-12"><use href="#i-x" /></svg>
+                      </button>
+                    </span>
+                  </div>
+                  <div class="anno-meta">
+                    {t("reader.lineLabel", { line: it.line })}
+                    {it.state === "moved" ? " · " + t("anno.moved") : ""}
+                  </div>
+                  <Show when={it.note}>
+                    <div class="anno-note">{it.note}</div>
+                  </Show>
+                </div>
+              )}
+            </For>
+            <Show when={dead().length > 0}>
+              <div class="anno-sep-title">{t("anno.dead")}</div>
+              <For each={dead()}>
+                {(it) => (
+                  <div class="anno-card dead">
+                    <div class="anno-card-head">
+                      <span class="anno-sec">{it.quote || t("anno.markTitle")}</span>
+                      <span class="anno-acts">
+                        <button class="anno-act" type="button" title={t("anno.delete")}
+                          onClick={() => { s.removeBookmark(it.id); s.toast(t("anno.deleted")); }}>
+                          <svg class="ico ico-12"><use href="#i-x" /></svg>
+                        </button>
+                      </span>
+                    </div>
+                    <div class="anno-meta">{t("reader.lineLabel", { line: it.line })}</div>
+                  </div>
+                )}
+              </For>
+            </Show>
+          </div>
+        </Show>
+      </div>
+      <div class="side-foot">{t("anno.foot")}</div>
+    </>
   );
 }
 

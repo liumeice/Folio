@@ -542,3 +542,23 @@ export function clearHits() {
 }
 
 export function escapeAttr(s: string) { return escapeHtml(s); }
+
+/* ── 阅读标注书签（方案 2026-11-30）：Reader 解析后的视图供侧栏展示；侧栏点击经桥回跳 ── */
+export interface AnnoItem {
+  id: string;
+  /** 1 起源码行号 */
+  line: number;
+  state: "ok" | "moved" | "dead";
+  /** 选择文本（侧栏卡片标题，替代章节名；2026-12-01 需求） */
+  quote: string;
+  section: string;
+  note: string;
+}
+export const [annoItems, setAnnoItems] = createSignal<AnnoItem[]>([]);
+let annoGoto: ((id: string) => void) | null = null;
+export function registerAnnoGoto(fn: ((id: string) => void) | null) {
+  annoGoto = fn;
+}
+export function gotoAnno(id: string) {
+  annoGoto?.(id);
+}

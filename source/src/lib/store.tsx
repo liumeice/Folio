@@ -10,8 +10,7 @@ import { api, type FileChangedEvent } from "./api";
 import { swapPathPrefix } from "./filename";
 import { DEFAULT_SETTINGS } from "./defaults";
 import { t, resolveLocale } from "./i18n/index.ts";
-import { formatPercent } from "./i18n/format.ts";
-import type { DocFull, DocMeta, FormatResult, HistEntry, Position, RecentDoc, Settings } from "./types";
+import type { Bookmark, BookmarkFile, DocFull, DocMeta, FormatResult, HistEntry, Position, RecentDoc, Settings } from "./types";
 
 import { isTypesetSettled, lineForSec, navForHistEntrySameDoc, navForRestorePos, type NavRequest } from "./nav";
 import { ancestorChain, buildOutlineTree } from "./oltree";
@@ -42,7 +41,7 @@ function getDraft(path: string): { text: string; at: number } | null {
 }
 
 /** 侧边面板三态：大纲 / 文档库（目录树）/ 最近打开（历史）。库与历史是两套独立清单。 */
-export type SideView = "outline" | "library" | "recents" | null;
+export type SideView = "outline" | "library" | "recents" | "bookmarks" | null;
 export type ToastItem = { id: number; text: string };
 export type { NavRequest };
 
@@ -101,6 +100,17 @@ export interface Store {
   setDraft(v: string): void;
   /** 编辑按键轻量通道（P1-3）：只挂脏 + 合并一次防抖快照，不在每次 docChanged 里复制全文 */
   markDraftChanged(): void;
+  /** 预览阅读中勾选任务后镜像新草稿（编辑器事务已改文本；防抖草稿持久化+脏标记） */
+  noteDraftTick(text: string): void;
+  /** 当前文档书签文件（.mk，方案 2026-11-30）；未载入/没有 → null */
+  bookmarkFile(): BookmarkFile | null;
+  /** 当前文档书签列表（便捷读） */
+  bookmarks(): Bookmark[];
+  addBookmark(bm: Bookmark): void;
+  updateBookmark(id: string, patch: Partial<Pick<Bookmark, "note" | "color">>): void;
+  removeBookmark(id: string): void;
+  /** 冲刷待写书签（切换文档/退出前） */
+  flushBookmarks(): Promise<void>;
   /** 保存。返回 false = 未保存成功（取消对话框/写盘失败），调用方（如 closeTab）必须据此中止后续动作 */
   save(customMsg?: string, force?: boolean): Promise<boolean>;
   /** Ctrl+S/菜单「保存」入口：模式自适应（§6.4），干净时如实提示 */
@@ -436,7 +446,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
           ?? { kind: "restore", sec: pos.sec, secText: pos.secText, ratio: pos.ratio, secOff: pos.secOff });
         // 位置恢复同属「主动跳转」：旧库可能只有 secText，按文本兜一层
         revealOutline(pos.sec ?? doc.outline.find((o) => o.text === pos.secText)?.sec);
-        if (!opts?.quiet) toast(t("store.restored", { name: doc.meta.fileName, pct: formatPercent(pos.ratio) }));
+        // 2026-12-01 需求：不再提示「已恢复上次阅读位置」（过于频繁）
       } else if (!first) {
         setNavRequest({ kind: "top" });
       }
@@ -743,6 +753,128 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       if (t != null) setDraft(t);
     }, 250);
   }
+  /** 预览阅读中点任务勾选（需求 2026-11-30 方案 A）：编辑器侧已经用最小事务翻转了草稿文本，
+   *  这里只把新草稿镜像回 store 状态——原地换 previewDoc.src 保持对象身份（Reader 不整篇重渲染，
+   *  图片不重建、滚动不跳），刷新脏标记并重排草稿持久化防抖。 */
+  function noteDraftTick(text: string) {
+    const cur = current();
+    if (!cur) return;
+    const shown = previewDoc();
+    if (shown && shown.src !== text) shown.src = text;
+    cancelDraftTimers();
+    setDraftSrc(text);
+    recomputeDirty();
+    draftTimer = window.setTimeout(() => persistDraft(cur.meta.path, text), 400);
+  }
+  /* ── 阅读标注书签（方案 2026-11-30）：按文档路径缓存，300ms 防抖写 .mk ──
+   * 事实源是同目录 .mk；本缓存只为 UI 与防抖；切换文档/退出前 flush。 */
+  const [bmkFiles, setBmkFiles] = createSignal<Record<string, BookmarkFile>>({});
+  const [bmkLoaded, setBmkLoaded] = createSignal<Record<string, true>>({});
+  const bmkKeyOf = (p: string) => p.toLowerCase();
+  const bmkTimers: Record<string, number> = {};
+  let lastBmkPath: string | null = null;
+  function bookmarkFile(): BookmarkFile | null {
+    const cur = current();
+    return cur ? bmkFiles()[bmkKeyOf(cur.meta.path)] ?? null : null;
+  }
+  function bookmarks(): Bookmark[] {
+    return bookmarkFile()?.bookmarks ?? [];
+  }
+  function setBmkFile(path: string, file: BookmarkFile | null) {
+    const key = bmkKeyOf(path);
+    setBmkFiles((m) => {
+      const n = { ...m };
+      if (file) n[key] = file;
+      else delete n[key];
+      return n;
+    });
+  }
+  async function flushBmk(path?: string) {
+    const p = path ?? lastBmkPath;
+    if (!p) return;
+    const key = bmkKeyOf(p);
+    window.clearTimeout(bmkTimers[key]);
+    delete bmkTimers[key];
+    const f = bmkFiles()[key];
+    if (!f) return;
+    try {
+      await api.saveBookmarks(p, f);
+    } catch (e) {
+      toast(t(api.bmkErrorKey(e)));
+    }
+  }
+  function scheduleBmkSave() {
+    const cur = current();
+    if (!cur) return;
+    const key = bmkKeyOf(cur.meta.path);
+    window.clearTimeout(bmkTimers[key]);
+    bmkTimers[key] = window.setTimeout(() => {
+      delete bmkTimers[key];
+      void flushBmk(cur.meta.path);
+    }, 300);
+  }
+  function touchBmk(path: string, file: BookmarkFile, schedule = true) {
+    file.updatedAt = new Date().toISOString();
+    setBmkFile(path, file);
+    if (schedule) scheduleBmkSave();
+  }
+  function addBookmark(bm: Bookmark) {
+    const cur = current();
+    if (!cur) return;
+    const f = bookmarkFile() ?? {
+      format: "folio-bmk",
+      version: 1,
+      doc: cur.meta.fileName,
+      updatedAt: "",
+      bookmarks: [],
+    };
+    touchBmk(cur.meta.path, { ...f, bookmarks: [...f.bookmarks, bm] });
+  }
+  function updateBookmark(id: string, patch: Partial<Pick<Bookmark, "note" | "color">>) {
+    const cur = current();
+    const f = bookmarkFile();
+    if (!cur || !f) return;
+    const now = new Date().toISOString();
+    touchBmk(cur.meta.path, {
+      ...f,
+      bookmarks: f.bookmarks.map((b) => (b.id === id ? { ...b, ...patch, updatedAt: now } : b)),
+    });
+  }
+  function removeBookmark(id: string) {
+    const cur = current();
+    const f = bookmarkFile();
+    if (!cur || !f) return;
+    touchBmk(cur.meta.path, { ...f, bookmarks: f.bookmarks.filter((b) => b.id !== id) });
+  }
+  async function flushBookmarks() {
+    await flushBmk();
+  }
+  // 当前文档切换：先冲刷上一篇的待写，再异步载入这篇（已载入不重复读盘）
+  createEffect(() => {
+    const cur = current();
+    const p = cur?.meta.path ?? null;
+    if (lastBmkPath && lastBmkPath !== p) void flushBmk(lastBmkPath);
+    lastBmkPath = p;
+    if (!p) return;
+    const key = bmkKeyOf(p);
+    if (bmkLoaded()[key]) return;
+    setBmkLoaded((m) => ({ ...m, [key]: true }));
+    void (async () => {
+      try {
+        const f = await api.loadBookmarks(p);
+        setBmkFile(p, f);
+      } catch (e) {
+        setBmkFile(p, null);
+        toast(t(api.bmkErrorKey(e)));
+      }
+    })();
+  });
+  if (typeof window !== "undefined") {
+    window.addEventListener("beforeunload", () => {
+      void flushBmk();
+    });
+  }
+
   async function save(customMsg?: string, force = false): Promise<boolean> {
     // 保存中防重入：按钮连点 / Ctrl+S 与按钮同时触发都只跑一趟
     if (saving()) return false;
@@ -1000,6 +1132,28 @@ export function StoreProvider(props: ParentProps): JSX.Element {
         return true;
       }
       await api.writeFile(path, content, cur.encoding);
+      // 书签随另存为复制到新路径（方案 §7.3）：旧文件有书签才复制；失败只提示、不阻断另存为
+      {
+        const oldPath = cur.meta.path;
+        const oldF = bmkFiles()[bmkKeyOf(oldPath)];
+        void (async () => {
+          try {
+            const f = oldF ?? (await api.loadBookmarks(oldPath));
+            if (!f || !f.bookmarks.length) return;
+            const name = path.split(/[\\/]/).pop() ?? cur.meta.fileName;
+            const copy: BookmarkFile = {
+              ...f,
+              doc: name,
+              updatedAt: new Date().toISOString(),
+              bookmarks: f.bookmarks.map((bm) => ({ ...bm })),
+            };
+            await api.saveBookmarks(path, copy);
+            setBmkFile(path, copy);
+          } catch (e) {
+            toast(t(api.bmkErrorKey(e)));
+          }
+        })();
+      }
       const next = await api.openDoc(path);
       const oldId = cur.meta.id;
       if (mode() === "edit") endEdit();
@@ -1078,6 +1232,33 @@ export function StoreProvider(props: ParentProps): JSX.Element {
         localStorage.removeItem(DRAFT_PREFIX + oldPath);
       }
     } catch { /* 配额：草稿搬家失败不拦重命名本身 */ }
+    // 书签文件随文档改名（方案 §7.2）：先搬内存缓存防载入竞态，再冲刷旧键→改名→补载新文件
+    {
+      const oldKey = bmkKeyOf(oldPath);
+      const newKey = bmkKeyOf(next.path);
+      const cached = bmkFiles()[oldKey];
+      if (cached) {
+        setBmkFiles((m) => {
+          const n = { ...m };
+          delete n[oldKey];
+          n[newKey] = { ...cached, doc: next.fileName };
+          return n;
+        });
+        setBmkLoaded((m) => ({ ...m, [newKey]: true }));
+      }
+      void (async () => {
+        try {
+          await flushBmk(oldPath);
+          await api.renameBookmarks(oldPath, next.path);
+          if (!cached) {
+            setBmkLoaded((m) => ({ ...m, [newKey]: true }));
+            setBmkFile(next.path, await api.loadBookmarks(next.path));
+          }
+        } catch (e) {
+          toast(t(api.bmkErrorKey(e)));
+        }
+      })();
+    }
   }
 
   /* ── 文件夹「重命名」成功后的内存同步（增强 2026-11-20）──
@@ -1293,7 +1474,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     mode, dirty, saving, side, focusMode, activeSec, toasts, navRequest, histIdx, histLen: () => history.length, draftSrc,
     tabs, activeTabId, closeTab,
     refreshDocs, openMeta, openPath, openSlug, requestAnchor, revealOutline,
-    enterEdit, enterEditAt, toggleEdit, cancelEdit, pushHist, setDraft, markDraftChanged, save, saveSmart, saveAndReturn, saveAs, discard, applySaved, applyFormatted, applyRenamed, applyRenamedFolder,
+    enterEdit, enterEditAt, toggleEdit, cancelEdit, pushHist, setDraft, markDraftChanged, noteDraftTick, bookmarkFile, bookmarks, addBookmark, updateBookmark, removeBookmark, flushBookmarks, save, saveSmart, saveAndReturn, saveAs, discard, applySaved, applyFormatted, applyRenamed, applyRenamedFolder,
     noteExternalChange, reloadExternal, applyExternalReload, keepExternal, dismissExternal, manualReload,
     saveSettings, flushSettings, setSide, toggleFocus, toast, setActiveSec,
     schedulePosition, flushPosition, providePositionSource,

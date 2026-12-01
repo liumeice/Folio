@@ -2,10 +2,11 @@
  * localStorage + 内置示例，保证 UI 可在无 Rust 工具链的环境开发验证。
  * 回退层不是产品特性 —— 正式版一切以 Rust 为准。 */
 import type {
-  DirListing, DocFull, DocMeta, FormatOptions, FormatResult, OpenRequest, Position, RecentDoc,
-  RecentReport, ScanReport, SearchHit, SearchQuery, Settings,
+  BookmarkFile, DirListing, DocFull, DocMeta, FormatOptions, FormatResult, OpenRequest, Position,
+  RecentDoc, RecentReport, ScanReport, SearchHit, SearchQuery, Settings,
 } from "./types";
 import type { ApiError, Locale } from "./i18n/types.ts";
+import type { MessageKey } from "./i18n/index.ts";
 import { t, locale } from "./i18n/index.ts";
 import { DEFAULT_SETTINGS } from "./defaults";
 import { RANGE, clampNum } from "./typography";
@@ -286,6 +287,7 @@ function sanitizeSettings(raw: unknown): Settings | null {
     restoreOnLaunch: typeof o.restoreOnLaunch === "boolean" ? o.restoreOnLaunch : D.restoreOnLaunch,
     softBreakBr: typeof o.softBreakBr === "boolean" ? o.softBreakBr : D.softBreakBr,
     showEditPencil: typeof o.showEditPencil === "boolean" ? o.showEditPencil : D.showEditPencil,
+    showLineNumbers: typeof o.showLineNumbers === "boolean" ? o.showLineNumbers : D.showLineNumbers,
     language: en(o.language, ["auto", "zh-CN", "en-US"] as const, D.language),
   };
 }
@@ -1015,6 +1017,11 @@ export const api = {
   openDoc: apiOpenDoc,
   openBySlug: apiOpenBySlug,
   saveDoc: apiSaveDoc,
+  loadBookmarks,
+  saveBookmarks,
+  deleteBookmarks,
+  renameBookmarks,
+  bmkErrorKey,
   watchDocument,
   onFileChanged,
   renameDoc: apiRenameDoc,
@@ -1055,3 +1062,74 @@ export const api = {
   pickSaveDoc: apiPickSaveDoc,
   pickFolder: apiPickFolder,
 };
+
+/* ══ 阅读标注书签 .mk（方案 2026-11-30）════════════════════════════════════
+ * 后端/前端只认「文档路径」，.mk 路径由 Rust 推导；浏览器 mock 用 localStorage 按路径模拟，
+ * 目录里看不到 .mk 属 mock 限制（正式版同目录落盘）。空数组=删除文件（与命令层同口径）。 */
+const bmkKey = (path: string) => `folio-bmk:${path.toLowerCase()}`;
+
+export async function loadBookmarks(path: string): Promise<BookmarkFile | null> {
+  if (isTauri) return invoke<BookmarkFile | null>("load_bookmarks", { path });
+  const raw = localStorage.getItem(bmkKey(path));
+  if (raw == null) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new Error("BMK_INVALID: json");
+  }
+  const o = v as Partial<BookmarkFile> | null;
+  if (!o || o.format !== "folio-bmk") throw new Error("BMK_INVALID: format");
+  if (typeof o.version === "number" && o.version > 1) throw new Error("BMK_VERSION: " + o.version);
+  return o as BookmarkFile;
+}
+
+export async function saveBookmarks(path: string, data: BookmarkFile): Promise<void> {
+  if (isTauri) {
+    await invoke("save_bookmarks", { path, data });
+    return;
+  }
+  if (!data.bookmarks.length) {
+    localStorage.removeItem(bmkKey(path));
+    return;
+  }
+  const name = path.split(/[\/]/).pop() ?? path;
+  const out = { ...data, format: "folio-bmk", version: 1, doc: name };
+  localStorage.setItem(bmkKey(path), JSON.stringify(out, null, 2) + "\n");
+}
+
+export async function deleteBookmarks(path: string): Promise<void> {
+  if (isTauri) {
+    await invoke("delete_bookmarks", { path });
+    return;
+  }
+  localStorage.removeItem(bmkKey(path));
+}
+
+export async function renameBookmarks(oldPath: string, newPath: string): Promise<void> {
+  if (isTauri) {
+    await invoke("rename_bookmarks", { oldPath, newPath });
+    return;
+  }
+  const raw = localStorage.getItem(bmkKey(oldPath));
+  if (raw == null) return;
+  if (localStorage.getItem(bmkKey(newPath)) != null) throw new Error("BMK_CONFLICT: target exists");
+  localStorage.removeItem(bmkKey(oldPath));
+  const name = newPath.split(/[\/]/).pop() ?? newPath;
+  try {
+    const v = JSON.parse(raw);
+    v.doc = name;
+    localStorage.setItem(bmkKey(newPath), JSON.stringify(v, null, 2) + "\n");
+  } catch {
+    localStorage.setItem(bmkKey(newPath), raw);
+  }
+}
+
+/** 书签错误串 → 本地化文案 key（BMK_INVALID / BMK_VERSION / BMK_CONFLICT / 其余按 IO） */
+export function bmkErrorKey(e: unknown): MessageKey {
+  const msg = typeof e === "string" ? e : e instanceof Error ? e.message : String(e ?? "");
+  if (msg.includes("BMK_VERSION")) return "bmk.err.version";
+  if (msg.includes("BMK_CONFLICT")) return "bmk.err.conflict";
+  if (msg.includes("BMK_INVALID")) return "bmk.err.invalid";
+  return "bmk.err.io";
+}

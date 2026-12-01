@@ -216,6 +216,32 @@ async fn save_doc(path: String, content: String, force: Option<bool>, encoding: 
     spawn_db(&state, move |db| commands::save(db, &path, &content, force.unwrap_or(false), &enc)).await
 }
 
+/// 阅读标注书签（方案 2026-11-30）：路径一律为文档路径，.mk 由后端推导（SEC）。
+#[tauri::command]
+async fn load_bookmarks(path: String) -> Result<Option<folio_core::BookmarkFile>, String> {
+    reject_dotdot(&path).map_err(|e| e.detail)?;
+    commands::load_bookmarks(&path)
+}
+
+#[tauri::command]
+async fn save_bookmarks(path: String, data: folio_core::BookmarkFile) -> Result<(), String> {
+    reject_dotdot(&path).map_err(|e| e.detail)?;
+    commands::save_bookmarks(&path, data)
+}
+
+#[tauri::command]
+async fn delete_bookmarks(path: String) -> Result<(), String> {
+    reject_dotdot(&path).map_err(|e| e.detail)?;
+    commands::delete_bookmarks(&path)
+}
+
+#[tauri::command]
+async fn rename_bookmarks(old_path: String, new_path: String) -> Result<(), String> {
+    reject_dotdot(&old_path).map_err(|e| e.detail)?;
+    reject_dotdot(&new_path).map_err(|e| e.detail)?;
+    commands::rename_bookmarks(&old_path, &new_path)
+}
+
 /// 外部修改监听（2026-11-27 方案）：path=None 取消；重复调用替换旧监听。
 /// 监听失败只返回错误串，前端静默降级；手动「重新加载文档」始终可用。
 #[tauri::command]
@@ -1013,6 +1039,10 @@ pub fn run() {
             open_by_slug,
             save_doc,
             watch_document,
+            load_bookmarks,
+            save_bookmarks,
+            delete_bookmarks,
+            rename_bookmarks,
             rename_doc,
             rename_dir,
             format_markdown,

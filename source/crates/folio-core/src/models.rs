@@ -151,6 +151,61 @@ pub struct SearchQuery {
 
 /// 排版/界面偏好。fs 分字体基线；width/lh 对阅读区生效。
 /// 结构级 default：带着旧版本 JSON（缺字段）升级不得整体回退默认值。
+/// 阅读标注书签文件（《Folio 阅读标注书签 .mk 同目录存储方案》v1.0，2026-11-30）：
+/// 每篇文档同目录一个 `<名>.mk`，UTF-8 JSON、版本化；行号在本文件中统一 1 起。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkFile {
+    /// 固定 "folio-bmk"（加载时强校验）
+    pub format: String,
+    /// 当前为 1；高于支持版本时只读/报错，不回写
+    pub version: u32,
+    /// 源文件名，仅诊断用；不规范时不作为加载门槛
+    #[serde(default)]
+    pub doc: Option<String>,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: String,
+    /// "line" | "range"
+    pub kind: String,
+    pub anchor: BookmarkAnchor,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// 多级锚点：行号 + 选中文字 + 前后文 + 章节（重定位按方案 §5.3 顺序）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkAnchor {
+    /// 1 起源码行号
+    pub start_line: u32,
+    /// 1 起源码行号，行书签等于 start_line
+    pub end_line: u32,
+    #[serde(default)]
+    pub quote: Option<String>,
+    #[serde(default)]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub suffix: Option<String>,
+    #[serde(default)]
+    pub section: Option<String>,
+    #[serde(default)]
+    pub section_line: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -190,6 +245,8 @@ pub struct Settings {
     /// 阅读窗悬停正文块时左侧显示编辑铅笔（需求 2026-11-30）；false = 隐藏铅笔图标，
     /// 右键「编辑此处」不受此开关影响。旧库 JSON 缺此字段 → true，无需数据库迁移。
     pub show_edit_pencil: bool,
+    /// 阅读窗左侧显示源码行号（需求 2026-11-30）；false = 隐藏。旧库 JSON 缺此字段 → true。
+    pub show_line_numbers: bool,
 }
 
 impl Default for Settings {
@@ -215,6 +272,7 @@ impl Default for Settings {
             soft_break_br: true,
             language: "auto".into(),
             show_edit_pencil: true,
+            show_line_numbers: true,
         }
     }
 }

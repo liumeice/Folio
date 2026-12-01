@@ -1,10 +1,13 @@
 /* 阅读视图：渲染 + 滚动联动 + 位置源注册 + 导航执行 + 任务勾选/外链/图片。
  * 语义全部对齐 PRD：FR-2（渲染）、FR-3（大纲联动/判据）、FR-4（恢复）、FR-5（历史）、FR-7.6（勾选）。 */
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useStore } from "../lib/store";
 import { api } from "../lib/api";
 import * as ui from "../lib/ui";
 import { mdToHtml, taskOrdinalOf, flipTaskInSrc, setSoftBreakBr, type RenderOptions } from "../lib/md";
+import { commonEditRange } from "../lib/textedit";
+import { revealInFolder } from "../lib/actions";
+import { bmkNorm, newRangeBookmark, resolveBookmarks, type BlockView, type ResolvedBookmark } from "../lib/bookmarks";
 import { applyColorChips } from "../lib/colorchip";
 import { countWords } from "../lib/wordcount";
 import { t, tp, locale } from "../lib/i18n";
@@ -61,7 +64,11 @@ export default function Reader() {
    * closest("[data-line-start]") 的精确 0 起行号，代码块再按行内光标/行高细分。 */
   let pencil!: HTMLButtonElement;
   let pencilHideTimer = 0;
-  const [readerCtx, setReaderCtx] = createSignal<{ x: number; y: number; line: number; off: number | null; text: string; sel: string; raw: string } | null>(null);
+  const [readerCtx, setReaderCtx] = createSignal<{
+    x: number; y: number; line: number; off: number | null; text: string; sel: string; raw: string;
+    /** 选区书签数据（右键时采集；无选区为 null，「添加书签」置灰） */
+    bm: { line: number; endLine: number; quote: string; blockText: string; section?: string; sectionLine?: number; ax: number; yb: number } | null;
+  } | null>(null);
 
   /* 渲染 chrome 文案（P4b，设计 §4.6.1）：随 locale() 重算；mdToHtml/图表渲染器共用这一份。
    * callout 五标签复用 editor.callout.*（与编辑右键菜单同术语）。 */
@@ -212,16 +219,20 @@ export default function Reader() {
       return;
     }
     if (doc !== lastRendered || softBr !== lastSoftBr) {
-      /* 阅读态 Ctrl+S / 勾选保存：新 doc 只在任务标记上有差异（[ ] ↔ [x]），DOM 已由点击
-       * 处理器就地更新——整篇重渲染会重建图片元素导致位置跳动（2026-11-24）。跳过渲染。 */
-      const taskOnly = lastRendered != null && softBr === lastSoftBr
+      /* 阅读态勾选/保存的快路径：勾选点击处理器已手动把新 doc 登记为 lastRendered，
+       * 保存产生的同文新对象 src 与 lastRendered 完全一致——两者都可跳过 DOM 重建
+       *（整篇重渲染会重建图片元素导致位置跳动，2026-11-24）。
+       * 注意不能放宽成"仅任务标记不同也跳过"（旧 stripTaskMarks 口径）：从编辑窗把
+       * [x] 改成 [ ] 后保存再切预览，差异恰好只在任务标记、DOM 无人就地更新，
+       * 会永远显示旧勾选（需求方 2026-11-30 缺陷）。 */
+      const sameSrc = lastRendered != null && softBr === lastSoftBr
         && doc.meta.id === lastRendered.meta.id
-        && stripTaskMarks(doc.src) === stripTaskMarks(lastRendered.src);
+        && doc.src === lastRendered.src;
       lastRendered = doc;
       lastSoftBr = softBr;
       setSoftBreakBr(softBr);   // 渲染前落开关（App 级 effect 已设一次，这里兜顺序）
       // 只跳过 DOM 重建；下方 rAF 里的 applyNav（像素原位还原）仍要执行
-      if (!taskOnly) render(doc);
+      if (!sameSrc) render(doc);
     }
     requestAnimationFrame(() => {
       applyNav(nav, doc);
@@ -279,6 +290,8 @@ export default function Reader() {
       lastWordCount = countWords(doc.src);
       h1.insertAdjacentHTML("afterend", subHtml(lastWordCount, doc));
     }
+    scheduleLineNumbers();   // 行号层：DOM 就绪即建（图片/图表落定后 ResizeObserver 再重建）
+    refreshAnnotations();    // 标注层：解析锚点、画旗标与引用高亮
     // P0-3 让路首屏：文字（含 .sub）已进 DOM，图片水合与代码着色挪到下一帧；
     // codehl 模块本身也是动态的（P0-2），highlight.js 不进入口包。
     requestAnimationFrame(() => {
@@ -771,6 +784,607 @@ export default function Reader() {
     const top = pre.getBoundingClientRect().top + padTop - pre.scrollTop;
     return Math.floor((y - top) / codeLineHeight(pre));
   }
+  /* ── 阅读窗源码行号层（需求 2026-11-30，样式按原型 folio-annotation-bookmark-prototype）──
+   * 仅在 prose 左侧内边距带内绝对定位；行号 = data-line-start（0 起）+1；每个源码行只在
+   * 其首个可视行出号。分段口径与定位算法同源：<br> 分隔可视行、li 逐项、tr 逐行、pre 逐代码行；
+   * 显示受设置 showLineNumbers 控制。图片/图表落定改变布局时由 ResizeObserver 重建。 */
+  let linenoRaf = 0;
+  let linenoTimer = 0;
+  function scheduleLineNumbers() {
+    cancelAnimationFrame(linenoRaf);
+    linenoRaf = requestAnimationFrame(buildLineNumbers);
+  }
+  function scheduleLineNumbersSoon() {
+    window.clearTimeout(linenoTimer);
+    linenoTimer = window.setTimeout(() => {
+      scheduleLineNumbers();
+      refreshAnnotations();
+    }, 160);
+  }
+  /* ── 文本行拆分（行号层与标注共用）：块内顶层 <br> 软换行分段；PRE 按换行；TR 单行。
+   * 选择文本所在行 = 块 data-line-start + 该文本前的分段数（不用标题/章节兜底）。 */
+  const firstText = (n: Node): Text | null => {
+    if (n.nodeType === Node.TEXT_NODE) return (n.textContent || "").trim() ? (n as Text) : null;
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    let t: Node | null;
+    while ((t = w.nextNode())) if ((t.textContent || "").trim()) return t as Text;
+    return null;
+  };
+  const rectAt = (t: Text, off: number): DOMRect | null => {
+    const end = Math.min((t.nodeValue || "").length, off + 1);
+    if (end <= off) return null;
+    const r = document.createRange();
+    r.setStart(t, off);
+    r.setEnd(t, end);
+    const b = r.getBoundingClientRect();
+    return b.height > 0 ? b : null;
+  };
+  const segRect = (nodes: Node[]): DOMRect | null => {
+    for (const n of nodes) {
+      const t = firstText(n);
+      if (!t) continue;
+      const b = rectAt(t, Math.max(0, (t.nodeValue || "").search(/\S/)));
+      if (b) return b;
+    }
+    return null;
+  };
+  const segments = (el: HTMLElement): Node[][] => {
+    const parts: Node[][] = [];
+    let cur: Node[] = [];
+    for (const n of Array.from(el.childNodes)) {
+      if (n.nodeType === Node.ELEMENT_NODE) {
+        const tag = (n as HTMLElement).tagName;
+        if (tag === "BR") { if (cur.length) parts.push(cur); cur = []; continue; }
+        if (tag === "OL" || tag === "UL" || tag === "PRE" || tag === "TABLE" || tag === "BLOCKQUOTE") continue;
+        const cls = (n as HTMLElement).classList;
+        if (cls.contains("f-block") || cls.contains("callout") || cls.contains("footnotes")) continue;
+      }
+      cur.push(n);
+    }
+    if (cur.length) parts.push(cur);
+    return parts.filter((p) => p.some((x) => (x.textContent || "").trim()));
+  };
+  /** 块按渲染行拆出的文本（与行号层同口径） */
+  function blockLineTexts(el: HTMLElement): string[] {
+    if (el.tagName === "TR") return [el.textContent ?? ""];
+    if (el.tagName === "PRE") {
+      const code = el.querySelector("code") ?? el;
+      return (code.textContent ?? "").split("\n");
+    }
+    return segments(el).map((seg) => seg.map((n) => n.textContent ?? "").join(""));
+  }
+  /** 代码块逐行矩形：语法高亮会把一行拆成多个 span/文本节点，必须遍历代码内全部文本节点，
+   *  按整体文本的行首偏移定位（旧实现只取首个文本节点，高亮块只有第一行有行号）。空行不发行号。 */
+  function codeLineRects(code: HTMLElement): { idx: number; rect: DOMRect }[] {
+    const nodes: Text[] = [];
+    const starts: number[] = [];
+    let full = "";
+    const w = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let n: Node | null;
+    while ((n = w.nextNode())) {
+      const t = n as Text;
+      starts.push(full.length);
+      nodes.push(t);
+      full += t.nodeValue ?? "";
+    }
+    const out: { idx: number; rect: DOMRect }[] = [];
+    let off = 0;
+    let idx = 0;
+    for (const ln of full.split("\n")) {
+      if (ln.trim()) {
+        const at = off + (ln.length - ln.trimStart().length);
+        let i = 0;
+        while (i < nodes.length - 1 && starts[i] + (nodes[i].nodeValue?.length ?? 0) <= at) i++;
+        const len = nodes[i]?.nodeValue?.length ?? 0;
+        const b = len > 0 ? rectAt(nodes[i], Math.max(0, Math.min(at - starts[i], len - 1))) : null;
+        if (b) out.push({ idx, rect: b });
+      }
+      off += ln.length + 1;
+      idx++;
+    }
+    return out;
+  }
+  /** 选区端点相对块起始行的偏移（0 起）：块内 <br> 软换行 / PRE 内换行；表格行恒 0 */
+  function lineOffsetInBlock(block: HTMLElement, node: Node, offset: number): number {
+    if (block.tagName === "TR") return 0;
+    if (block.tagName === "PRE") {
+      const code = block.querySelector("code") ?? block;
+      const r = document.createRange();
+      try {
+        r.setStart(code, 0);
+        r.setEnd(node, offset);
+      } catch {
+        return 0;
+      }
+      return (r.toString().match(/\n/g) ?? []).length;
+    }
+    const at = document.createRange();
+    try {
+      at.setStart(node, offset);
+    } catch {
+      return 0;
+    }
+    let idx = 0;
+    for (const br of Array.from(block.querySelectorAll("br"))) {
+      let before = false;
+      try {
+        before = at.comparePoint(br, 0) < 0;
+      } catch {
+        before = false;
+      }
+      if (!before) break;
+      idx++;
+    }
+    return idx;
+  }
+
+  function buildLineNumbers() {
+    view.querySelectorAll(":scope > .lineno-gutter").forEach((el) => el.remove());
+    const on = s.settings().showLineNumbers && s.mode() !== "edit";
+    view.classList.toggle("has-lineno", on);
+    if (!on || !article.firstElementChild) return;
+    const vr = view.getBoundingClientRect();
+    const rows: { n: number; top: number }[] = [];
+    // 行号层挂在 .view（阅读窗口）内：left 固定 4px；top 换到滚动内容坐标（随内容滚动）
+    const push = (line: number, rect: DOMRect) => {
+      if (rect.height <= 0) return;
+      const top = rect.top - vr.top + view.scrollTop + Math.max(0, (rect.height - 16) / 2);
+      rows.push({ n: line + 1, top });
+    };
+    for (const el of Array.from(article.querySelectorAll<HTMLElement>("[data-line-start]"))) {
+      const tag = el.tagName;
+      if (tag === "OL" || tag === "UL" || tag === "TABLE" || el.classList.contains("tw-tbl") ||
+          tag === "BLOCKQUOTE" || el.classList.contains("callout")) continue;
+      const start = Number(el.dataset.lineStart ?? 0);
+      if (tag === "TR") { push(start, el.getBoundingClientRect()); continue; }
+      if (tag === "PRE") {
+        const code = el.querySelector("code") ?? el;
+        for (const r of codeLineRects(code)) push(start + r.idx, r.rect);
+        continue;
+      }
+      segments(el).forEach((seg, i) => { const b = segRect(seg); if (b) push(start + i, b); });
+    }
+    if (!rows.length) return;
+    rows.sort((a, b) => a.top - b.top);
+    const seenN = new Set<number>();
+    const seenTop = new Set<number>();
+    const out = rows.filter((r) => {
+      if (seenN.has(r.n)) return false;
+      const k = Math.round(r.top);
+      if (seenTop.has(k)) return false;
+      seenN.add(r.n); seenTop.add(k);
+      return true;
+    });
+    const layer = document.createElement("div");
+    layer.className = "lineno-gutter";
+    layer.setAttribute("aria-hidden", "true");
+    // 原型口径：行号层直接挂在阅读窗口里、left 由 CSS 固定 4px——窗口缩放不会漂
+    const frag = document.createDocumentFragment();
+    for (const r of out) {
+      const cell = document.createElement("span");
+      cell.className = "lineno";
+      cell.textContent = String(r.n);
+      cell.style.top = Math.max(0, Math.round(r.top)) + "px";
+      frag.appendChild(cell);
+    }
+    layer.appendChild(frag);
+    view.appendChild(layer);
+  }
+
+  /* ── 阅读标注书签 UI（方案 2026-11-30，交互与样式按原型 folio-annotation-bookmark-prototype）──
+   * 数据：store 按路径缓存的 .mk；每次渲染/书签变化用 resolveBookmarks 解析到行号（1 起）。
+   * 交互：选区浮动「标注」→ 建书签（quote+前后文+章节锚点）；右侧旗标按行分组（多枚带角标）；
+   * 点击旗标/高亮打开备注浮层；取消新建会撤回刚建的书签（同原型）。 */
+  const [annoPop, setAnnoPop] = createSignal<{
+    ids: string[];
+    ax: number;
+    ay: number;
+    mode: "mark" | "sel";
+    isNew: boolean;
+  } | null>(null);
+  /** 悬停卡（原型 .anno-tip）：旗标指针悬停 300ms 内保持，可移入卡内 */
+  const [annoTip, setAnnoTip] = createSignal<{ id: string; ax: number; ay: number } | null>(null);
+  const [annoEditId, setAnnoEditId] = createSignal<string | null>(null);
+  const [annoNote, setAnnoNote] = createSignal("");
+  const [annoTick, setAnnoTick] = createSignal(0);
+  let annoTipTimer = 0;
+  let annoPopEl: HTMLDivElement | undefined;
+  let annoTaEl: HTMLTextAreaElement | undefined;
+  let annoMeasure: HTMLSpanElement | null = null;
+
+  function annoLeafAnchors(): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    for (const el of Array.from(article.querySelectorAll<HTMLElement>("[data-line-start]"))) {
+      const tag = el.tagName;
+      if (tag === "OL" || tag === "UL" || tag === "TABLE" || el.classList.contains("tw-tbl") ||
+          tag === "BLOCKQUOTE" || el.classList.contains("callout")) continue;
+      out.push(el);
+    }
+    return out;
+  }
+  /** 标注定位块表：按“渲染行”逐条给文本（选择文本 + 所在行口径，不受标题/章节影响） */
+  function annoBlocks(): BlockView[] {
+    const seen = new Map<number, string>();
+    for (const el of annoLeafAnchors()) {
+      const start = Number(el.dataset.lineStart ?? 0);
+      blockLineTexts(el).forEach((text, i) => {
+        const line = start + i + 1;
+        if (!seen.has(line)) seen.set(line, text);
+      });
+    }
+    return Array.from(seen, ([line, text]) => ({ line, text }));
+  }
+  const annoResolved = createMemo<ResolvedBookmark[]>(() => {
+    annoTick();
+    s.displayDoc();
+    s.bookmarks();
+    // 组件 setup 阶段 memo 先于 ref 赋值执行：article 未挂载前直接空表（挂载后的 render 会刷新）
+    if (!article || !article.firstElementChild || s.mode() === "edit") return [];
+    return resolveBookmarks(s.bookmarkFile(), annoBlocks());
+  });
+  function refreshAnnotations() {
+    setAnnoTick((x) => x + 1);
+  }
+  /** 卡片/弹窗行号：优先解析结果（选择文本所在行），不取标题/章节兜底 */
+  function annoLineOf(id: string): number {
+    const r = annoResolved().find((x) => x.bm.id === id);
+    if (r) return r.line;
+    return s.bookmarks().find((b) => b.id === id)?.anchor.startLine ?? 1;
+  }
+  /** 卡片/弹窗标题：显示选择文本（2026-12-01 需求，替代章节名称） */
+  function annoQuoteOf(id: string | null): string {
+    if (!id) return "";
+    return s.bookmarks().find((b) => b.id === id)?.anchor.quote ?? "";
+  }
+  /** 行 → 所属块与可视行矩形：按 data-line-start/end 覆盖取最内层块（跨行段落/代码/列表均可） */
+  function annoAnchorFor(line: number): { el: HTMLElement; rect: DOMRect | null } | null {
+    const want = line - 1;
+    let best: HTMLElement | null = null;
+    let bestStart = -1;
+    for (const el of Array.from(article.querySelectorAll<HTMLElement>("[data-line-start]"))) {
+      const s = Number(el.dataset.lineStart ?? 0);
+      const e = Number(el.dataset.lineEnd ?? s);
+      if (want < s || want > e) continue;
+      if (s >= bestStart) {
+        best = el;
+        bestStart = s;
+      }
+    }
+    if (!best) return null;
+    return { el: best, rect: lineRectIn(best, want - bestStart) };
+  }
+  /** 块内第 idx 个渲染行的矩形：PRE 按代码行文本，其余按 <br> 分段 */
+  function lineRectIn(el: HTMLElement, idx: number): DOMRect | null {
+    if (idx < 0) return null;
+    if (el.tagName === "TR") return el.getBoundingClientRect();
+    if (el.tagName === "PRE") {
+      const code = el.querySelector("code") ?? el;
+      return codeLineRects(code).find((r) => r.idx === idx)?.rect ?? null;
+    }
+    const segs = segments(el);
+    return segs[idx] ? segRect(segs[idx]) : null;
+  }
+  function annoElementFor(line: number): HTMLElement | null {
+    const a = annoAnchorFor(line);
+    if (a) return a.el;
+    const all = Array.from(article.querySelectorAll<HTMLElement>(`[data-line-start="${line - 1}"]`));
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].getBoundingClientRect().height > 0) return all[i];
+    }
+    return all[0] ?? null;
+  }
+  function paintAnnoMarks(list: ResolvedBookmark[]) {
+    if (!article) return;
+    hideAnnoTip();
+    view.querySelectorAll(":scope > .anno-gutter").forEach((el) => el.remove());
+    if (s.mode() === "edit" || !list.length) return;
+    const vr = view.getBoundingClientRect();
+    const byLine = new Map<number, ResolvedBookmark[]>();
+    for (const r of list) {
+      const arr = byLine.get(r.line) ?? [];
+      arr.push(r);
+      byLine.set(r.line, arr);
+    }
+    const layer = document.createElement("div");
+    layer.className = "anno-gutter";
+    // 原型口径：旗标层挂阅读窗口（横向铺满窗口，右距由 CSS 定），纵向 top 用滚动内容坐标
+    for (const [line, items] of byLine) {
+      const a = annoAnchorFor(line);
+      if (!a) continue;
+      const rect = a.rect ?? a.el.getBoundingClientRect();
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "anno-mark";
+      btn.style.top =
+        Math.max(0, rect.top - vr.top + view.scrollTop + Math.max(0, (rect.height - 18) / 2) - 4) + "px";
+      // 悬停信息由自定义卡承载（2026-12-01 需求：替代原生 title）；title 只留给读屏
+      btn.setAttribute("aria-label", items.length > 1 ? t("anno.multi", { n: items.length }) : t("anno.markTitle"));
+      if (items.length > 1) {
+        const badge = document.createElement("i");
+        badge.className = "anno-badge";
+        badge.textContent = String(items.length);
+        btn.appendChild(badge);
+      }
+      btn.addEventListener("pointerenter", () => showAnnoTip(items[0].bm.id, btn));
+      btn.addEventListener("pointerleave", scheduleAnnoTipHide);
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        hideAnnoTip();
+        const r = btn.getBoundingClientRect();
+        openAnnoPop(items.map((x) => x.bm.id), { ax: r.left, ay: r.top + r.height / 2, mode: "mark" }, false);
+      });
+      layer.appendChild(btn);
+    }
+    view.appendChild(layer);
+  }
+  function unwrapAnnoMarks() {
+    if (!article) return;
+    article.querySelectorAll("mark.anno-hl").forEach((m) => {
+      const parent = m.parentNode;
+      if (!parent) return;
+      while (m.firstChild) parent.insertBefore(m.firstChild, m);
+      parent.removeChild(m);
+    });
+    article.normalize();
+  }
+  function wrapQuoteIn(el: HTMLElement, id: string, quote: string) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    const starts: number[] = [];
+    let full = "";
+    let n: Node | null;
+    while ((n = walker.nextNode())) {
+      const tn = n as Text;
+      if (tn.parentElement?.closest("mark.anno-hl, .cbx, svg, .f-block")) continue;
+      starts.push(full.length);
+      nodes.push(tn);
+      full += tn.nodeValue ?? "";
+    }
+    if (!nodes.length) return;
+    let idx = full.indexOf(quote);
+    if (idx < 0) idx = full.indexOf(quote.slice(0, Math.min(12, quote.length)));
+    if (idx < 0) return;
+    const end = Math.min(full.length, idx + quote.length);
+    let si = -1;
+    let ei = -1;
+    for (let i = 0; i < starts.length; i++) {
+      if (starts[i] <= idx) si = i;
+      if (starts[i] < end) ei = i;
+    }
+    if (si < 0 || ei < 0) return;
+    const range = document.createRange();
+    try {
+      range.setStart(nodes[si], Math.max(0, idx - starts[si]));
+      range.setEnd(nodes[ei], Math.min((nodes[ei].nodeValue ?? "").length, end - starts[ei]));
+      const mark = document.createElement("mark");
+      mark.className = "anno-hl";
+      mark.dataset.annoId = id;
+      range.surroundContents(mark);
+    } catch { /* 跨节点边界包裹失败：保留旗标标记即可 */ }
+  }
+  function paintAnnoHighlights(list: ResolvedBookmark[]) {
+    unwrapAnnoMarks();
+    if (s.mode() === "edit") return;
+    for (const r of list) {
+      const quote = bmkNorm(r.bm.anchor.quote);
+      if (!quote) continue;
+      const el = annoElementFor(r.line);
+      if (el) wrapQuoteIn(el, r.bm.id, quote);
+    }
+  }
+  createEffect(() => {
+    const list = annoResolved();
+    s.mode();
+    paintAnnoMarks(list);
+    paintAnnoHighlights(list);
+    ui.setAnnoItems(
+      list.map((r) => ({
+        id: r.bm.id,
+        line: r.line,
+        state: r.state,
+        quote: r.bm.anchor.quote ?? "",
+        section: r.bm.anchor.section ?? "",
+        note: r.bm.note,
+      })),
+    );
+  });
+  function sectionOf(block: HTMLElement): { section?: string; sectionLine?: number } {
+    let found: { section?: string; sectionLine?: number } = {};
+    for (const h of Array.from(article.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"))) {
+      if (h === block || h.contains(block)) break;
+      if (h.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        found = { section: h.textContent ?? "", sectionLine: Number(h.dataset.lineStart ?? 0) + 1 };
+      } else break;
+    }
+    return found;
+  }
+  /** 当前选区 → 书签采集数据（行号取选择文本所在行；无有效选区返回 null）。
+   * 2026-12-01 需求：不再弹浮动「标注」，改由阅读窗右键菜单「添加书签」触发。 */
+  function selectionBookmarkInfo(): {
+    line: number; endLine: number; quote: string; blockText: string;
+    section?: string; sectionLine?: number; ax: number; yb: number;
+  } | null {
+    if (s.mode() !== "read") return null;
+    const sel = document.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    const start = range.startContainer;
+    const el = start.nodeType === Node.ELEMENT_NODE ? (start as HTMLElement) : start.parentElement;
+    if (!el || !article.contains(el)) return null;
+    const block = el.closest<HTMLElement>("[data-line-start]");
+    if (!block) return null;
+    if (!sel.toString().trim()) return null;
+    const r = range.getBoundingClientRect();
+    if (!r.width && !r.height) return null;
+    // 直接取选择文本所在行：块起始行 + 选区起点前的 <br>（软换行）或 PRE 内换行数
+    const base = Number(block.dataset.lineStart ?? 0);
+    const line = base + lineOffsetInBlock(block, range.startContainer, range.startOffset) + 1;
+    const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.endContainer as HTMLElement)
+      : range.endContainer.parentElement;
+    const endBlock = endEl?.closest<HTMLElement>("[data-line-start]") ?? block;
+    const endLine = Math.max(
+      line,
+      Number(endBlock.dataset.lineStart ?? 0) + lineOffsetInBlock(endBlock, range.endContainer, range.endOffset) + 1,
+    );
+    return {
+      line,
+      endLine,
+      quote: sel.toString(),
+      blockText: blockLineTexts(block).join("\n"),
+      ...sectionOf(block),
+      ax: r.left + r.width / 2,
+      yb: r.bottom,
+    };
+  }
+  function showAnnoTip(id: string, anchor: HTMLElement) {
+    if (annoPop()) return;   // 编辑窗已打开：不再叠加悬浮卡（2026-12-01 需求）
+    cancelAnnoTipHide();
+    const r = anchor.getBoundingClientRect();
+    setAnnoTip({ id, ax: r.left, ay: r.top + r.height / 2 });
+  }
+  function hideAnnoTip() {
+    window.clearTimeout(annoTipTimer);
+    annoTipTimer = 0;
+    setAnnoTip(null);
+  }
+  function scheduleAnnoTipHide() {
+    window.clearTimeout(annoTipTimer);
+    annoTipTimer = window.setTimeout(hideAnnoTip, 300);
+  }
+  function cancelAnnoTipHide() {
+    window.clearTimeout(annoTipTimer);
+    annoTipTimer = 0;
+  }
+  /** 编辑框自适应：宽按内容最长行（248–420，且不超出窗口），高按正文高度（54–220），
+   *  仅正文区纵向滚动（原型 sizePop 口径）。 */
+  function sizeAnnoPop() {
+    if (!annoPopEl || !annoTaEl || !annoPopEl.isConnected || !annoTaEl.isConnected) return;
+    // 先清掉上一轮的窗口高度兜底，按当前内容重新量（窗口放大后能恢复自然尺寸）
+    annoPopEl.style.maxHeight = "";
+    annoPopEl.style.overflowY = "";
+    if (!annoMeasure) {
+      annoMeasure = document.createElement("span");
+      annoMeasure.setAttribute("aria-hidden", "true");
+      annoMeasure.style.cssText =
+        "position:fixed;left:-10000px;top:-10000px;visibility:hidden;white-space:pre;pointer-events:none";
+      document.body.appendChild(annoMeasure);
+    }
+    const cs = getComputedStyle(annoTaEl);
+    for (const k of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing"] as const) {
+      annoMeasure.style[k] = cs[k];
+    }
+    const text = annoTaEl.value || annoTaEl.placeholder || "";
+    let widest = 0;
+    for (const line of text.split("\n")) {
+      annoMeasure.textContent = line || " ";
+      widest = Math.max(widest, annoMeasure.getBoundingClientRect().width);
+    }
+    const maxW = Math.min(420, window.innerWidth - 24);
+    const minW = Math.min(248, maxW);
+    annoPopEl.style.width = Math.round(Math.max(minW, Math.min(maxW, widest + 68))) + "px";
+    annoTaEl.style.height = "auto";
+    const naturalH = annoTaEl.scrollHeight;
+    let th = Math.round(Math.max(54, Math.min(220, naturalH)));
+    annoTaEl.style.height = th + "px";
+    // 窗口高度兜底：整窗放不下时先压输入区，再不够让弹窗自身滚动——保证弹窗不跑出窗口
+    const maxTotal = Math.max(120, window.innerHeight - 16);
+    const chrome = Math.max(0, annoPopEl.offsetHeight - annoTaEl.offsetHeight);
+    if (annoPopEl.offsetHeight > maxTotal) {
+      th = Math.max(54, maxTotal - chrome);
+      annoTaEl.style.height = th + "px";
+    }
+    annoTaEl.style.overflowY = naturalH > th ? "auto" : "hidden";
+    if (annoPopEl.offsetHeight > maxTotal) {
+      annoPopEl.style.maxHeight = maxTotal + "px";
+      annoPopEl.style.overflowY = "auto";
+    } else {
+      annoPopEl.style.maxHeight = "";
+      annoPopEl.style.overflowY = "";
+    }
+  }
+  /** 打开/切换书签后焦点落到输入区（光标闪动），不触发页面滚动 */
+  function focusAnnoTa() {
+    const ta = annoTaEl;
+    if (!ta || !ta.isConnected) return;
+    ta.focus({ preventScroll: true });
+    try {
+      const n = ta.value.length;
+      ta.setSelectionRange(n, n);
+    } catch {
+      /* 老内核忽略 */
+    }
+  }
+  /** 编辑框定位：旗标锚 → 左侧竖中对齐；选区锚 → 下方展开（越界上翻）；四周夹在窗口内。 */
+  function positionAnnoPop() {
+    const cur = annoPop();
+    if (!cur || !annoPopEl) return;
+    const w = annoPopEl.offsetWidth;
+    const h = annoPopEl.offsetHeight;
+    let left: number;
+    let top: number;
+    if (cur.mode === "mark") {
+      left = cur.ax - w - 13;
+      top = cur.ay - h / 2;
+    } else {
+      left = cur.ax - w / 2;
+      top = cur.ay + 10;
+      if (top + h > window.innerHeight - 8) top = cur.ay - h - 10;
+    }
+    annoPopEl.style.left = Math.max(8, Math.min(left, window.innerWidth - w - 8)) + "px";
+    annoPopEl.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + "px";
+  }
+  function openAnnoPop(
+    ids: string[],
+    anchor: { ax: number; ay: number; mode: "mark" | "sel" },
+    isNew: boolean,
+  ) {
+    hideAnnoTip();
+    setAnnoPop({ ids, ax: anchor.ax, ay: anchor.ay, mode: anchor.mode, isNew });
+    const first = ids.length === 1 ? ids[0] : null;
+    setAnnoEditId(first);
+    setAnnoNote(first ? s.bookmarks().find((b) => b.id === first)?.note ?? "" : "");
+  }
+  function closeAnnoPop() {
+    setAnnoPop(null);
+    setAnnoEditId(null);
+    setAnnoNote("");
+  }
+  function cancelAnnoPop() {
+    const p = annoPop();
+    const id = annoEditId();
+    if (p?.isNew && id) {
+      s.removeBookmark(id);
+      refreshAnnotations();
+    }
+    closeAnnoPop();
+  }
+  function saveAnnoPop() {
+    const id = annoEditId();
+    if (!id) return;
+    s.updateBookmark(id, { note: annoNote().trim() });
+    closeAnnoPop();
+    s.toast(t("anno.saved"));
+  }
+  function deleteAnnoNow() {
+    const id = annoEditId();
+    if (!id) return;
+    s.removeBookmark(id);
+    refreshAnnotations();
+    closeAnnoPop();
+    s.toast(t("anno.deleted"));
+  }
+  function pickAnnoFromList(id: string) {
+    setAnnoEditId(id);
+    setAnnoNote(s.bookmarks().find((b) => b.id === id)?.note ?? "");
+    requestAnimationFrame(() => {
+      sizeAnnoPop();
+      positionAnnoPop();
+      focusAnnoTa();
+    });
+  }
+
   /* ── 目标块解析（2026-11-30 真窗缺陷修复）──
    * ① ol/ul/table 容器自身也带 data-line-start；list-style 为 outside 时序号画在 li 矩形之外，
    *    closest() 落到容器 → 行号退化成第一项。故容器锚一律按指针 Y 下钻到所涵盖的 li/tr。
@@ -922,8 +1536,9 @@ export default function Reader() {
     // sel=折叠归一（供「搜索选中」，行内软换行与源文本空白差异不影响检索）。无选区搜索回退段落。
     const raw = document.getSelection()?.toString() || "";
     const sel = raw.replace(/\s+/g, " ").trim();
+    const bm = selectionBookmarkInfo();
     hidePencilNow();
-    setReaderCtx({ x: e.clientX, y: e.clientY, line, off, text, sel, raw });
+    setReaderCtx({ x: e.clientX, y: e.clientY, line, off, text, sel, raw, bm });
   }
   function onPencilClick(e: MouseEvent) {
     e.preventDefault();
@@ -958,19 +1573,55 @@ export default function Reader() {
     ui.setSearchSeed(q.slice(0, 60));
     ui.setSearchOpen(true);
   }
+  /** 右键「打开所在目录」：资源管理器定位到当前文档（复用标题栏/目录树同款动作） */
+  function ctxReveal() {
+    closeReaderCtx();
+    const p = s.current()?.meta.path;
+    if (!p) return;
+    void revealInFolder(p, s);
+  }
+  /** 右键「添加书签」：用右键时采集的选区数据建书签，并直接打开编辑窗 */
+  function ctxAddBookmark() {
+    const c = readerCtx();
+    if (!c?.bm) return;
+    closeReaderCtx();
+    const bm = newRangeBookmark({
+      line: c.bm.line,
+      endLine: c.bm.endLine,
+      quote: c.bm.quote.trim(),
+      blockText: c.bm.blockText,
+      section: c.bm.section,
+      sectionLine: c.bm.sectionLine,
+    });
+    s.addBookmark(bm);
+    document.getSelection()?.removeAllRanges();
+    refreshAnnotations();
+    openAnnoPop([bm.id], { ax: c.bm.ax, ay: c.bm.yb, mode: "sel" }, true);
+    s.toast(t("anno.added"));
+  }
 
   /* 文档/模式/铅笔开关变化：旧铅笔/菜单指向旧内容或已禁用，立即收起 */
   createEffect(() => {
     s.displayDoc();
     s.mode();
     s.settings().showEditPencil;
+    s.settings().showLineNumbers;
     hidePencilNow();
     closeReaderCtx();
+    scheduleLineNumbers();
+    refreshAnnotations();
   });
 
   /* ── 正文交互：复制代码块 / 任务勾选 / 外链拦截 / 图片放大 ── */
   async function onArticleClick(e: MouseEvent) {
     const tgt = e.target as HTMLElement;   // 命名避开 i18n 的 t()
+    // 标注高亮点击 → 打开备注浮层（原型同交互）
+    const annoHl = tgt.closest<HTMLElement>("mark.anno-hl");
+    if (annoHl?.dataset.annoId) {
+      const r = annoHl.getBoundingClientRect();
+      openAnnoPop([annoHl.dataset.annoId], { ax: r.left + r.width / 2, ay: r.bottom, mode: "sel" }, false);
+      return;
+    }
 
     // 可折叠 callout（[!NOTE]- / +）：点击标题切换
     const coHead = tgt.closest(".co-head");
@@ -993,14 +1644,31 @@ export default function Reader() {
 
     const cbx = tgt.closest(".cbx");
     if (cbx) {
-      // v1.1：预览阅读中阅读窗显示的是编辑器草稿，勾选会与隐藏编辑器分叉——
-      // 请用户回到编辑再改（直接改磁盘基线会造成预览/编辑器/磁盘三方不一致）
-      if (s.editorSessionAlive()) { s.toast(t("reader.previewTaskHint")); return; }
-      const doc = s.current();
-      if (!doc) return;
       const li = cbx.closest("li[data-task]");
       if (!li) return;
       const nth = taskOrdinalOf(article, li as HTMLElement);
+      /* 预览阅读中阅读窗显示的是编辑器草稿（需求 2026-11-30 方案 A）：
+       * 勾选直写编辑器草稿——flipTaskInSrc 在草稿文本上翻转，最小编辑区间经 replaceRange
+       * 落成一次事务（Ctrl+Z 一步撤销），不碰磁盘基线；store 镜像新草稿（脏标记+防抖持久化）。
+       * 编辑器桥不可用或翻转失败时才回退旧提示。 */
+      if (s.editorSessionAlive()) {
+        const b = ui.getEditorBridge();
+        const draft = b?.docText() ?? null;
+        const flipped = draft != null ? flipTaskInSrc(draft, nth) : null;
+        if (!b || draft == null || flipped == null) { s.toast(t("reader.previewTaskHint")); return; }
+        const range = commonEditRange(draft, flipped);
+        if (!range) return;
+        b.replaceRange(range.from, range.to, range.insert);
+        const nowDone = !li.classList.contains("done");
+        li.classList.toggle("done", nowDone);
+        li.classList.toggle("task", !nowDone);
+        const cbxPrev = li.querySelector<HTMLElement>(".cbx");
+        if (cbxPrev) { cbxPrev.classList.toggle("done", nowDone); cbxPrev.setAttribute("aria-checked", String(nowDone)); }
+        s.noteDraftTick(flipped);
+        return;
+      }
+      const doc = s.current();
+      if (!doc) return;
       /* 手动保存模式（需求方 2026-11-18：「打勾不要马上落盘，程序不要擅自做客户认知以外的事」）：
        * 翻转只改内存 src（flipTaskInSrc 与 folio-core::toggle_task 同坐标系）并挂脏标记，
        * 页签橙点即反馈；落盘统一走「保存」/Ctrl+S。 */
@@ -1101,7 +1769,7 @@ export default function Reader() {
     // 高度变化（排版/图片/字体）→ 锚点表失效重建；ResizeObserver 在 jsdom 缺席时静默（探针环境）
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => { layoutEpoch++; });
+      ro = new ResizeObserver(() => { layoutEpoch++; scheduleLineNumbersSoon(); });
       ro.observe(article);
     }
     // 排印/栏宽变更原位还原（方案 §4.4）：两帧延迟等 App 的 typeVars 落 DOM；还原值用变更前沿在的 lastTopLine
@@ -1125,11 +1793,47 @@ export default function Reader() {
     };
     const onReaderEsc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (ui.askReq()) return;   // 询问框打开时交给全局弹层关闭链（Esc=取消询问）
+      if (annoTip()) { e.preventDefault(); e.stopPropagation(); hideAnnoTip(); return; }
+      if (annoPop()) { e.preventDefault(); e.stopPropagation(); cancelAnnoPop(); return; }
       if (readerCtx()) { e.preventDefault(); e.stopPropagation(); closeReaderCtx(); return; }
       if (pencil?.classList.contains("on")) { e.preventDefault(); e.stopPropagation(); hidePencilNow(); }
     };
     document.addEventListener("click", onReaderDocClick);
     document.addEventListener("keydown", onReaderEsc, true);
+    // 书签：外部关闭 / 滚动收起 / 侧栏回跳桥
+    const onAnnoSelHide = () => {
+      hideAnnoTip();
+    };
+    const onAnnoOutside = (e: MouseEvent) => {
+      if (!annoPop()) return;
+      const tg = e.target as HTMLElement | null;
+      if (tg?.closest?.(".anno-pop, .anno-mark, .anno-tip")) return;
+      cancelAnnoPop();
+    };
+    const onAnnoResize = () => {
+      hideAnnoTip();
+      if (annoPop()) {
+        sizeAnnoPop();
+        positionAnnoPop();
+      }
+    };
+    document.addEventListener("mousedown", onAnnoOutside);
+    view.addEventListener("scroll", onAnnoSelHide);
+    window.addEventListener("resize", onAnnoResize);
+    ui.registerAnnoGoto((id) => {
+      const r = annoResolved().find((x) => x.bm.id === id);
+      if (!r) return;
+      const a = annoAnchorFor(r.line);
+      if (!a) return;
+      a.el.scrollIntoView({ behavior: "smooth", block: "center" });
+      a.el.classList.remove("flash");
+      void a.el.offsetWidth;
+      a.el.classList.add("flash");
+      window.setTimeout(() => a.el.classList.remove("flash"), 1600);
+      const rect = a.rect ?? a.el.getBoundingClientRect();
+      openAnnoPop([id], { ax: rect.left + rect.width / 2, ay: rect.bottom, mode: "sel" }, false);
+    });
     article.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement).closest(".co-head")) {
         e.preventDefault();
@@ -1144,9 +1848,19 @@ export default function Reader() {
       article.removeEventListener("contextmenu", onReaderContextMenu);
       document.removeEventListener("click", onReaderDocClick);
       document.removeEventListener("keydown", onReaderEsc, true);
+      document.removeEventListener("mousedown", onAnnoOutside);
+      view.removeEventListener("scroll", onAnnoSelHide);
+      window.removeEventListener("resize", onAnnoResize);
+      window.clearTimeout(annoTipTimer);
+      annoMeasure?.remove();
+      annoMeasure = null;
+      ui.registerAnnoGoto(null);
+      ui.setAnnoItems([]);
       window.clearTimeout(pencilHideTimer);
       if (moveRaf) cancelAnimationFrame(moveRaf);
       moveRaf = 0; movePending = null;
+      cancelAnimationFrame(linenoRaf);
+      window.clearTimeout(linenoTimer);
       ui.registerArticle(null);
       ui.registerSectionNav(null);
       ui.registerViewBridge(null);
@@ -1195,6 +1909,10 @@ export default function Reader() {
               <span class="rc-hint">{t("reader.lineLabel", { line: c().line + 1 })}</span>
             </button>
             <div class="rc-sep" role="separator" />
+            <button type="button" class="rc-item" role="menuitem" data-act="bookmark" disabled={!c().bm} onClick={ctxAddBookmark}>
+              <svg class="ico ico-14" aria-hidden="true"><use href="#i-bookmark" /></svg>
+              <span class="rc-label">{t("reader.ctx.bookmark")}</span>
+            </button>
             <button type="button" class="rc-item" role="menuitem" data-act="copy" disabled={!c().sel} onClick={ctxCopy}>
               <svg class="ico ico-14" aria-hidden="true"><use href="#i-copy" /></svg>
               <span class="rc-label">{t("reader.ctx.copy")}</span><kbd>Ctrl C</kbd>
@@ -1203,6 +1921,131 @@ export default function Reader() {
               <svg class="ico ico-14" aria-hidden="true"><use href="#i-search" /></svg>
               <span class="rc-label">{t("reader.ctx.find")}</span><kbd>Ctrl F</kbd>
             </button>
+            <div class="rc-sep" role="separator" />
+            <button type="button" class="rc-item" role="menuitem" data-act="reveal" onClick={ctxReveal}>
+              <svg class="ico ico-14" aria-hidden="true"><use href="#i-folder-open" /></svg>
+              <span class="rc-label">{t("ctx.reveal")}</span>
+            </button>
+          </div>
+        )}
+      </Show>
+      {/* 悬停卡（原型 .anno-tip）：顶部书签图标→选择文本→行号；正文只显示书签备注；
+          指针可从旗标移入卡内不消失，点击进入编辑 */}
+      <Show when={annoTip()}>
+        {(tp) => {
+          const bm = () => s.bookmarks().find((b) => b.id === tp().id);
+          return (
+            <div class="anno-tip" role="tooltip"
+              style={{ left: tp().ax + "px", top: tp().ay + "px" }}
+              ref={(el) => {
+                queueMicrotask(() => {
+                  const cur = annoTip();
+                  if (!cur || !el) return;
+                  const w = el.offsetWidth, h = el.offsetHeight;
+                  el.style.left = Math.max(8, Math.min(cur.ax - w - 13, window.innerWidth - w - 8)) + "px";
+                  el.style.top = Math.max(8, Math.min(cur.ay - h / 2, window.innerHeight - h - 8)) + "px";
+                });
+              }}
+              onPointerEnter={cancelAnnoTipHide}
+              onPointerLeave={scheduleAnnoTipHide}
+              onClick={() => {
+                const cur = annoTip();
+                if (!cur) return;
+                hideAnnoTip();
+                openAnnoPop([cur.id], { ax: cur.ax, ay: cur.ay, mode: "mark" }, false);
+              }}>
+              <div class="anno-tip-head">
+                <span class="anno-tip-glyph"><svg class="ico"><use href="#i-bookmark" /></svg></span>
+                <span class="anno-tip-sec">{annoQuoteOf(tp().id)}</span>
+                <span class="anno-tip-line">{t("reader.lineLabel", { line: annoLineOf(tp().id) })}</span>
+              </div>
+              <div class="anno-tip-body">
+                <div class="anno-tip-note" classList={{ "is-empty": !bm()?.note }}>
+                  {bm()?.note || t("anno.tipEmpty")}
+                </div>
+              </div>
+            </div>
+          );
+        }}
+      </Show>
+      {/* 编辑弹窗（原型轻量扁平版）：书签图标 + 章节/行号；输入区无边框透明；
+          右下角垃圾桶/关闭/保存小图标；宽高随内容自适应并限制在窗口内 */}
+      <Show when={annoPop()}>
+        {(p2) => (
+          <div class="anno-pop"
+            ref={(el) => {
+              annoPopEl = el;
+              queueMicrotask(() => {
+                sizeAnnoPop();
+                positionAnnoPop();
+                focusAnnoTa();
+              });
+            }}
+            onKeyDown={(e) => {
+              // 保存快捷键 Ctrl+Enter（Mac 上 Meta+Enter 同效）
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                e.stopPropagation();
+                saveAnnoPop();
+              }
+            }}
+            style={{ left: p2().ax + "px", top: p2().ay + "px" }}>
+            <div class="anno-pop-head">
+              <span class="anno-pop-mode-icon" role="img"
+                title={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}
+                aria-label={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}>
+                <svg class="ico"><use href="#i-bookmark" /></svg>
+              </span>
+              <span class="anno-pop-sec">
+                {annoQuoteOf(annoEditId())}
+              </span>
+              <span class="anno-pop-line">
+                {t("reader.lineLabel", {
+                  line: annoEditId() ? annoLineOf(annoEditId()!) : (p2().ids[0] ? annoLineOf(p2().ids[0]) : 1),
+                })}
+              </span>
+            </div>
+            <Show when={p2().ids.length > 1 && !annoEditId()}>
+              <div class="anno-pick-list">
+                <For each={p2().ids}>
+                  {(id) => (
+                    <button type="button" class="anno-pick" onClick={() => pickAnnoFromList(id)}>
+                      <span class="anno-pick-quote">{annoQuoteOf(id) || t("anno.markTitle")}</span>
+                      <span class="anno-pick-note">{s.bookmarks().find((b) => b.id === id)?.note ?? ""}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <Show when={p2().ids.length === 1 || annoEditId()}>
+              <textarea
+                ref={(el) => { annoTaEl = el; }}
+                placeholder={t("anno.notePlaceholder")}
+                value={annoNote()}
+                onInput={(e) => {
+                  setAnnoNote(e.currentTarget.value);
+                  requestAnimationFrame(() => {
+                    sizeAnnoPop();
+                    positionAnnoPop();
+                  });
+                }} />
+              <div class="anno-pop-actions">
+                <Show when={!p2().isNew}>
+                  <button class="anno-icon-btn anno-del" type="button"
+                    title={t("anno.delete")} aria-label={t("anno.delete")} onClick={deleteAnnoNow}>
+                    <svg class="ico"><use href="#i-trash" /></svg>
+                  </button>
+                </Show>
+                <button class="anno-icon-btn" type="button"
+                  title={t("anno.cancel")} aria-label={t("anno.cancel")} onClick={cancelAnnoPop}>
+                  <svg class="ico"><use href="#i-x" /></svg>
+                </button>
+                <button class="anno-icon-btn anno-save" type="button"
+                  title={t("anno.save")} aria-label={t("anno.save")} onClick={saveAnnoPop}>
+                  <svg class="ico"><use href="#i-save" /></svg>
+                </button>
+              </div>
+            </Show>
           </div>
         )}
       </Show>

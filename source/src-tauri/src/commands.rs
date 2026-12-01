@@ -1,6 +1,6 @@
 //! 命令层纯逻辑（无 tauri 依赖，可单测的形态；IO 全部 spawn_blocking 进这里）。
 use folio_core::markdown;
-use folio_core::{DocFull, DocMeta, OutlineItem, Position, Result, ScanReport, SearchHit, SearchQuery, SearchScope};
+use folio_core::{BookmarkFile, DocFull, DocMeta, OutlineItem, Position, Result, ScanReport, SearchHit, SearchQuery, SearchScope};
 use folio_db::{Db, DocUpsert};
 use folio_fs as fs;
 use folio_search::{plan, Plan};
@@ -1158,5 +1158,113 @@ mod tests {
         assert_eq!(sync_builtin_docs(&dir, &db, "en-US"), BUILTIN_DOCS.len());
         assert_eq!(std::fs::read_to_string(dir.join("guide.md")).unwrap(), BUILTIN_DOCS[1].2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/* ══ 阅读标注书签 .mk（方案 2026-11-30）══════════════════════════════════
+ * 前端只传文档路径；.mk 路径由 folio_fs 推导。错误串用稳定前缀（BMK_INVALID /
+ * BMK_VERSION / BMK_CONFLICT / BMK_IO），前端按前缀出本地化文案，detail 只进日志。
+ * 空 bookmarks 数组 → 删除文件（保持目录干净，方案 §6.3）。 */
+
+fn bmk_err(code: &str, detail: impl std::fmt::Display) -> String {
+    format!("{code}: {detail}")
+}
+
+fn parse_bmk(text: &str) -> std::result::Result<BookmarkFile, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| bmk_err("BMK_INVALID", e))?;
+    if v.get("format").and_then(|f| f.as_str()) != Some("folio-bmk") {
+        return Err(bmk_err("BMK_INVALID", "format"));
+    }
+    let ver = v.get("version").and_then(|x| x.as_u64()).unwrap_or(0);
+    if ver > 1 {
+        return Err(bmk_err("BMK_VERSION", ver));
+    }
+    if ver < 1 {
+        return Err(bmk_err("BMK_INVALID", "version"));
+    }
+    serde_json::from_value(v).map_err(|e| bmk_err("BMK_INVALID", e))
+}
+
+/// 读书签：文件不存在 → None；非法/版本过高 → BMK_* 错误（绝不覆盖）。
+pub fn load_bookmarks(path: &str) -> std::result::Result<Option<BookmarkFile>, String> {
+    let md = Path::new(path);
+    let text = fs::bmk_read_text(md).map_err(|e| bmk_err("BMK_IO", e))?;
+    match text {
+        None => Ok(None),
+        Some(t) => parse_bmk(&t).map(Some),
+    }
+}
+
+/// 写书签：format/version 由后端钉死；doc 跟随源文件名；空数组=删文件。
+pub fn save_bookmarks(path: &str, mut data: BookmarkFile) -> std::result::Result<(), String> {
+    let md = Path::new(path);
+    if data.bookmarks.is_empty() {
+        return fs::bmk_delete(md).map_err(|e| bmk_err("BMK_IO", e));
+    }
+    data.format = "folio-bmk".into();
+    data.version = 1;
+    data.doc = md
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned());
+    let text = serde_json::to_string_pretty(&data).map_err(|e| bmk_err("BMK_INVALID", e))? + "
+";
+    fs::bmk_write_text(md, &text)
+        .map(|_| ())
+        .map_err(|e| bmk_err("BMK_IO", e))
+}
+
+pub fn delete_bookmarks(path: &str) -> std::result::Result<(), String> {
+    fs::bmk_delete(Path::new(path)).map_err(|e| bmk_err("BMK_IO", e))
+}
+
+/// 文档改名联动：书签文件同步改名，并把文件内 doc 更新为新文件名（目标已存在 → BMK_CONFLICT）。
+pub fn rename_bookmarks(old_path: &str, new_path: &str) -> std::result::Result<(), String> {
+    let old_md = Path::new(old_path);
+    let new_md = Path::new(new_path);
+    fs::bmk_rename(old_md, new_md).map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("BMK_CONFLICT") {
+            bmk_err("BMK_CONFLICT", "target exists")
+        } else {
+            bmk_err("BMK_IO", msg)
+        }
+    })?;
+    // 尽力更新 doc 诊断字段（解析失败不阻断改名本身）
+    if let Ok(Some(mut f)) = load_bookmarks(new_path) {
+        if let Ok(text) = fs::bmk_read_text(new_md) {
+            if text.is_some() {
+                let _ = (|| {
+                    f.doc = new_md.file_name().map(|n| n.to_string_lossy().into_owned());
+                    let t = serde_json::to_string_pretty(&f).ok()? + "
+";
+                    fs::bmk_write_text(new_md, &t).ok()?;
+                    Some(())
+                })();
+            }
+        }
+    }
+    Ok(())
+}
+
+
+#[cfg(test)]
+mod bmk_parse_tests {
+    use super::*;
+
+    #[test]
+    fn parse_bmk_valid() {
+        let t = r#"{"format":"folio-bmk","version":1,"doc":"a.md","updatedAt":"2026-11-30T12:00:00+08:00","bookmarks":[{"id":"1","kind":"line","anchor":{"startLine":1,"endLine":1},"note":"","createdAt":"","updatedAt":""}]}"#;
+        let f = parse_bmk(t).unwrap();
+        assert_eq!(f.bookmarks.len(), 1);
+        assert_eq!(f.bookmarks[0].anchor.start_line, 1);
+    }
+
+    #[test]
+    fn parse_bmk_rejects() {
+        assert!(parse_bmk("{}").unwrap_err().starts_with("BMK_INVALID"));
+        assert!(parse_bmk(r#"{"format":"x","version":1}"#).unwrap_err().starts_with("BMK_INVALID"));
+        assert!(parse_bmk(r#"{"format":"folio-bmk","version":9}"#).unwrap_err().starts_with("BMK_VERSION"));
+        assert!(parse_bmk("not json").unwrap_err().starts_with("BMK_INVALID"));
     }
 }

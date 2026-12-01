@@ -5,7 +5,7 @@ import * as ui from "./lib/ui";
 import { newDoc, pickAndOpen, quitApp, formatDocument, undoDocument, redoDocument } from "./lib/actions";
 import Icons from "./components/Icons";
 import TitleBar from "./components/TitleBar";
-import { Rail, LibraryPanel, RecentsPanel, OutlinePanel, PaneBar, CrumbBar, StatusBar } from "./components/SidePanels";
+import { Rail, LibraryPanel, RecentsPanel, BookmarksPanel, OutlinePanel, PaneBar, CrumbBar, StatusBar } from "./components/SidePanels";
 import Reader from "./components/Reader";
 import Splitter from "./components/Splitter";
 /* 编辑器拆包懒加载（性能 P0-2）：CodeMirror 不再进入入口 bundle，首次进入编辑模式才拉取 */
@@ -369,6 +369,9 @@ export default function App() {
             </Show>
             <Show when={s.side() === "recents"}>
               <div class="side-view"><RecentsPanel /></div>
+            </Show>
+            <Show when={s.side() === "bookmarks"}>
+              <div class="side-view"><BookmarksPanel /></div>
             </Show>
           </aside>
           {/* 分隔条：拖它改左右两栏宽度（双击回默认、←/→ 微调），宽度落在 settings.sideWidth */}

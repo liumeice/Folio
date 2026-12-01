@@ -49,6 +49,33 @@ export interface DocFull {
   encoding: string;
 }
 
+/** 阅读标注书签（方案 2026-11-30）：文件内行号统一 1 起；UI 的 data-line-start 0 起，读写边界转换。 */
+export interface BookmarkAnchor {
+  startLine: number;
+  endLine: number;
+  quote?: string;
+  prefix?: string;
+  suffix?: string;
+  section?: string;
+  sectionLine?: number;
+}
+export interface Bookmark {
+  id: string;
+  kind: "line" | "range";
+  anchor: BookmarkAnchor;
+  note: string;
+  color?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface BookmarkFile {
+  format: string;
+  version: number;
+  doc?: string;
+  updatedAt: string;
+  bookmarks: Bookmark[];
+}
+
 export interface Position {
   ratio: number;
   sec: number | null;
@@ -93,6 +120,8 @@ export interface Settings {
   softBreakBr: boolean;
   /** 阅读窗悬停正文块时左侧显示编辑铅笔（false = 隐藏；右键「编辑此处」不受影响；需求 2026-11-30） */
   showEditPencil: boolean;
+  /** 阅读窗左侧显示源码行号（false = 隐藏；需求 2026-11-30 书签/行号批次） */
+  showLineNumbers: boolean;
   /** 界面语言：auto=跟随系统 / zh-CN / en-US（多语言支持设计 2026-11-24） */
   language: LanguagePref;
 }

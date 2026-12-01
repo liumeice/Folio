@@ -81,12 +81,17 @@ export function KeysModal() {
 
 export function AboutModal() {
   const s = useStore();
-  const tags: [string, boolean][] = [   // 首个 accent 底、其余描边——逐条对齐原型 §8.2
-    ["Tauri 2.11", false], ["Rust workspace", true], ["SolidJS 1.9", true],
-    ["TypeScript 5.8", true], ["CodeMirror 6", true], ["SQLite + FTS5", true], ["Vite 6", true],
+  /* 2026-12-01 重设计：按 prototype/folio-about-redesign.html 左对齐版式——
+   * 品牌块/标语在左，正文/特性/技术栈/支持入口全左对齐，全部无边框无底色；
+   * 支持入口不显示跳转/分享图标；底部隐私居左、确定居右。 */
+  const facts: [string, string][] = [
+    [t("about.fact.sqlite"), "i-database"],
+    [t("about.fact.notUpload"), "i-shield"],
+    [t("about.fact.offline"), "i-wifi-off"],
+    [t("about.fact.images"), "i-image"],
   ];
-  /* 外链统一走 opener 插件交系统默认浏览器（同 Reader.openExternal 范式，
-   * WebView2 里 target=_blank 不会自己出去）。关于弹层只给动作，不摆裸链接（2026-11-27）。 */
+  const TECH = "Tauri 2.11 · Rust · SolidJS 1.9 · TypeScript 5.8 · CodeMirror 6 · SQLite FTS5 · Vite 6";
+  /* 外链统一走 opener 插件交系统默认浏览器（WebView2 里 target=_blank 不会自己出去）。 */
   const REPO_URL = "https://github.com/liumeice/Folio";
   const NETDISK_URL = "https://pan.baidu.com/s/1YxTexOQbqbYWQn2SmmCL-Q?pwd=1234";
   async function openExternal(url: string) {
@@ -101,50 +106,71 @@ export function AboutModal() {
       window.open(url, "_blank", "noopener");
     }
   }
+  const close = () => ui.setAboutOpen(false);
   return (
-    <OverlayShell id="about-overlay" mid open={ui.aboutOpen()} onClose={() => ui.setAboutOpen(false)}>
-      <div class="modal" style={{ width: "440px" }}>
-        <div class="modal-h">
-          <span class="mark" style={{ width: "32px", height: "32px", "border-radius": "9px", "font-size": "15px" }}>F</span>
-          <div><div class="mt">Folio <span style={{ "font-size": "11px", color: "var(--text-3)", "font-weight": "400" }}>v{APP_VERSION} · {IS_DEV ? t("titlebar.chip.dev") : t("titlebar.chip.release")}</span></div>
-            <div class="md2">{t("about.tagline")}</div></div>
-          <span class="sp" />
-          <span class="x" onClick={() => ui.setAboutOpen(false)}><svg class="ico ico-14"><use href="#i-x" /></svg></span>
-        </div>
-        <div class="modal-b">
-          <div style={{ "font-size": "12.5px", color: "var(--text-2)", "line-height": "1.8", "margin-bottom": "14px" }}>
-            {t("about.intro")}
+    <OverlayShell id="about-overlay" mid open={ui.aboutOpen()} onClose={close}>
+      <section class="about-card" role="dialog" aria-modal="true" aria-labelledby="about-title">
+        <header class="about-head">
+          <span class="brand-mark" aria-hidden="true">F</span>
+          <div class="brand-text">
+            <div class="brand-line">
+              <h1 id="about-title">Folio</h1>
+              <span class="version">v{APP_VERSION}</span>
+              <span class="release"><i />{IS_DEV ? t("titlebar.chip.dev") : t("titlebar.chip.release")}</span>
+            </div>
+            <p class="tagline">{t("about.tagline")}</p>
           </div>
-          <div class="about-stack">
-            <For each={tags}>{([tag, plain]) => <span class={plain ? "tag plain" : "tag"}>{tag}</span>}</For>
+          <button type="button" class="close-btn" aria-label={t("about.close")} title={t("about.close")} onClick={close}>
+            <svg class="ico"><use href="#i-x" /></svg>
+          </button>
+        </header>
+        <div class="about-body">
+          <p class="intro">{t("about.intro")}</p>
+          <div class="facts">
+            <For each={facts}>
+              {([label, ico]) => (
+                <span class="fact">
+                  <svg class="ico"><use href={`#${ico}`} /></svg>
+                  {label}
+                </span>
+              )}
+            </For>
           </div>
-          {/* 支持与下载：整行卡片动作，不显示裸链接/域名（2026-11-27 需求） */}
-          <div class="about-links">
-            <button class="about-link primary" onClick={() => openExternal(REPO_URL)}>
-              <span class="li-ic"><svg class="ico ico-18"><use href="#i-star" /></svg></span>
-              <span class="li-tx">
-                <span class="li-t">{t("about.star.title")}</span>
-                <span class="li-d">{t("about.star.desc")}</span>
+          <div class="tech">
+            <span class="tech-label">{t("about.techLabel")}</span>
+            <span class="tech-list">{TECH}</span>
+          </div>
+          <div class="support-grid">
+            <button type="button" class="support-card primary" onClick={() => void openExternal(REPO_URL)}>
+              <span class="support-icon"><svg class="ico star"><use href="#i-star" /></svg></span>
+              <span class="support-text">
+                <b>{t("about.star.title")}</b>
+                <small>{t("about.star.desc")}</small>
               </span>
-              <svg class="ico ico-14 li-go"><use href="#i-external" /></svg>
             </button>
-            <button class="about-link" onClick={() => openExternal(NETDISK_URL)}>
-              <span class="li-ic"><svg class="ico ico-18"><use href="#i-download" /></svg></span>
-              <span class="li-tx">
-                <span class="li-t">{t("about.netdisk.title")}</span>
-                <span class="li-d">{t("about.netdisk.desc")}</span>
+            <button type="button" class="support-card" onClick={() => void openExternal(NETDISK_URL)}>
+              <span class="support-icon"><svg class="ico"><use href="#i-download" /></svg></span>
+              <span class="support-text">
+                <b>{t("about.netdisk.title")}</b>
+                <small>{t("about.netdisk.desc")}</small>
               </span>
-              <svg class="ico ico-14 li-go"><use href="#i-external" /></svg>
             </button>
           </div>
           <Show when={!isTauri}>
             <div class="about-note">{t("about.browserPreview")}</div>
           </Show>
         </div>
-        <div class="modal-f"><span style={{ "font-size": "11.5px", color: "var(--text-3)" }}>{t("about.footer")}</span><span class="sp" />
-          <button class="btn primary" style={{ "min-width": "88px", "justify-content": "center" }}
-            onClick={() => ui.setAboutOpen(false)}>{t("about.ok")}</button></div>
-      </div>
+        <footer class="about-foot">
+          <div class="privacy">
+            <svg class="ico"><use href="#i-shield" /></svg>
+            <span>
+              <b>{t("about.privacyTitle")}</b>
+              <small>{t("about.privacyDesc")}</small>
+            </span>
+          </div>
+          <button type="button" class="ok-btn" onClick={close}>{t("about.ok")}</button>
+        </footer>
+      </section>
     </OverlayShell>
   );
 }

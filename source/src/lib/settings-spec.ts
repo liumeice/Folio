@@ -101,6 +101,14 @@ export const ITEMS: readonly SettingItem[] = [
     get: (s) => s.showEditPencil,
     set: (_s, v) => ({ showEditPencil: v === true }),
   },
+  {
+    // 阅读窗行号显隐（需求 2026-11-30）：样式按原型 folio-annotation-bookmark-prototype
+    key: "showLineNumbers", group: "appearance", labelKey: "settings.item.showLineNumbers.label",
+    hintKey: "settings.item.showLineNumbers.hint",
+    control: { kind: "switch" },
+    get: (s) => s.showLineNumbers,
+    set: (_s, v) => ({ showLineNumbers: v === true }),
+  },
   // 侧栏宽度不列设置行：它由分隔条拖拽决定（Splitter + settings.sideWidth 持久化），
   // 再放一个 stepper 只会与拖拽各说一套、且改起来反而费劲。
   {

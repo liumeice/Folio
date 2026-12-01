@@ -250,6 +250,204 @@ svg{display:block}
 .path .path-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .path i{font-style:normal;opacity:.55}.path b{font-weight:500;color:var(--text-2)}
 .view{flex:1;min-width:0;overflow-y:auto;position:relative;background:var(--bg-view)}
+/* ── 阅读窗源码行号（需求 2026-11-30，样式按原型 folio-annotation-bookmark-prototype）──
+ * 绝对定位层在 prose 左内边距带内；小号等宽、右对齐、低透明度；只读显示不参与交互。 */
+.lineno-gutter{position:absolute;left:14px;top:0;width:36px;pointer-events:none;z-index:1}
+/* 行号显示时正文左内边距加宽：gutter 列（14–42px）与正文之间留出呼吸距，窄窗不重叠 */
+.view.has-lineno .prose{padding-left:56px}
+.lineno{position:absolute;left:0;width:28px;text-align:right;font-family:var(--font-mono);font-size:10px;line-height:16px;
+  color:var(--text-3);opacity:.48;font-variant-numeric:tabular-nums;user-select:none}
+/* gutter 左侧淡色底带（同原型 #scroll-area 渐变口径） */
+.view.has-lineno{background:
+  linear-gradient(to right, color-mix(in srgb, var(--accent) 3%, var(--bg-view)) 0,
+    color-mix(in srgb, var(--accent) 3%, var(--bg-view)) 52px, transparent 52px),
+  var(--bg-view)}
+/* ── 关于对话框重设计（prototype/folio-about-redesign.html，2026-12-01）──
+ * 左对齐版式：品牌块/标语在左，正文/特性/技术栈/支持入口全左对齐、无边框无底色；
+ * 底部隐私居左、确定居右；窄屏 <560px 降级（支持卡单列、隐私附注隐藏）。 */
+#about-overlay{padding:24px}
+#about-overlay .about-card{width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;
+  background:var(--bg-raise);border:1px solid var(--line-hi);border-radius:18px;
+  box-shadow:var(--shadow-win);outline:none}
+#about-overlay .about-head{position:relative;display:flex;align-items:center;gap:14px;padding:22px 22px 18px;
+  border-bottom:1px solid var(--line);
+  background:
+    radial-gradient(120% 160% at 0% 0%, color-mix(in srgb, var(--accent) 15%, transparent), transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, var(--bg-raise)), var(--bg-raise))}
+#about-overlay .brand-mark{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:13px;
+  background:linear-gradient(145deg,var(--accent),var(--accent-dim));color:var(--accent-ink);
+  font-family:var(--font-prose);font-size:25px;font-weight:700;
+  box-shadow:0 7px 20px color-mix(in srgb, var(--accent) 30%, transparent)}
+#about-overlay .brand-text{min-width:0;flex:1;padding-right:26px}
+#about-overlay .brand-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#about-overlay .brand-line h1{margin:0;font-size:22px;line-height:1.2;font-weight:650;letter-spacing:-.3px;color:var(--text)}
+#about-overlay .version{padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--bg-side);
+  color:var(--text-2);font-family:var(--font-mono);font-size:10.5px}
+#about-overlay .release{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:var(--text-3)}
+#about-overlay .release i{width:5px;height:5px;border-radius:50%;background:var(--ok)}
+#about-overlay .tagline{margin:6px 0 0;font-size:13.5px;line-height:1.5;color:var(--text-2);letter-spacing:.01em}
+#about-overlay .close-btn{position:absolute;top:14px;right:14px;width:28px;height:28px;display:grid;
+  place-items:center;border:0;border-radius:7px;background:transparent;color:var(--text-3);cursor:pointer}
+#about-overlay .close-btn:hover{background:var(--bg-hover);color:var(--text)}
+#about-overlay .close-btn svg{width:14px;height:14px}
+#about-overlay .about-body{padding:18px 22px 16px}
+#about-overlay .intro{margin:0;font-size:13px;line-height:1.75;color:var(--text-2)}
+#about-overlay .facts{display:flex;flex-wrap:wrap;align-items:center;gap:4px 0;margin-top:10px}
+#about-overlay .fact{display:inline-flex;align-items:center;gap:5px;padding:0;border:0;background:none;
+  color:var(--text-2);font-size:10.5px;line-height:1.5;white-space:nowrap}
+#about-overlay .fact + .fact::before{content:"·";margin-right:9px;color:var(--text-3)}
+#about-overlay .fact svg{width:12px;height:12px;color:var(--accent);flex:none}
+#about-overlay .tech{display:flex;align-items:flex-start;gap:8px;margin-top:14px;padding-top:12px;
+  border-top:1px solid var(--line)}
+#about-overlay .tech-label{flex:none;color:var(--text-3);font-size:9.5px;line-height:1.7;
+  letter-spacing:.08em;text-transform:uppercase}
+#about-overlay .tech-list{color:var(--text-3);font-size:10.5px;line-height:1.65}
+#about-overlay .support-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px}
+#about-overlay .support-card{display:flex;align-items:center;gap:9px;min-width:0;padding:2px 0;border:0;
+  border-radius:0;background:transparent;color:var(--text);text-align:left;font:inherit;cursor:pointer}
+#about-overlay .support-card:hover .support-text b,
+#about-overlay .support-card:hover .support-icon{color:var(--accent)}
+#about-overlay .support-icon{width:30px;height:30px;flex:none;display:grid;place-items:center;border:0;
+  border-radius:9px;background:transparent;color:var(--text-2)}
+#about-overlay .support-card.primary .support-icon{background:transparent;color:var(--accent)}
+#about-overlay .support-card.primary .support-icon .star{fill:currentColor}
+#about-overlay .support-card.primary .support-text b{color:var(--accent)}
+#about-overlay .support-icon svg{width:17px;height:17px}
+#about-overlay .support-text{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+#about-overlay .support-text b{font-size:12px;font-weight:600;line-height:1.35}
+#about-overlay .support-text small{font-size:10px;color:var(--text-3);line-height:1.45}
+#about-overlay .about-note{margin-top:12px;font-size:10.5px;color:var(--text-3);border:0;background:none;padding:0}
+#about-overlay .about-foot{display:flex;align-items:center;gap:12px;padding:13px 22px;
+  border-top:1px solid var(--line);background:var(--bg-chrome)}
+#about-overlay .privacy{display:flex;align-items:center;gap:7px;flex:none;min-width:0}
+#about-overlay .privacy svg{width:14px;height:14px;flex:none;color:var(--accent)}
+#about-overlay .privacy b{display:block;color:var(--text-2);font-size:10.5px;font-weight:600}
+#about-overlay .privacy small{display:block;margin-top:1px;color:var(--text-3);font-size:9.5px}
+#about-overlay .ok-btn{height:32px;min-width:78px;margin-left:auto;padding:0 16px;border:0;border-radius:8px;
+  background:var(--accent);color:var(--accent-ink);font:inherit;font-size:12px;font-weight:600;cursor:pointer;
+  box-shadow:0 3px 10px color-mix(in srgb, var(--accent) 24%, transparent)}
+#about-overlay .ok-btn:hover{background:var(--accent-dim)}
+@media (max-width:560px){
+  #about-overlay{padding:12px}
+  #about-overlay .about-card{width:calc(100vw - 24px);max-height:calc(100vh - 24px);border-radius:15px}
+  #about-overlay .about-head{gap:11px;padding:18px 18px 16px}
+  #about-overlay .brand-mark{width:40px;height:40px;border-radius:11px;font-size:22px}
+  #about-overlay .brand-text{padding-right:24px}
+  #about-overlay .brand-line{gap:6px}
+  #about-overlay .brand-line h1{font-size:20px}
+  #about-overlay .tagline{font-size:12.5px}
+  #about-overlay .about-body{padding:16px 18px 14px}
+  #about-overlay .support-grid{grid-template-columns:1fr;gap:12px}
+  #about-overlay .facts{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}
+  #about-overlay .fact + .fact::before{display:none}
+  #about-overlay .about-foot{flex-wrap:wrap;padding:12px 18px}
+  #about-overlay .privacy small{display:none}
+}
+/* ── 阅读标注书签（方案 2026-11-30，样式按原型 folio-annotation-bookmark-prototype）──
+ * 右侧旗标按源码行分组（多枚带角标）；选区浮动「标注」；备注浮层；正文引用高亮。 */
+.anno-gutter{position:absolute;left:0;right:0;top:0;pointer-events:none;z-index:2}
+/* 旗标形状用 ::before 承载 clip-path：按钮本身不裁剪，右上角数字角标才不会被切掉
+ * （2026-12-01 缺陷：父级 clip-path 把白色圆片裁成一个小角，看起来像文字/圆片颜色反转）。 */
+.anno-mark{position:absolute;right:28px;width:12px;height:18px;border:0;padding:0;background:transparent;
+  cursor:pointer;pointer-events:auto;transition:transform .12s;
+  filter:drop-shadow(0 1px 2px rgba(0,0,0,.18))}
+.anno-mark::before{content:"";position:absolute;inset:0;background:var(--accent);
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 76%,0 100%);transition:background .12s}
+.anno-mark:hover{transform:scale(1.16)}
+.anno-mark:hover::before{background:var(--accent-dim)}
+.anno-badge{position:absolute;right:-6px;top:-6px;min-width:12px;height:12px;padding:0 2px;border-radius:6px;
+  background:var(--bg-raise);border:1px solid var(--line);color:var(--text-2);
+  font:9px/12px var(--font-mono);font-style:normal;text-align:center}
+.anno-count{font-family:var(--font-mono);font-size:10px;color:var(--text-3);background:var(--bg-side);
+  border:1px solid var(--line);border-radius:999px;padding:1px 6px}
+#anno-list{display:flex;flex-direction:column;gap:5px;padding:0 4px 12px}
+.anno-card{position:relative;padding:9px 9px 8px;border:1px solid transparent;border-radius:9px;cursor:pointer;
+  transition:background .12s,border-color .12s}
+.anno-card:hover{background:var(--bg-hover);border-color:var(--line)}
+.anno-card-head{display:flex;align-items:center;gap:6px;margin-bottom:5px;min-width:0}
+.anno-sec{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;
+  letter-spacing:.04em;color:var(--accent)}
+.anno-acts{display:flex;gap:1px;opacity:0;transition:opacity .12s}
+.anno-card:hover .anno-acts{opacity:1}
+.anno-act{width:20px;height:20px;display:grid;place-items:center;border:0;border-radius:5px;
+  background:transparent;color:var(--text-3);cursor:pointer}
+.anno-act:hover{background:var(--bg-active);color:var(--text)}
+.anno-act .ico{width:12px;height:12px}
+.anno-meta{padding-left:8px;border-left:2px solid var(--accent);color:var(--text-3);
+  font-family:var(--font-mono);font-size:10px;letter-spacing:.02em;line-height:1.5}
+.anno-note{margin-top:5px;color:var(--text-3);font-size:11px;line-height:1.45;display:-webkit-box;
+  -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.anno-empty{padding:26px 10px;text-align:center;color:var(--text-3);font-size:12px;line-height:1.7}
+.anno-sep-title{margin:10px 2px 4px;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--text-3);border-top:1px solid var(--line);padding-top:10px}
+.anno-card.dead{opacity:.7}
+/* 悬停卡（原型 .anno-tip）：顶部书签图标→选择文本→行号，正文只显示书签备注；
+ * 指针可从右侧旗标移入卡内不消失，点击进入编辑；编辑窗打开时不显示（Reader 侧拦截）。 */
+.anno-tip{position:fixed;z-index:225;width:max-content;min-width:148px;max-width:330px;padding:10px 12px;
+  border:1px solid var(--line);border-radius:11px;background:var(--bg-raise);
+  pointer-events:auto;cursor:pointer;opacity:1;
+  box-shadow:0 14px 34px rgba(18,28,45,.15),0 2px 7px rgba(18,28,45,.05)}
+.anno-tip::after{content:"";position:absolute;right:-5px;top:50%;width:9px;height:9px;
+  transform:translateY(-50%) rotate(45deg);background:var(--bg-raise);
+  border-top:1px solid var(--line);border-right:1px solid var(--line)}
+.app[data-theme="dark"] .anno-tip{box-shadow:0 16px 38px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.22)}
+.anno-tip-head{display:flex;align-items:center;gap:7px;min-width:0;margin-bottom:7px}
+.anno-tip-glyph{width:15px;height:15px;flex:none;display:grid;place-items:center;color:var(--accent)}
+.anno-tip-glyph .ico{width:14px;height:14px}
+.anno-tip-sec{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--text);font-size:11.5px;font-weight:600;line-height:1.35}
+.anno-tip-line{flex:none;color:var(--text-3);font-family:var(--font-mono);font-size:9.5px;line-height:1.35}
+.anno-tip-line::before{content:"·";margin-right:5px;color:var(--text-3)}
+.anno-tip-body{max-height:min(180px,calc(100vh - 140px));overflow-x:hidden;overflow-y:auto;
+  overscroll-behavior:contain;padding-right:2px}
+.anno-tip-note{color:var(--text-2);font-size:12.5px;line-height:1.65;white-space:pre-wrap;
+  overflow-wrap:anywhere;word-break:break-word;min-width:0}
+.anno-tip-note.is-empty{color:var(--text-3);font-style:italic}
+/* 编辑弹窗（原型 .anno-pop 轻量扁平版）：图标标题 + 章节/行号、无边框透明输入区、
+ * 右下角垃圾桶/关闭/保存小图标按钮；宽高随内容自适应（248–420 宽、54–220 高）。 */
+.anno-pop{position:fixed;z-index:230;width:min(288px,calc(100vw - 24px));max-width:calc(100vw - 24px);
+  padding:8px 12px 7px;border:1px solid var(--line);border-radius:10px;background:var(--bg-raise);
+  box-shadow:0 6px 18px rgba(18,28,45,.10)}
+.app[data-theme="dark"] .anno-pop{box-shadow:0 8px 22px rgba(0,0,0,.34)}
+.anno-pop-head{display:flex;align-items:center;gap:7px;margin:0 2px 4px;min-width:0}
+.anno-pop-mode-icon{width:16px;height:16px;flex:none;display:grid;place-items:center;background:transparent;
+  color:var(--accent)}
+.anno-pop-mode-icon .ico{width:15px;height:15px}
+.anno-pop-head .sp{flex:1}
+.anno-pop-sec{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--text);font-size:11.5px;font-weight:600;line-height:1.35}
+.anno-pop-line{flex:none;color:var(--text-3);font-family:var(--font-mono);font-size:9.5px;
+  letter-spacing:.01em;line-height:1.35}
+.anno-pop-line::before{content:"·";margin-right:5px;color:var(--text-3)}
+.anno-pop textarea{width:100%;height:54px;min-height:54px;max-height:220px;resize:none;border:0;border-radius:6px;
+  overflow-y:auto;background:transparent;color:var(--text);padding:4px 8px 6px;
+  font:inherit;font-size:12.5px;line-height:1.55;outline:none;box-shadow:none}
+.anno-pop textarea:focus{border:0;box-shadow:none;outline:none}
+.anno-pop textarea::placeholder{color:var(--text-3);opacity:.78}
+.anno-pop-actions{display:flex;align-items:center;justify-content:flex-end;gap:1px;margin-top:1px}
+.anno-icon-btn{width:26px;height:26px;flex:none;display:grid;place-items:center;padding:0;border:0;
+  border-radius:5px;background:transparent;color:var(--text-3);font:inherit;cursor:pointer;
+  transition:background .12s,color .12s}
+.anno-icon-btn .ico{width:14px;height:14px}
+.anno-icon-btn:hover{background:var(--bg-hover);color:var(--text)}
+.anno-icon-btn.anno-save{color:var(--accent)}
+.anno-icon-btn.anno-save:hover{background:var(--accent-bg);color:var(--accent)}
+.anno-icon-btn.anno-del{color:#C7353C}
+.anno-icon-btn.anno-del:hover{background:rgba(199,53,60,.09);color:#C7353C}
+.app[data-theme="dark"] .anno-icon-btn.anno-del{color:#FF7B81}
+.app[data-theme="dark"] .anno-icon-btn.anno-del:hover{background:rgba(255,123,129,.12);color:#FF7B81}
+.anno-pick-list{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto;margin-bottom:8px}
+.anno-pick{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:1px solid var(--line);
+  border-radius:7px;background:var(--bg-edit);color:var(--text-2);font:inherit;font-size:12px;cursor:pointer;
+  text-align:left}
+.anno-pick:hover{background:var(--bg-hover);color:var(--text)}
+.anno-pick-quote{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.anno-pick-note{flex:0 1 auto;max-width:46%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--text-3);font-size:11px}
+.prose mark.anno-hl{background:color-mix(in srgb,var(--accent) 16%,transparent);
+  border-bottom:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:2px;padding:0 1px;
+  color:inherit;cursor:pointer}
+.prose mark.anno-hl:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
 /* ── 阅读窗就地编辑（2026-11-30 需求清单定稿）：共享裸图标铅笔 + 右键菜单 ──
  * 触发面仅块左缘 gutter 带（坐标判定，无 ::before 伪元素——表格/代码的 overflow 裁不到，条目 7）。
  * 裸图标口径（条目 2）：无边框/背景/圆角底/阴影/焦点框；悬停只变强调色+轻微放大（条目 4）。
@@ -287,7 +485,7 @@ svg{display:block}
 .pgbar i{display:block;height:100%;width:0;background:var(--accent);opacity:.8}
 /* 高亮 ==文字==：随主题的浅色底，正文颜色不变（暗色下不刺眼） */
 .prose mark{background:var(--mark-bg);color:inherit;padding:0 2px;border-radius:2px}
-.prose{max-width:var(--prose-w,900px);margin:0 auto;padding:34px 44px 100px;font-family:var(--font-prose);
+.prose{position:relative;max-width:var(--prose-w,900px);margin:0 auto;padding:34px 44px 100px;font-family:var(--font-prose);
   /* Georgia 默认旧式数字（3/4/5/7/9 下伸、6/8 上伸、0/1/2 齐 x 高），同段数字高低不一；
      统一成齐线数字（Georgia 自带 lnum 特性；无此特性的回退字体忽略即可） */
   font-variant-numeric:lining-nums;
@@ -1086,7 +1284,7 @@ html[lang="en-US"] .st-hint{line-height:1.5}
   #root{position:static!important;inset:auto!important;height:auto!important;max-height:none!important;overflow:visible!important;background:transparent!important}
   .win,.body,.center{display:block!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;background:transparent!important}
   .tbar,.rail,.side,.splitter,.pane-bar,.crumb-bar,.status,.pgbar,.editor-wrap,
-  .overlay,.st-panel,.ctxmenu,.reader-ctx,.toast-zone,.copypop,.exporting,.scanning,.hitnav,.read-pencil,#dropveil{display:none!important}
+  .overlay,.st-panel,.ctxmenu,.reader-ctx,.anno-gutter,.anno-pop,.anno-tip,.toast-zone,.copypop,.exporting,.scanning,.hitnav,.read-pencil,.lineno-gutter,#dropveil{display:none!important}
   /* 黑边框真凶（2026-11-17 实测）：#boot-splash 是 position:fixed 的全屏深色层——Chromium 打印把
    * fixed 元素逐页重复渲染；揭幕未完成（5s 兜底窗口内）时导出，每页都会铺一层 #080D18。
    * 揭幕后它也只从 DOM 移除、不保证时序，打印介质下必须显式隐藏。 */
