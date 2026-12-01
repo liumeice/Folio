@@ -1113,7 +1113,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "folio-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "cc",
@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "folio-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "folio-db"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "folio-core",
  "rusqlite",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "folio-fs"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "folio-search"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "folio-core",
 ]
