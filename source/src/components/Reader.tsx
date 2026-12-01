@@ -5,12 +5,13 @@ import { useStore } from "../lib/store";
 import { api } from "../lib/api";
 import * as ui from "../lib/ui";
 import { mdToHtml, taskOrdinalOf, flipTaskInSrc, setSoftBreakBr, type RenderOptions } from "../lib/md";
+import { buildRenderOptions } from "../lib/renderOptions";
 import { commonEditRange } from "../lib/textedit";
 import { revealInFolder } from "../lib/actions";
 import { bmkNorm, newRangeBookmark, resolveBookmarks, type BlockView, type ResolvedBookmark } from "../lib/bookmarks";
 import { applyColorChips } from "../lib/colorchip";
 import { countWords } from "../lib/wordcount";
-import { t, tp, locale } from "../lib/i18n";
+import { t, tp } from "../lib/i18n";
 import { formatNumber } from "../lib/i18n/format";
 import { detectContentLang } from "../lib/i18n/detect";
 import { typesetMathIn } from "../lib/mathjax";
@@ -72,30 +73,7 @@ export default function Reader() {
 
   /* 渲染 chrome 文案（P4b，设计 §4.6.1）：随 locale() 重算；mdToHtml/图表渲染器共用这一份。
    * callout 五标签复用 editor.callout.*（与编辑右键菜单同术语）。 */
-  const renderOptions = createMemo<RenderOptions>(() => ({
-    callout: {
-      note: t("editor.callout.note"), tip: t("editor.callout.tip"),
-      important: t("editor.callout.important"), warning: t("editor.callout.warning"),
-      caution: t("editor.callout.caution"),
-    },
-    copyCode: t("markdown.code.copy"),
-    copyCodeTitle: t("markdown.code.copyTitle"),
-    taskToggle: t("markdown.task.toggle"),
-    taskNestedDisabled: t("markdown.task.nestedDisabled"),
-    frontmatter: t("markdown.frontmatter"),
-    footnotes: t("markdown.footnotes"),
-    footnoteBack: t("markdown.footnoteBack"),
-    mermaidError: t("markdown.mermaid.error"),
-    mermaidAlt: t("markdown.mermaid.alt"),
-    mathError: t("markdown.math.error"),
-    zenumlError: t("markdown.zenuml.error"),
-    zenumlLoadError: t("markdown.zenuml.loadError"),
-    zenumlParseError: t("markdown.zenuml.invalidContent"),
-    zenumlLineColumn: (d) => t("markdown.zenuml.lineColumn", { line: d.line, column: d.column, msg: d.msg }),
-    zenumlRenderError: t("markdown.zenuml.renderError"),
-    zenumlAlt: t("markdown.zenuml.alt"),
-    uiLang: locale(),
-  }));
+  const renderOptions = createMemo<RenderOptions>(() => buildRenderOptions());
 
   /* ══ 滚动同步坐标设施（方案 v1.2 §4.1/§4.2）══
    * 一把尺：小数源码行号 lineFloat；阅读窗几何一律经 data-line-start/end 锚点块表换算。 */

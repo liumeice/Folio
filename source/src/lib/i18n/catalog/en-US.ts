@@ -633,6 +633,11 @@ export const enUS: Record<MessageKey, string> = {
   /* ── Editor long-tail P3: EditorPane (table v2.0, 编辑器 #1–#16) ── */
   /* internal developer string; never shown in the UI */
   "editorpane.notMounted": "Not mounted",
+  "editorpane.livePreview": "Live preview",
+  "editorpane.livePreview.off": "Turn off live preview",
+  "editor.fold.collapse": "Collapse section",
+  "editor.fold.expand": "Expand section",
+  "editor.fold.count": "{n} lines folded",
   "editorpane.copied": "Copied",
   "editorpane.cut": "Cut",
   "editorpane.pasted": "Pasted",

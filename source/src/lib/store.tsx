@@ -423,9 +423,15 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     // 一次 savePosition IPC；写锁忙时（扫描/optimize/VACUUM）它会把切页签整个卡住。
     // 退出链仍强制 await（quitApp/beforeunload/closeTab），最坏情况硬杀丢一次防抖窗口内的位置。
     void flushPosition();
-    // v1.1：切文档必然结束编辑会话（预览文档/会话信号清空）——脏则按既有策略自动保存
-    if (dirty()) await save(t("store.autoSavedOnSwitch", { name: current()?.meta.fileName ?? "" }));
-    else if (mode() === "edit") endEdit();
+    // v1.1：切文档必然结束编辑会话（预览文档/会话信号清空）——脏则按既有策略自动保存。
+    // 2026-12-01 缺陷修复：脏分支保存后也必须 endEdit（此前只在“不脏”分支结束编辑）。
+    // 否则 mode 停在 edit，阅读区渲染 effect 直接 return——资源管理器双击新文档后
+    // 页签名已更新、正文仍是旧文档，切一次页签（此时已不脏，走 endEdit）才恢复。
+    // 保存失败/取消（如草稿另存为取消）时不切走：否则旧稿丢失且状态停在半截。
+    if (dirty()) {
+      if (!(await save(t("store.autoSavedOnSwitch", { name: current()?.meta.fileName ?? "" })))) return;
+    }
+    if (mode() === "edit") endEdit();
     // 双保险：即使上面走了 applySaved/无脏分支，会话与预览也不得跨文档残留
     setPreviewDoc(null);
     setEditorSessionAlive(false);

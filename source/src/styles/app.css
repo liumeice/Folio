@@ -593,14 +593,19 @@ svg{display:block}
 .prose.density-compact thead th{font-size:.92em}
 .prose.density-loose thead th,.prose.density-loose tbody td{padding:14px 18px}
 .prose hr{border:none;height:1px;background:var(--line);margin:28px 0}
-.codeblock{margin:0 0 20px;border:1px solid var(--line);border-radius:var(--r-3);overflow:hidden;background:color-mix(in srgb,var(--bg-frame) 45%,var(--bg-view))}
+/* 代码块底框与底色：阅读窗与编辑窗实时预览统一（原型 live-preview 口径）——
+ * 外框 line-hi + 圆角，外壳一层浅底，内部 pre 再独立一层更浅的底。 */
+.codeblock{margin:0 0 20px;border:1px solid var(--line-hi);border-radius:var(--r-3);overflow:hidden;
+  background:color-mix(in srgb,var(--bg-frame) 38%,var(--bg-view));
+  box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--text) 4%,transparent)}
 .codeblock .cbh{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-bottom:1px solid var(--line);background:var(--bg-chrome);font-family:var(--font-ui);font-size:11.5px;color:var(--text-3)}
 .codeblock .cbh .lang{font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--text-2)}
 .codeblock .cbh .sp{flex:1}
 .codeblock .cbh button{display:flex;align-items:center;gap:5px;height:22px;padding:0 7px;border-radius:5px;cursor:pointer;color:var(--text-3);font-size:11px;transition:background .14s,color .14s}
 .codeblock .cbh button:hover{background:var(--bg-hover);color:var(--text)}
 .codeblock pre{margin:0;padding:14px 16px;overflow:auto;font-family:var(--font-mono);
-  font-size:var(--code-fs,12.5px);line-height:1.68;color:var(--text);white-space:pre}
+  font-size:var(--code-fs,12.5px);line-height:1.68;color:var(--text);white-space:pre;
+  background:color-mix(in srgb,var(--bg-frame) 22%,var(--bg-view))}
 .prose mark.hit{background:var(--mark-hl);color:inherit;border-radius:3px;padding:0 2px}
 .prose mark.hit.cur{box-shadow:0 0 0 2px var(--accent)}
 .flash{animation:flashBg 1.5s ease 1;border-radius:5px}
@@ -617,6 +622,26 @@ svg{display:block}
 .editor-wrap{position:absolute;top:62px;left:0;right:0;bottom:var(--h-status);
   display:flex;flex-direction:column;background:var(--bg-edit)}
 .win.focus .editor-wrap{top:0;bottom:0}
+.editor-main{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
+/* 实时分栏预览（原型 folio-live-preview-prototype.html）：工具栏通栏，下方左源码右预览 */
+.editor-wrap.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:36px minmax(0,1fr);overflow:hidden}
+.editor-wrap.split .editor-bar{grid-column:1/-1;grid-row:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.editor-wrap.split .editor-bar::-webkit-scrollbar{display:none}
+.editor-wrap.split .editor-bar > *{flex:none}
+.editor-wrap.split .editor-bar .sp{flex:1 1 auto}
+.editor-wrap.split .editor-main{grid-column:1;grid-row:2;border-right:1px solid var(--line)}
+.preview-pane{grid-column:2;grid-row:2;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;
+  background:var(--bg-view)}
+.preview-pane .prose{max-width:none;margin:0;padding:24px 32px 90px 52px}
+.preview-pane .prose h1{font-size:26px}
+.preview-pane .prose h2{font-size:20px}
+@media (max-width:1100px){
+  .preview-pane .prose{padding:22px 24px 80px 48px}
+  .preview-pane .prose h1{font-size:24px}
+}
+.hbtn.preview-toggle{width:26px}
+.hbtn.preview-toggle:hover{color:var(--accent)}
+.hbtn.preview-toggle.on{background:var(--accent-bg);color:var(--accent)}
 .editor-bar{flex:none;display:flex;align-items:center;gap:12px;padding:0 12px;height:36px;border-bottom:1px solid var(--line);background:var(--bg-chrome);font-size:11.5px;color:var(--text-3)}
 .editor-bar .sp{flex:1}
 .editor-bar .hint b{color:var(--text-2);font-weight:550}
@@ -645,10 +670,36 @@ svg{display:block}
 .btn.primary:hover{background:var(--accent-dim)}
 .btn:disabled,.btn:disabled:hover,.st-action:disabled{opacity:.4;pointer-events:none;cursor:default} /* 禁用态必须看得出禁用（界面不许说谎） */
 .cm-host{flex:1;min-height:0}
+/* 编辑窗排版对齐原型 prototype/prototype.html：
+ * 源码 mono 13px / 行高 22px / 内边距 16px 24px 40px；行号带 46px、11.5px、右内距 10px；
+ * 当前行号 accent + 600 + accent-bg。 */
 .cm-editor{height:100%;font-size:13px}
-.cm-editor .cm-scroller{font-family:var(--font-mono);line-height:1.65}
-.cm-editor .cm-gutters{background:var(--bg-chrome);color:var(--text-3);border-right:1px solid var(--line)}
-.cm-editor .cm-activeLine,.cm-editor .cm-activeLineGutter{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.cm-editor .cm-scroller{font-family:var(--font-mono);line-height:22px;tab-size:2}
+.cm-editor .cm-content{padding:16px 24px 40px}
+.cm-editor .cm-line{padding:0}
+/* 行号带只覆盖行号列，右侧折叠图标不占带底色，且两者之间不画竖线（2026-12-01 需求） */
+.cm-editor .cm-gutters{background:var(--bg-chrome);color:var(--text-3);border-right:0}
+.cm-editor .cm-gutters.cm-gutters-before{border-right-width:0}
+.cm-editor .cm-lineNumbers .cm-gutterElement{min-width:46px;padding:0 10px 0 0;font-size:11.5px}
+/* 折叠把手不占行号带宽度（原型行号带 46px）：0 宽叠在栏右侧，字符溢出到正文左留白里 */
+.cm-editor .cm-foldGutter{width:0;min-width:0;overflow:visible}
+.cm-editor .cm-foldGutter .cm-gutterElement{overflow:visible}
+/* 折叠图标（原型 prototype/folio-editor-fold-icons.html）：日型=展开、田型=折叠；
+ * 视觉 13px、热区 22px，不改变行高与列宽；默认 58% 不透明度，悬停增强。 */
+.cm-editor .cm-foldGutter .cm-foldIcon{display:grid;place-items:center;width:22px;height:22px;padding:0;
+  border-radius:5px;color:var(--text-3);opacity:.58;cursor:pointer;
+  transition:background .12s,color .12s,opacity .12s}
+.cm-editor .cm-foldGutter .cm-foldIcon:hover{color:var(--accent);opacity:1}
+.cm-editor .cm-foldGutter .cm-foldIcon svg{width:13px;height:13px;fill:none;stroke:currentColor;
+  stroke-width:1.45;stroke-linecap:round;stroke-linejoin:round}
+/* 收起后的「已折叠 N 行」胶囊（替代 CM 默认「…」） */
+.cm-editor .cm-foldPlaceholder{display:inline-flex;align-items:center;height:19px;margin-left:8px;padding:0 8px;
+  border:1px solid var(--line);border-radius:6px;background:var(--bg-side);color:var(--text-3);
+  font-family:var(--font-ui);font-size:10px;font-weight:500;letter-spacing:.01em;
+  font-variant-numeric:tabular-nums;vertical-align:1px;cursor:pointer}
+.cm-editor .cm-foldPlaceholder:hover{background:var(--bg-hover);color:var(--text-2)}
+.cm-editor .cm-activeLine{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.cm-editor .cm-activeLineGutter{background:var(--accent-bg);color:var(--accent);font-weight:600}
 .cm-editor .cm-content{caret-color:var(--text)}
 .cm-editor.cm-focused{outline:none}
 

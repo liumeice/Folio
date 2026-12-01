@@ -3,16 +3,26 @@
  * （v1.2 一把尺：小数源码行号 lineFloat，方案 §4.1(c)(d)）：
  *  topLine() —— 视口顶 → 小数行号（软换行按可视块折算，非整行吸附）；
  *  jumpToLine(lineFloat) —— scrollIntoView 贴整行 + 下一帧 coordsAtPos 精确对齐视口顶。 */
-import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
-import { indentLess, indentMore, insertTab } from "@codemirror/commands";
+import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { EditorState, type Extension } from "@codemirror/state";
+import {
+  EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
+  drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
+} from "@codemirror/view";
+import { history, defaultKeymap, historyKeymap, indentLess, indentMore, insertTab } from "@codemirror/commands";
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { lintKeymap } from "@codemirror/lint";
 import { indentBlockLines, renumberOrderedBlock, splitListLine } from "../lib/listNumbers";
+import { mdToHtml, setSoftBreakBr } from "../lib/md";
+import { buildRenderOptions } from "../lib/renderOptions";
 import { editLabel, historyDepths, undoOnce, redoOnce } from "../lib/editorHistory";
 import { emptyJournal, historySnippet, reduceJournal, txTexts, type JournalState, type JournalStep } from "../lib/editorJournal";
 import { md } from "../lib/mdEditor";
-import { indentUnit, syntaxHighlighting } from "@codemirror/language";
+import {
+  indentUnit, syntaxHighlighting, foldGutter, foldKeymap, foldedRanges,
+  indentOnInput, defaultHighlightStyle, bracketMatching,
+} from "@codemirror/language";
 import { mdHighlight } from "../lib/mdstyle";
 import { mdStructural } from "../lib/mdStructural";
 import { useStore } from "../lib/store";
@@ -26,16 +36,94 @@ import {
   type EditOp, type EditorCmd,
 } from "../lib/mdInsert";
 
+/* ── 代码折叠（原型 prototype/folio-editor-fold-icons.html）──────────────────
+ * 日型＝展开、田型＝已折叠；视觉 13px、热区 22px，不改变行高与列宽；
+ * 收起后正文出现「已折叠 N 行」胶囊（CM 默认占位「…」由 syncFoldPlaceholders 改写）。 */
+function foldIconEl(open: boolean): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "cm-foldIcon" + (open ? " is-open" : " is-collapsed");
+  span.title = t(open ? "editor.fold.collapse" : "editor.fold.expand");
+  span.innerHTML =
+    '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="3.15" y="3.15" width="11.7" height="11.7" rx="2.2"/>' +
+    '<path d="M3.35 9h11.3' + (open ? "" : "M9 3.35v11.3") + '"/>' +
+    "</svg>";
+  return span;
+}
+
+/** 与 basicSetup 同构；basicSetup 不允许自定义折叠 markerDOM，故按官方建议自行组装同款扩展 */
+const folioSetup: Extension[] = [
+  lineNumbers(),
+  highlightActiveLineGutter(),
+  highlightSpecialChars(),
+  history(),
+  foldGutter({ markerDOM: (open) => foldIconEl(open) }),
+  drawSelection(),
+  dropCursor(),
+  EditorState.allowMultipleSelections.of(true),
+  indentOnInput(),
+  syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+  bracketMatching(),
+  closeBrackets(),
+  autocompletion(),
+  rectangularSelection(),
+  crosshairCursor(),
+  highlightActiveLine(),
+  highlightSelectionMatches(),
+  keymap.of([
+    ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap,
+    ...foldKeymap, ...completionKeymap, ...lintKeymap,
+  ]),
+];
+
+/** 折叠占位胶囊：按折起的行数把 CM 默认「…」改写为「已折叠 N 行」 */
+function syncFoldPlaceholders(view: EditorView) {
+  const els = view.dom.querySelectorAll<HTMLElement>(".cm-foldPlaceholder");
+  if (!els.length) return;
+  const ranges = foldedRanges(view.state);
+  const doc = view.state.doc;
+  for (const el of els) {
+    let pos = -1;
+    try { pos = view.posAtDOM(el); } catch { continue; }
+    let hidden = 0;
+    const it = ranges.iter();
+    for (; it.value; it.next()) {
+      if (pos >= it.from && pos <= it.to) {
+        hidden = Math.max(0, doc.lineAt(it.to).number - doc.lineAt(it.from).number);
+        break;
+      }
+    }
+    if (hidden > 0) {
+      const label = t("editor.fold.count", { n: hidden });
+      if (el.textContent !== label) el.textContent = label;
+      el.title = t("editor.fold.expand");
+      el.setAttribute("aria-label", label);
+    }
+  }
+}
+
 export default function EditorPane() {
   const s = useStore();
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
   let raf = 0;
+  let foldRaf = 0;
   /* Word 式撤销/重做下拉：步骤日志随每次事务更新；
    * 菜单开关与悬停计数是纯视图状态，不进入 store/ui 全局信号。 */
   const [journal, setJournal] = createSignal<JournalState>(emptyJournal());
   const [openHist, setOpenHist] = createSignal<"undo" | "redo" | null>(null);
   const [hoverN, setHoverN] = createSignal(1);
+  /* ── 实时分栏预览（原型 prototype/folio-live-preview-prototype.html）──
+   * 左侧 CodeMirror 源码、右侧只读预览；编辑变化防抖重渲，滚动按源码行锚双向同步。 */
+  const [split, setSplit] = createSignal(false);
+  let paneEl: HTMLDivElement | undefined;
+  let previewEl: HTMLElement | undefined;
+  let previewSeq = 0;
+  let previewTimer = 0;
+  let syncRaf = 0;
+  let expectedEditorScroll: number | null = null;
+  let expectedPreviewScroll: number | null = null;
 
   const stepLabel = (step: JournalStep): string => {
     if (step.kind === "cmd") return step.added;
@@ -92,6 +180,168 @@ export default function EditorPane() {
       // 几何未就绪退回光标行（整数精度，下一拍 sync/交接自会校正）
       return v.state.doc.lineAt(v.state.selection.main.head).number - 1;
     }
+  }
+
+  /* ── 实时分栏预览：渲染与双向滚动同步（原型 folio-live-preview-prototype.html） ── */
+  function previewSource(): string {
+    return view ? view.state.doc.toString() : s.draftSrc();
+  }
+  function renderPreview() {
+    if (!split()) return;
+    const el = previewEl;
+    if (!el) return;
+    const seq = ++previewSeq;
+    setSoftBreakBr(s.settings().softBreakBr === true);
+    el.innerHTML = mdToHtml(previewSource(), buildRenderOptions());
+    void import("../lib/codehl").then((m) => {
+      if (seq === previewSeq && previewEl) void m.highlightCodeBlocks(previewEl);
+    });
+    requestAnimationFrame(() => { if (seq === previewSeq) syncPreviewFromEditor(); });
+  }
+  function schedulePreview(delay = 140) {
+    if (!split()) return;
+    window.clearTimeout(previewTimer);
+    previewTimer = window.setTimeout(renderPreview, delay);
+  }
+  function toggleSplit() {
+    const on = !split();
+    setSplit(on);
+    if (on) {
+      requestAnimationFrame(() => renderPreview());
+    } else {
+      window.clearTimeout(previewTimer);
+      previewTimer = 0;
+      previewSeq++;
+      cancelAnimationFrame(syncRaf);
+      syncRaf = 0;
+      expectedEditorScroll = null;
+      expectedPreviewScroll = null;
+    }
+  }
+  async function previewLink(url: string) {
+    if (!url) return;
+    if (s.isTauri) {
+      try {
+        const { openUrl } = await import("@tauri-apps/plugin-opener");
+        await openUrl(url);
+      } catch {
+        s.toast(t("about.openLinkFailed"));
+      }
+    } else {
+      window.open(url, "_blank", "noopener");
+    }
+  }
+  function onPreviewClick(e: MouseEvent) {
+    const tgt = e.target as HTMLElement;
+    // 代码块复制钮与阅读窗同口径（只读预览里仍可用，不是编辑控件）
+    const copy = tgt.closest<HTMLElement>(".cb-copy");
+    if (copy) {
+      const code = copy.closest(".codeblock")?.querySelector("code")?.textContent ?? "";
+      navigator.clipboard?.writeText(code)
+        .then(() => s.toast(tp("reader.codeCopied", code.length, { count: code.length })))
+        .catch(() => s.toast(t("reader.copyFailedClipboard")));
+      return;
+    }
+    // 链接不在预览内部打开：外链交给系统浏览器（避免 WebView 整页跳走）
+    const a = tgt.closest<HTMLAnchorElement>("a[href]");
+    if (a) {
+      e.preventDefault();
+      const href = a.getAttribute("href") ?? "";
+      if (/^(https?|mailto):/i.test(href)) void previewLink(href);
+    }
+  }
+  /** 预览块表：复用阅读窗 data-line-start/end 锚（0 起）；容器与代码块外壳跳过（内部 pre 更精确） */
+  function previewBlocks(): { start: number; end: number; top: number; height: number }[] {
+    const pane = paneEl, art = previewEl;
+    if (!pane || !art) return [];
+    const pr = pane.getBoundingClientRect();
+    const out: { start: number; end: number; top: number; height: number }[] = [];
+    for (const el of Array.from(art.querySelectorAll<HTMLElement>("[data-line-start]"))) {
+      const tag = el.tagName;
+      if (tag === "OL" || tag === "UL" || tag === "TABLE" || tag === "BLOCKQUOTE" || el.classList.contains("callout")) continue;
+      if (tag === "DIV" && el.classList.contains("codeblock")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0) continue;
+      out.push({
+        start: Number(el.dataset.lineStart ?? 0),
+        end: Number(el.dataset.lineEnd ?? el.dataset.lineStart ?? 0),
+        top: r.top - pr.top + pane.scrollTop,
+        height: r.height,
+      });
+    }
+    out.sort((a, b) => a.start - b.start || a.top - b.top);
+    return out;
+  }
+  function syncPreviewFromEditor() {
+    const pane = paneEl;
+    if (!pane || !split()) return;
+    const blocks = previewBlocks();
+    if (!blocks.length) return;
+    const pos = topLine() ?? 0;
+    if (pos <= 0.001) { pane.scrollTop = 0; expectedPreviewScroll = pane.scrollTop; return; }
+    let idx = 0;
+    for (let i = 0; i < blocks.length; i++) { if (blocks[i].start <= pos) idx = i; else break; }
+    const cur = blocks[idx];
+    const next = blocks[idx + 1] ?? null;
+    const spanEnd = next ? Math.max(next.start, cur.start + 1) : Math.max(cur.end + 1, cur.start + 1);
+    const frac = Math.min(1, Math.max(0, (pos - cur.start) / (spanEnd - cur.start)));
+    const nextTop = next ? next.top : cur.top + cur.height;
+    pane.scrollTop = Math.max(0, cur.top + frac * Math.max(1, nextTop - cur.top) - 12);
+    expectedPreviewScroll = pane.scrollTop;
+  }
+  function previewTopPos(): number {
+    const pane = paneEl;
+    if (!pane) return 0;
+    const blocks = previewBlocks();
+    if (!blocks.length) return 0;
+    const anchor = pane.scrollTop + 12;
+    if (anchor <= blocks[0].top) return 0;
+    let idx = 0;
+    for (let i = 0; i < blocks.length; i++) { if (blocks[i].top <= anchor) idx = i; else break; }
+    const cur = blocks[idx];
+    const next = blocks[idx + 1] ?? null;
+    const topEnd = next ? next.top : cur.top + cur.height;
+    const spanEnd = next ? Math.max(next.start, cur.start + 1) : Math.max(cur.end + 1, cur.start + 1);
+    const frac = Math.min(1, Math.max(0, (anchor - cur.top) / Math.max(1, topEnd - cur.top)));
+    return cur.start + frac * (spanEnd - cur.start);
+  }
+  function syncEditorFromPreview() {
+    const v = view;
+    if (!v || !split()) return;
+    const pos = previewTopPos();
+    const doc = v.state.doc;
+    const line0 = Math.max(0, Math.min(doc.lines - 1, Math.floor(pos)));
+    const ln = doc.line(line0 + 1);
+    const sc = v.scrollDOM;
+    const blk = v.lineBlockAt(ln.from);
+    const frac = pos - line0;
+    // 先按文档坐标粗定位（目标行可能尚未渲染，coordsAtPos 对屏外行返回 null），
+    // 渲染后如能取到视口坐标再精确对齐到顶下 16px（编辑内容顶内边距）。
+    sc.scrollTop = Math.max(0, blk.top - 16);
+    const c = v.coordsAtPos(ln.from);
+    if (c) {
+      const delta = c.top - sc.getBoundingClientRect().top - 16;
+      sc.scrollTop = Math.max(0, sc.scrollTop + delta + frac * blk.height);
+    } else {
+      sc.scrollTop = Math.max(0, blk.top - 16 + frac * blk.height);
+    }
+    expectedEditorScroll = sc.scrollTop;
+  }
+  function onEditorScroll() {
+    if (!split() || !view) return;
+    const top = view.scrollDOM.scrollTop;
+    if (expectedEditorScroll != null && Math.abs(top - expectedEditorScroll) < 1) { expectedEditorScroll = null; return; }
+    expectedEditorScroll = null;
+    if (syncRaf) cancelAnimationFrame(syncRaf);
+    syncRaf = requestAnimationFrame(() => { syncRaf = 0; syncPreviewFromEditor(); });
+  }
+  function onPreviewScroll() {
+    if (!split() || !paneEl) return;
+    const top = paneEl.scrollTop;
+    if (expectedPreviewScroll != null && Math.abs(top - expectedPreviewScroll) < 1) { expectedPreviewScroll = null; return; }
+    expectedPreviewScroll = null;
+    if (syncRaf) cancelAnimationFrame(syncRaf);
+    syncRaf = requestAnimationFrame(() => { syncRaf = 0; syncEditorFromPreview(); });
   }
 
   /** 精确跳行：小数部分折算成行内字符偏移后一起交给 scrollIntoView(y:"start")——
@@ -450,15 +700,20 @@ export default function EditorPane() {
     ui.setCtxMenu({ kind: "editor", x: e.clientX, y: e.clientY, hasSelection: !after.empty });
   }
 
+  // 软换行显示策略变化会改变 mdToHtml 输出：分栏预览开着时重渲
+  createEffect(on(() => s.settings().softBreakBr, () => {
+    if (split()) schedulePreview(0);
+  }, { defer: true }));
+
   onMount(() => {
     ui.setEditorTouched(false);   // 用户真的滚动过才算（滚轮/指针按下/翻页键）
     // 新编辑会话：历史随编辑器清空，下拉列表也从空开始
     setJournal(emptyJournal());
     setOpenHist(null);
     const extensions = [
-      basicSetup,
+      ...folioSetup,
         md(),   // GFM 解析器配置见 lib/mdEditor.ts（默认 CommonMark 会丢删除线/任务/表格着色）
-        // 着色必须接在 basicSetup 之后：它自带的 defaultHighlightStyle 是 fallback，
+        // 着色必须接在基本编辑扩展之后：其 defaultHighlightStyle 是 fallback，
         // 我们定义过的 tag 才不会被那套通用浅色配色覆盖（原型对齐见 mdstyle.ts）
         syntaxHighlighting(mdHighlight),
         mdStructural,
@@ -497,11 +752,21 @@ export default function EditorPane() {
               label: editTr?.annotation(editLabel),
             }));
             if (!nav) setOpenHist(null);
+            // 实时预览：编辑变化防抖重渲右侧预览
+            schedulePreview();
           }
           if (u.viewportChanged || u.selectionSet) syncOutline();
+          // 折叠占位胶囊文案（已折叠 N 行）随折叠/正文变化更新；每帧最多一次
+          if (!foldRaf) {
+            foldRaf = requestAnimationFrame(() => {
+              foldRaf = 0;
+              if (view) syncFoldPlaceholders(view);
+            });
+          }
         }),
     ];
     view = new EditorView({ doc: s.draftSrc(), parent: host, extensions });
+    view.scrollDOM.addEventListener("scroll", onEditorScroll);
     // 撤销/重做（方案 v1.0）：经桥暴露，历史深度由 updateListener 同步；成功后把焦点还给编辑器
     function runUndo() {
       const v = view;
@@ -632,13 +897,17 @@ export default function EditorPane() {
       document.removeEventListener("keydown", onHistKey, true);
       view?.contentDOM.removeEventListener("mousedown", onMouseDown, true);
       view?.contentDOM.removeEventListener("contextmenu", onContextMenu);
+      view?.scrollDOM.removeEventListener("scroll", onEditorScroll);
       if (raf) cancelAnimationFrame(raf);
+      if (foldRaf) cancelAnimationFrame(foldRaf);
+      window.clearTimeout(previewTimer);
+      cancelAnimationFrame(syncRaf);
       view?.destroy();
     });
   });
 
   return (
-    <div class="editor-wrap" classList={{ "is-hidden": s.mode() !== "edit" }}>
+    <div class="editor-wrap" classList={{ "is-hidden": s.mode() !== "edit", split: split() }}>
       <div class="editor-bar">
         {/* Word 式撤销/重做：按钮单击走一步，箭头展开操作列表（最新在上） */}
         <div class="hgroup">
@@ -702,6 +971,16 @@ export default function EditorPane() {
           onClick={() => void formatSelectionOrDocument(s)}>
           <svg class="ico"><use href="#i-format" /></svg>
         </button>
+        <span class="hsep" />
+        {/* 实时分栏预览（原型 folio-live-preview-prototype.html）：左源码、右只读预览 */}
+        <button type="button" class="hbtn preview-toggle" classList={{ on: split() }}
+          title={t(split() ? "editorpane.livePreview.off" : "editorpane.livePreview")}
+          aria-label={t(split() ? "editorpane.livePreview.off" : "editorpane.livePreview")}
+          aria-pressed={split() ? "true" : "false"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={toggleSplit}>
+          <svg class="ico"><use href="#i-eye" /></svg>
+        </button>
         <span class="sp" />
         <Show when={s.dirty()}>
           <span class="hint" style={{ color: "var(--amber)" }}>{t("editorpane.dirty")}</span>
@@ -714,7 +993,20 @@ export default function EditorPane() {
           </button>
         </span>
       </div>
-      <div class="cm-host" ref={host} />
+      <div class="editor-main">
+        <div class="cm-host" ref={host} />
+      </div>
+      <Show when={split()}>
+        <div class="preview-pane" ref={(el) => { paneEl = el; }} onScroll={onPreviewScroll}>
+          <article class="prose" ref={(el) => { previewEl = el; }}
+            classList={{
+              sans: !s.settings().serif,
+              "density-compact": s.settings().tableDensity === "compact",
+              "density-loose": s.settings().tableDensity === "loose",
+            }}
+            onClick={onPreviewClick} />
+        </div>
+      </Show>
     </div>
   );
 }

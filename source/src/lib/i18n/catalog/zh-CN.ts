@@ -642,6 +642,11 @@ export const zhCN = {
   /* ── 编辑长尾 P3：编辑器（对照表 编辑器 #1–#16；剪贴板不可用复用 side.status.clipboardFail）── */
   /* 内部异常串，仅抛错用、不直达界面（对照表标 internal） */
   "editorpane.notMounted": "未挂载",
+  "editorpane.livePreview": "实时预览",
+  "editorpane.livePreview.off": "关闭实时预览",
+  "editor.fold.collapse": "收起代码段",
+  "editor.fold.expand": "展开代码段",
+  "editor.fold.count": "已折叠 {n} 行",
   "editorpane.copied": "已复制",
   "editorpane.cut": "已剪切",
   "editorpane.pasted": "已粘贴",
