@@ -1238,7 +1238,9 @@ export function headingMatch(line: string): { level: number; text: string } | nu
  * 刻意精确匹配 "math"——hljs 语境下 math 常指数学 XML，两者渲染结果不同（易错点 #12）。 */
 export function classifyCodeLang(lang: string): "mermaid" | "math" | "code" {
   if (/^mermaid$/i.test(lang)) return "mermaid";
-  if (/^math$/i.test(lang)) return "math";
+  // `mathjax` 是编辑窗右键「MathJax」插入的围栏语言（Overlays.tsx），与 ```math 同走公式通道；
+  // mathml 仍是普通代码（精确匹配，勿放宽成前缀）。
+  if (/^(?:math|mathjax)$/i.test(lang)) return "math";
   return "code";
 }
 

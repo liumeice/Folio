@@ -4,10 +4,10 @@
  *  topLine() —— 视口顶 → 小数行号（软换行按可视块折算，非整行吸附）；
  *  jumpToLine(lineFloat) —— scrollIntoView 贴整行 + 下一帧 coordsAtPos 精确对齐视口顶。 */
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
-import { EditorState, type Extension } from "@codemirror/state";
+import { EditorState, type Extension, type Range as CMRange } from "@codemirror/state";
 import {
   EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
-  drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
+  drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine, Decoration,
 } from "@codemirror/view";
 import { history, defaultKeymap, historyKeymap, indentLess, indentMore, insertTab } from "@codemirror/commands";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
@@ -15,6 +15,9 @@ import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { lintKeymap } from "@codemirror/lint";
 import { indentBlockLines, renumberOrderedBlock, splitListLine } from "../lib/listNumbers";
 import { mdToHtml, setSoftBreakBr } from "../lib/md";
+import { typesetMathIn } from "../lib/mathjax";
+import { renderMermaid } from "../lib/mermaidRender";
+import { renderZenuml } from "../lib/zenumlRender";
 import { buildRenderOptions } from "../lib/renderOptions";
 import { editLabel, historyDepths, undoOnce, redoOnce } from "../lib/editorHistory";
 import { emptyJournal, historySnippet, reduceJournal, txTexts, type JournalState, type JournalStep } from "../lib/editorJournal";
@@ -54,7 +57,17 @@ function foldIconEl(open: boolean): HTMLElement {
 
 /** 与 basicSetup 同构；basicSetup 不允许自定义折叠 markerDOM，故按官方建议自行组装同款扩展 */
 const folioSetup: Extension[] = [
-  lineNumbers(),
+  // 点行号 = 选中该逻辑整行（2026-12-01）：软换行时按 doc.lineAt 取整行，不是可视行
+  lineNumbers({
+    domEventHandlers: {
+      mousedown(view, block) {
+        const line = view.state.doc.lineAt(block.from);
+        view.dispatch({ selection: { anchor: line.from, head: line.to } });
+        view.focus();
+        return true;
+      },
+    },
+  }),
   highlightActiveLineGutter(),
   highlightSpecialChars(),
   history(),
@@ -71,6 +84,23 @@ const folioSetup: Extension[] = [
   crosshairCursor(),
   highlightActiveLine(),
   highlightSelectionMatches(),
+  // 选中行整块底色：给选区覆盖的每个逻辑行挂 class，CSS 负责铺满左右（多行各自成条、上下无缝）
+  EditorView.decorations.compute(["selection"], (state) => {
+    const marks: CMRange<Decoration>[] = [];
+    const seen = new Set<number>();
+    for (const r of state.selection.ranges) {
+      if (r.empty) continue;
+      const first = state.doc.lineAt(r.from).number;
+      let last = state.doc.lineAt(r.to).number;
+      if (last > first && r.to === state.doc.line(last).from) last--;
+      for (let n = first; n <= last; n++) {
+        if (seen.has(n)) continue;
+        seen.add(n);
+        marks.push(Decoration.line({ class: "cm-selected-line" }).range(state.doc.line(n).from));
+      }
+    }
+    return Decoration.set(marks, true);
+  }),
   keymap.of([
     ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap,
     ...foldKeymap, ...completionKeymap, ...lintKeymap,
@@ -119,11 +149,17 @@ export default function EditorPane() {
   const [split, setSplit] = createSignal(false);
   let paneEl: HTMLDivElement | undefined;
   let previewEl: HTMLElement | undefined;
+  let previewBandEl: HTMLDivElement | undefined;
   let previewSeq = 0;
   let previewTimer = 0;
   let syncRaf = 0;
   let expectedEditorScroll: number | null = null;
   let expectedPreviewScroll: number | null = null;
+  /** 滚动对齐基准：窗口高度从下往上 3/4 处（即距顶 1/4）。左右窗格同高，各取自身高度的 1/4 像素。 */
+  const SYNC_ANCHOR_RATIO = 0.25;
+  function syncAnchorPx(el: HTMLElement): number {
+    return Math.max(0, Math.round(el.clientHeight * SYNC_ANCHOR_RATIO));
+  }
 
   const stepLabel = (step: JournalStep): string => {
     if (step.kind === "cmd") return step.added;
@@ -162,13 +198,13 @@ export default function EditorPane() {
    *  几何全走 CM 文档坐标（documentTop 系）：lineBlockAtHeight 找视口顶所在可视块 →
    *  归属逻辑行 → 块顶在「该逻辑行全部可视块的文档跨度」内的比例即行内小数。
    *  软换行的各可视块行高相等，此比例与「块序号+块内比例」等价且免遍历。 */
-  function topLine(): number | null {
+  function sourcePosAtViewport(offsetPx = 0): number | null {
     const v = view;
     if (!v || !s.current()) return null;
     try {
       const r = v.scrollDOM.getBoundingClientRect();
       if (r.width < 2) throw new Error(t("editorpane.notMounted"));   // 内部异常串，不进界面
-      const h = (r.top + SYNC_EPSILON) - v.documentTop;   // 视口顶的文档相对 y
+      const h = (r.top + offsetPx + SYNC_EPSILON) - v.documentTop;   // 视口内 offsetPx 处的文档相对 y
       const blk = v.lineBlockAtHeight(Math.max(0, h));
       const ln = v.state.doc.lineAt(blk.from);
       const first = v.lineBlockAt(ln.from);
@@ -180,6 +216,9 @@ export default function EditorPane() {
       // 几何未就绪退回光标行（整数精度，下一拍 sync/交接自会校正）
       return v.state.doc.lineAt(v.state.selection.main.head).number - 1;
     }
+  }
+  function topLine(): number | null {
+    return sourcePosAtViewport(0);
   }
 
   /* ── 实时分栏预览：渲染与双向滚动同步（原型 folio-live-preview-prototype.html） ── */
@@ -193,15 +232,370 @@ export default function EditorPane() {
     const seq = ++previewSeq;
     setSoftBreakBr(s.settings().softBreakBr === true);
     el.innerHTML = mdToHtml(previewSource(), buildRenderOptions());
+    schedulePreviewSelectionSync();
     void import("../lib/codehl").then((m) => {
-      if (seq === previewSeq && previewEl) void m.highlightCodeBlocks(previewEl);
+      if (seq === previewSeq && previewEl) {
+        void m.highlightCodeBlocks(previewEl);
+        schedulePreviewSelectionSync();
+      }
     });
-    requestAnimationFrame(() => { if (seq === previewSeq) syncPreviewFromEditor(); });
+    requestAnimationFrame(() => {
+      if (seq === previewSeq) {
+        syncPreviewFromEditor();
+        schedulePreviewSelectionSync();
+      }
+    });
+    void typesetPreview(seq);
+  }
+  /** 预览区公式/图表排版（与阅读窗同一链）：先 MathJax，再 Mermaid（内部会调 MathJax），
+   *  最后 ZenUML；每步都复查 seq，重渲/关分栏后旧异步结果直接丢弃。
+   *  innerHTML 在排版前会把占位块的预估高度写进布局，排版落定后再按锚点对齐一次。 */
+  async function typesetPreview(seq: number) {
+    const el = previewEl;
+    if (!el) return;
+    const theme = s.settings().theme;
+    await typesetMathIn(el, undefined, undefined, buildRenderOptions());
+    if (seq !== previewSeq || !previewEl) return;
+    await renderMermaid(el, undefined, theme, buildRenderOptions());
+    if (seq !== previewSeq || !previewEl) return;
+    await renderZenuml(el, theme, buildRenderOptions());
+    if (seq !== previewSeq || !previewEl) return;
+    schedulePreviewSelectionSync();
+    syncPreviewFromEditor();
   }
   function schedulePreview(delay = 140) {
     if (!split()) return;
     window.clearTimeout(previewTimer);
     previewTimer = window.setTimeout(renderPreview, delay);
+  }
+
+  /* ── 源码选区 → 预览区行底色同步 ──
+   * 选区按源码行切段，只给预览对应行块画贯穿左右的底色；不套文字级高亮，
+   * 也不动预览 DOM 结构（链接/代码复制不受影响）。 */
+  let selSyncRaf = 0;
+  function clearPreviewSelection() {
+    if (previewBandEl) {
+      previewBandEl.replaceChildren();
+      previewBandEl.style.height = "0px";
+    }
+    if (previewEl) {
+      for (const pre of Array.from(previewEl.querySelectorAll<HTMLElement>("pre.preview-line-code"))) {
+        pre.classList.remove("preview-line-code");
+        pre.style.removeProperty("--line-top");
+        pre.style.removeProperty("--line-h");
+      }
+      for (const tr of Array.from(previewEl.querySelectorAll<HTMLTableRowElement>("tr.preview-line-row"))) {
+        tr.classList.remove("preview-line-row");
+      }
+    }
+  }
+  /** 行级高亮用的可见文本：去掉标题/列表/引用/任务等块标记和常见行内标记；
+   *  代码块不调用此函数（内容必须逐字保留）。 */
+  function stripMarkdownStructure(text: string): string {
+    let s = text;
+    s = s.replace(/^\s*(?:>\s?)+/, "");
+    s = s.replace(/^\s*#{1,6}\s+/, "");
+    s = s.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "");
+    s = s.replace(/^\s*\[[ xX]\]\s+/, "");
+    s = s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+    s = s.replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1");
+    s = s.replace(/\|/g, " ");
+    return s.trim();
+  }
+  /** 去掉块级标记 + 行内强调/代码标记。注意 `_` 等字符只在成对强调时才不显示
+   *  （LIST_ONE 这类词内下划线是字面量），比对时先用 stripMarkdownStructure 试字面。 */
+  function stripMarkdownLine(text: string): string {
+    return stripMarkdownStructure(text).replace(/[*_~`]/g, "");
+  }
+  /** 源码 1 起行号 → 覆盖该行且最内层的预览块（同 Reader 的块锚口径）。 */
+  function previewBlockForLine(line1: number): HTMLElement | null {
+    if (!previewEl) return null;
+    const want = line1 - 1;
+    let best: HTMLElement | null = null;
+    let bestStart = -1;
+    let bestSpan = Infinity;
+    for (const el of Array.from(previewEl.querySelectorAll<HTMLElement>("[data-line-start]"))) {
+      const s = Number(el.dataset.lineStart ?? 0);
+      const e = Number(el.dataset.lineEnd ?? s);
+      if (want < s || want > e) continue;
+      const span = e - s;
+      if (s > bestStart || (s === bestStart && span < bestSpan)) {
+        best = el;
+        bestStart = s;
+        bestSpan = span;
+      }
+    }
+    return best;
+  }
+  /** 块内全部文本节点及各自在块文本中的起偏移（跳过代码块头/复制钮等非正文文本）。 */
+  function previewTextNodes(block: HTMLElement): { nodes: { node: Text; start: number }[]; text: string } {
+    const nodes: { node: Text; start: number }[] = [];
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        const p = (n as Text).parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest(".cbh, .cb-copy")) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let full = "";
+    let n: Node | null;
+    while ((n = walker.nextNode())) {
+      const node = n as Text;
+      nodes.push({ node, start: full.length });
+      full += node.nodeValue ?? "";
+    }
+    return { nodes, text: full };
+  }
+  function countHits(hay: string, needle: string): number {
+    if (!needle) return 0;
+    let count = 0;
+    let at = 0;
+    while ((at = hay.indexOf(needle, at)) >= 0) {
+      count++;
+      at += needle.length;
+    }
+    return count;
+  }
+  /** 在块文本里取第 occ（0 起）次出现的 range；跨文本节点自动拼接。 */
+  function previewRangeFor(
+    nodes: { node: Text; start: number }[],
+    text: string,
+    needle: string,
+    occ: number,
+  ): Range | null {
+    let idx = -1;
+    let from = 0;
+    for (let k = 0; k <= occ; k++) {
+      idx = text.indexOf(needle, from);
+      if (idx < 0) return null;
+      from = idx + Math.max(1, needle.length);
+    }
+    const start = idx;
+    const end = idx + needle.length;
+    let sn: Text | null = null, so = 0, en: Text | null = null, eo = 0;
+    for (const { node, start: base } of nodes) {
+      const len = node.nodeValue?.length ?? 0;
+      if (!sn && start >= base && start < base + len) { sn = node; so = start - base; }
+      if (!en && end > base && end <= base + len) { en = node; eo = end - base; }
+      if (sn && en) break;
+    }
+    if (!sn || !en) return null;
+    const range = document.createRange();
+    range.setStart(sn, so);
+    range.setEnd(en, eo);
+    return range;
+  }
+  /** 源码行在预览里的可视矩形：优先按去掉标记后的行文本精确定位，失败退回整块矩形
+   * （表格行、图片行等文本无法逐字对齐时，至少把整行/整块亮起来）。 */
+  function previewRectForLine(line1: number): DOMRect | null {
+    const v = view;
+    const block = previewBlockForLine(line1);
+    if (!v || !block) return block?.getBoundingClientRect() ?? null;
+    const ln = v.state.doc.line(line1);
+    const range = previewRangeForSourceLine(block, line1, 0, ln.length);
+    return range ? range.getBoundingClientRect() : block.getBoundingClientRect();
+  }
+  /** 该块是否代码块（<pre> 及其外壳）：代码内容不剥 Markdown 标记。 */
+  function isCodeBlockEl(block: HTMLElement | null): boolean {
+    return !!block && (block.tagName === "PRE" || !!block.closest("pre") || !!block.querySelector("pre"));
+  }
+  /** 源码某行（可只选其中一段）→ 预览文字 Range。按「原文 → 去标记片段 → 去标记整行」
+   *  三级候选依次命中：列表/标题/引用/强调行的标记不进入预览文字，原文逐字比对必然落空，
+   *  多行选区此前只有无标记的那行能亮。 */
+  function previewRangeForSourceLine(block: HTMLElement, line1: number, from: number, to: number): Range | null {
+    const v = view;
+    if (!v) return null;
+    const ln = v.state.doc.line(line1);
+    const isCode = isCodeBlockEl(block);
+    // 依次尝试：原文 → 只去块级标记（字面量里的 _ * 保留）→ 连行内强调标记一起去。
+    // 多行选区每行都必须经这一步，否则列表/标题/粗体行在预览里永远找不到，只剩第一行能亮。
+    const modes: ((text: string) => string)[] = isCode
+      ? [(text) => text]
+      : [(text) => text, stripMarkdownStructure, stripMarkdownLine];
+    const blockStart = Number(block.dataset.lineStart ?? 0);
+    const { nodes, text } = previewTextNodes(block);
+    const seen = new Set<string>();
+    for (const transform of modes) {
+      const selected = transform(ln.text.slice(from, to));
+      const whole = transform(ln.text);
+      for (const needle of [selected, whole]) {
+        if (!needle.trim() || seen.has(needle)) continue;
+        seen.add(needle);
+        let occ = 0;
+        for (let prev = blockStart + 1; prev < line1; prev++) {
+          occ += countHits(transform(v.state.doc.line(prev).text), needle);
+        }
+        occ += countHits(transform(ln.text.slice(0, from)), needle);
+        const range = previewRangeFor(nodes, text, needle, occ);
+        if (range) return range;
+      }
+    }
+    return null;
+  }
+  /** 源码行 → 预览表格行：单元格自身底纹会盖住外层色条，改为给整行单元格上色。
+   *  表头分隔线（不属于任何 tr）取最近的 tr，距离相同取靠前的表头行。 */
+  function previewRowForLine(line1: number): HTMLTableRowElement | null {
+    const block = previewBlockForLine(line1);
+    if (!block) return null;
+    const direct = block.tagName === "TR" ? (block as HTMLTableRowElement) : block.closest("tr");
+    if (direct) return direct;
+    const table = block.tagName === "TABLE" ? block : block.querySelector?.("table");
+    if (!table) return null;
+    const want = line1 - 1;
+    let best: HTMLTableRowElement | null = null;
+    let bestDist = Infinity;
+    for (const tr of Array.from(table.querySelectorAll<HTMLTableRowElement>("tr[data-line-start]"))) {
+      const s = Number(tr.dataset.lineStart ?? 0);
+      const e = Number(tr.dataset.lineEnd ?? s);
+      const dist = want < s ? s - want : want > e ? want - e : 0;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = tr;
+      }
+    }
+    return best;
+  }
+  function paintPreviewRows(rows: HTMLTableRowElement[]) {
+    if (!previewEl) return;
+    for (const tr of Array.from(previewEl.querySelectorAll<HTMLTableRowElement>("tr.preview-line-row"))) {
+      tr.classList.remove("preview-line-row");
+    }
+    for (const tr of new Set(rows)) tr.classList.add("preview-line-row");
+  }
+  /** 代码块内的行底色：外层色条会被 <pre> 自身底纹挡住，故在 pre 内用负 z-index 伪元素
+   *  画一条同色带（在 pre 背景之上、代码文字之下），让代码行的高亮不被“遮断”。 */
+  function preForBlock(block: HTMLElement | null): HTMLElement | null {
+    if (!block) return null;
+    if (block.tagName === "PRE") return block;
+    return block.querySelector("pre") ?? block.closest("pre");
+  }
+  function paintCodeBands(items: { pre: HTMLElement; rect: DOMRect }[]) {
+    if (!previewEl) return;
+    for (const pre of Array.from(previewEl.querySelectorAll<HTMLElement>("pre.preview-line-code"))) {
+      pre.classList.remove("preview-line-code");
+      pre.style.removeProperty("--line-top");
+      pre.style.removeProperty("--line-h");
+    }
+    const byPre = new Map<HTMLElement, { top: number; bottom: number }>();
+    for (const { pre, rect } of items) {
+      const pr = pre.getBoundingClientRect();
+      const top = rect.top - pr.top;
+      const bottom = rect.bottom - pr.top;
+      const cur = byPre.get(pre);
+      byPre.set(pre, cur ? { top: Math.min(cur.top, top), bottom: Math.max(cur.bottom, bottom) } : { top, bottom });
+    }
+    for (const [pre, y] of byPre) {
+      const top = Math.max(0, Math.round(y.top - 2));
+      const bottom = Math.round(y.bottom + 2);
+      const h = Math.max(0, bottom - top);
+      if (h <= 0) continue;
+      pre.classList.add("preview-line-code");
+      pre.style.setProperty("--line-top", top + "px");
+      pre.style.setProperty("--line-h", h + "px");
+    }
+  }
+  /** 行块底色：贯穿预览窗左右；多行选区按垂直区间合并（含段落间距），上下不留空白。 */
+  function renderPreviewBands(rects: DOMRect[]) {
+    const pane = paneEl;
+    const layer = previewBandEl;
+    if (!pane || !layer) return;
+    layer.replaceChildren();
+    layer.style.height = "0px";
+    const contentHeight = pane.scrollHeight;
+    const paneRect = pane.getBoundingClientRect();
+    const bands = rects
+      .map((r) => ({ top: r.top - paneRect.top + pane.scrollTop, height: r.height }))
+      .filter((b) => b.height > 0)
+      .sort((a, b) => a.top - b.top);
+    const merged: { top: number; height: number }[] = [];
+    for (const b of bands) {
+      const last = merged[merged.length - 1];
+      if (last && b.top <= last.top + last.height + 24) {
+        last.height = Math.max(last.top + last.height, b.top + b.height) - last.top;
+      } else {
+        merged.push({ ...b });
+      }
+    }
+    const frag = document.createDocumentFragment();
+    // 色条在文字上下各留 3px，避免高亮贴着字形
+    const PAD = 3;
+    for (const b of merged) {
+      const div = document.createElement("div");
+      div.className = "preview-line-band";
+      const top = Math.max(0, Math.round(b.top - PAD));
+      const bottom = Math.round(b.top + b.height + PAD);
+      div.style.top = top + "px";
+      div.style.height = Math.max(0, bottom - top) + "px";
+      frag.appendChild(div);
+    }
+    layer.appendChild(frag);
+    const last = merged[merged.length - 1];
+    layer.style.height = Math.max(contentHeight, last ? last.top + last.height : 0) + "px";
+  }
+  function syncPreviewSelection() {
+    const v = view;
+    if (!v || !previewEl || !split()) {
+      clearPreviewSelection();
+      return;
+    }
+    // 只画“行块底色”：不再给预览文字套 CSS Highlight（2026-12-02 需求方：预览只要行底色，
+    // 不要文字选中/高亮色）。文字层的选区高亮由源码侧自己的原生选区负责。
+    const rects: DOMRect[] = [];
+    const codeItems: { pre: HTMLElement; rect: DOMRect }[] = [];
+    const rowItems: HTMLTableRowElement[] = [];
+    for (const sel of v.state.selection.ranges.filter((r) => !r.empty)) {
+      const startLine = v.state.doc.lineAt(sel.from).number;
+      const endLine = v.state.doc.lineAt(sel.to).number;
+      for (let line1 = startLine; line1 <= endLine; line1++) {
+        const ln = v.state.doc.line(line1);
+        const from = line1 === startLine ? sel.from - ln.from : 0;
+        const to = line1 === endLine ? sel.to - ln.from : ln.length;
+        if (to <= from) continue;
+        const block = previewBlockForLine(line1);
+        if (!block) continue;
+        const row = previewRowForLine(line1);
+        if (row) {
+          rowItems.push(row);
+          // 表格行：单元格内上色（盖住自身底纹）之外，仍要一条贯穿预览窗左右的行底色带
+          const rr = row.getBoundingClientRect();
+          if (rr.height > 0) rects.push(rr);
+        } else {
+          const rect = previewRectForLine(line1);
+          if (rect) {
+            rects.push(rect);
+            const pre = preForBlock(block);
+            if (pre) codeItems.push({ pre, rect });
+          }
+        }
+      }
+    }
+    // ② 当前行：光标所在源码行 → 预览对应行块
+    const activeLine = v.state.doc.lineAt(v.state.selection.main.head).number;
+    const activeRow = previewRowForLine(activeLine);
+    if (activeRow) {
+      rowItems.push(activeRow);
+      const rr = activeRow.getBoundingClientRect();
+      if (rr.height > 0) rects.push(rr);
+    } else {
+      const activeBlock = previewBlockForLine(activeLine);
+      const activeRect = previewRectForLine(activeLine);
+      if (activeRect) {
+        rects.push(activeRect);
+        const pre = preForBlock(activeBlock);
+        if (pre) codeItems.push({ pre, rect: activeRect });
+      }
+    }
+    paintPreviewRows(rowItems);
+    paintCodeBands(codeItems);
+    renderPreviewBands(rects);
+  }
+  function schedulePreviewSelectionSync() {
+    if (selSyncRaf) return;
+    selSyncRaf = requestAnimationFrame(() => {
+      selSyncRaf = 0;
+      syncPreviewSelection();
+    });
   }
   function toggleSplit() {
     const on = !split();
@@ -216,6 +610,9 @@ export default function EditorPane() {
       syncRaf = 0;
       expectedEditorScroll = null;
       expectedPreviewScroll = null;
+      cancelAnimationFrame(selSyncRaf);
+      selSyncRaf = 0;
+      clearPreviewSelection();
     }
   }
   async function previewLink(url: string) {
@@ -250,6 +647,95 @@ export default function EditorPane() {
       if (/^(https?|mailto):/i.test(href)) void previewLink(href);
     }
   }
+  /** 预览点 → 块内字符偏移（只数参与同步的正文文本节点；代码块头/复制钮不计）。 */
+  function previewCharOffset(block: HTMLElement, container: Node, offset: number): number {
+    const { nodes } = previewTextNodes(block);
+    let total = 0;
+    for (const { node } of nodes) {
+      if (node === container) return total + Math.min(offset, node.nodeValue?.length ?? 0);
+      total += node.nodeValue?.length ?? 0;
+    }
+    return total;
+  }
+  /** 预览 DOM 点 → 源码行号（1 起）。块内按逐行文本出现顺序对齐；表格竖线被去掉、
+   *  公式/图片块文本不是源码时，按块内字符位置在行跨度上的比例估算。 */
+  function sourceLineAtPreviewPoint(container: Node | null, offset: number): number | null {
+    const v = view;
+    if (!v || !container) return null;
+    const el = container.nodeType === Node.ELEMENT_NODE ? (container as Element) : container.parentElement;
+    const block = el?.closest<HTMLElement>("[data-line-start]");
+    if (!block) return null;
+    const start0 = Number(block.dataset.lineStart ?? NaN);
+    const end0 = Number(block.dataset.lineEnd ?? start0);
+    if (!Number.isFinite(start0) || !Number.isFinite(end0)) return null;
+    const isCode = isCodeBlockEl(block);
+    const transforms: ((text: string) => string)[] = isCode
+      ? [(text) => text]
+      : [(text) => text, stripMarkdownStructure, stripMarkdownLine];
+    const { text } = previewTextNodes(block);
+    const charOffset = previewCharOffset(block, container, offset);
+    let cursor = 0;
+    let last = start0;
+    for (let n = start0; n <= end0; n++) {
+      const line = v.state.doc.line(n + 1);
+      let at = -1;
+      let len = 0;
+      for (const transform of transforms) {
+        const needle = transform(line.text);
+        if (!needle.trim()) continue;
+        const i = text.indexOf(needle, cursor);
+        if (i >= 0) { at = i; len = needle.length; break; }
+      }
+      if (at < 0) continue;
+      last = n;
+      if (charOffset <= at + len) return n + 1;
+      cursor = at + len;
+    }
+    const span = Math.max(1, end0 - start0 + 1);
+    const ratio = charOffset / Math.max(1, text.length);
+    const est = start0 + Math.min(span - 1, Math.floor(ratio * span));
+    return Math.max(start0, Math.min(end0, Math.max(last, est))) + 1;
+  }
+  /** 预览选中行 → 源码选中同一行（或跨行选区）：点选一行、拖选多行都按逻辑整行选中，
+   *  与左侧「点行号选整行」同口径；两边都只显示行底色，不显示整行文字高亮。 */
+  function onPreviewMouseUp(e: MouseEvent) {
+    const v = view;
+    if (!v || !split() || e.button !== 0) return;
+    const tgt = e.target as HTMLElement | null;
+    if (!previewEl || !tgt || !previewEl.contains(tgt)) return;
+    // 链接/复制钮/代码块头不是选行目标（这些仍按原动作处理）
+    if (tgt.closest("a[href], button, .cb-copy, .cbh")) return;
+    let startC: Node | null = null, startO = 0, endC: Node | null = null, endO = 0;
+    // 编辑器里已有的 DOM 选区可能还在 Selection 上（点预览时并非总被浏览器改写）；
+    // 只有当选区两端都落在预览里才按拖选处理，否则按点击点取 caret。
+    const sel = window.getSelection();
+    let range: Range | null = null;
+    if (sel && sel.rangeCount && !sel.isCollapsed) {
+      const r = sel.getRangeAt(0);
+      if (previewEl.contains(r.startContainer) && previewEl.contains(r.endContainer)) range = r;
+    }
+    if (!range) {
+      const cr = typeof document.caretRangeFromPoint === "function"
+        ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+      if (cr && previewEl.contains(cr.startContainer)) range = cr;
+    }
+    if (!range) return;
+    startC = range.startContainer; startO = range.startOffset;
+    endC = range.endContainer; endO = range.endOffset;
+    const a = sourceLineAtPreviewPoint(startC, startO);
+    const b = sourceLineAtPreviewPoint(endC, endO);
+    if (a == null || b == null) { sel?.removeAllRanges(); return; }
+    const first = Math.min(a, b);
+    const last = Math.max(a, b);
+    const from = v.state.doc.line(first).from;
+    const to = v.state.doc.line(last).to;
+    const cur = v.state.selection.main;
+    if (cur.from !== from || cur.to !== to) v.dispatch({ selection: { anchor: from, head: to } });
+    // 预览发起的选行只留行底色（2026-12-02 需求方）：隐藏源码的整行文字选中底色，
+    // 同时清掉浏览器在预览文字上的原生选区，避免两边都出现文字高亮。
+    v.dom.classList.add("line-only-selection");
+    sel?.removeAllRanges();
+  }
   /** 预览块表：复用阅读窗 data-line-start/end 锚（0 起）；容器与代码块外壳跳过（内部 pre 更精确） */
   function previewBlocks(): { start: number; end: number; top: number; height: number }[] {
     const pane = paneEl, art = previewEl;
@@ -274,11 +760,21 @@ export default function EditorPane() {
   }
   function syncPreviewFromEditor() {
     const pane = paneEl;
-    if (!pane || !split()) return;
+    const v = view;
+    if (!pane || !v || !split()) return;
     const blocks = previewBlocks();
     if (!blocks.length) return;
-    const pos = topLine() ?? 0;
-    if (pos <= 0.001) { pane.scrollTop = 0; expectedPreviewScroll = pane.scrollTop; return; }
+    // 首尾贴边时退回“顶对顶 / 底对底”：文档开头两边都从第一行看起，比强行把第 N 行拉到基准线自然
+    const sc = v.scrollDOM;
+    if (sc.scrollTop <= 1) { pane.scrollTop = 0; expectedPreviewScroll = pane.scrollTop; return; }
+    if (sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1) {
+      pane.scrollTop = pane.scrollHeight;
+      expectedPreviewScroll = pane.scrollTop;
+      return;
+    }
+    // 以“窗口高度从下往上 3/4”处为共同基准：源码窗该处对应的文本，落在预览窗同一高度。
+    const pos = sourcePosAtViewport(syncAnchorPx(sc)) ?? 0;
+    const anchorP = syncAnchorPx(pane);
     let idx = 0;
     for (let i = 0; i < blocks.length; i++) { if (blocks[i].start <= pos) idx = i; else break; }
     const cur = blocks[idx];
@@ -286,15 +782,15 @@ export default function EditorPane() {
     const spanEnd = next ? Math.max(next.start, cur.start + 1) : Math.max(cur.end + 1, cur.start + 1);
     const frac = Math.min(1, Math.max(0, (pos - cur.start) / (spanEnd - cur.start)));
     const nextTop = next ? next.top : cur.top + cur.height;
-    pane.scrollTop = Math.max(0, cur.top + frac * Math.max(1, nextTop - cur.top) - 12);
+    pane.scrollTop = Math.max(0, cur.top + frac * Math.max(1, nextTop - cur.top) - anchorP);
     expectedPreviewScroll = pane.scrollTop;
   }
-  function previewTopPos(): number {
+  function previewTopPos(anchorP: number): number {
     const pane = paneEl;
     if (!pane) return 0;
     const blocks = previewBlocks();
     if (!blocks.length) return 0;
-    const anchor = pane.scrollTop + 12;
+    const anchor = pane.scrollTop + anchorP;
     if (anchor <= blocks[0].top) return 0;
     let idx = 0;
     for (let i = 0; i < blocks.length; i++) { if (blocks[i].top <= anchor) idx = i; else break; }
@@ -307,24 +803,37 @@ export default function EditorPane() {
   }
   function syncEditorFromPreview() {
     const v = view;
-    if (!v || !split()) return;
-    const pos = previewTopPos();
+    const pane = paneEl;
+    if (!v || !pane || !split()) return;
+    const sc0 = v.scrollDOM;
+    if (pane.scrollTop <= 1) {
+      sc0.scrollTop = 0;
+      expectedEditorScroll = sc0.scrollTop;
+      return;
+    }
+    if (pane.scrollTop >= pane.scrollHeight - pane.clientHeight - 1) {
+      sc0.scrollTop = sc0.scrollHeight;
+      expectedEditorScroll = sc0.scrollTop;
+      return;
+    }
+    const anchorP = syncAnchorPx(pane);
+    const pos = previewTopPos(anchorP);
     const doc = v.state.doc;
     const line0 = Math.max(0, Math.min(doc.lines - 1, Math.floor(pos)));
     const ln = doc.line(line0 + 1);
     const sc = v.scrollDOM;
-    const blk = v.lineBlockAt(ln.from);
-    const frac = pos - line0;
+    const frac = Math.min(1, Math.max(0, pos - line0));
+    // 源行可能软换行成多块：用整条逻辑行的文档跨度折算行内小数，与 sourcePosAtViewport 同一几何。
+    const first = v.lineBlockAt(ln.from);
+    const last = v.lineBlockAt(ln.to);
+    const lineSpan = Math.max(1, last.top + last.height - first.top);
+    const target = ln.from + Math.min(ln.length, Math.round(frac * ln.length));
+    const anchorY = sc.getBoundingClientRect().top + anchorP;
     // 先按文档坐标粗定位（目标行可能尚未渲染，coordsAtPos 对屏外行返回 null），
-    // 渲染后如能取到视口坐标再精确对齐到顶下 16px（编辑内容顶内边距）。
-    sc.scrollTop = Math.max(0, blk.top - 16);
-    const c = v.coordsAtPos(ln.from);
-    if (c) {
-      const delta = c.top - sc.getBoundingClientRect().top - 16;
-      sc.scrollTop = Math.max(0, sc.scrollTop + delta + frac * blk.height);
-    } else {
-      sc.scrollTop = Math.max(0, blk.top - 16 + frac * blk.height);
-    }
+    // 渲染后能取到视口坐标再把它精确挪到同一基准高度。
+    sc.scrollTop = Math.max(0, first.top + frac * lineSpan - anchorP);
+    const c = v.coordsAtPos(target);
+    if (c) sc.scrollTop = Math.max(0, sc.scrollTop + c.top - anchorY);
     expectedEditorScroll = sc.scrollTop;
   }
   function onEditorScroll() {
@@ -705,8 +1214,16 @@ export default function EditorPane() {
     if (split()) schedulePreview(0);
   }, { defer: true }));
 
+  // 主题切换：mermaid SVG 是烘焙配色，必须原位重渲（与阅读窗同口径）；MathJax 用 currentColor 会自动跟随
+  createEffect(on(() => s.settings().theme, (theme, prev) => {
+    if (prev === undefined || theme === prev || !split() || !previewEl) return;
+    void renderMermaid(previewEl, undefined, theme, buildRenderOptions());
+    void renderZenuml(previewEl, theme, buildRenderOptions());
+  }, { defer: true }));
+
   onMount(() => {
     ui.setEditorTouched(false);   // 用户真的滚动过才算（滚轮/指针按下/翻页键）
+    window.addEventListener("resize", schedulePreviewSelectionSync);
     // 新编辑会话：历史随编辑器清空，下拉列表也从空开始
     setJournal(emptyJournal());
     setOpenHist(null);
@@ -736,6 +1253,9 @@ export default function EditorPane() {
         EditorView.contentAttributes.of({ spellcheck: "false" }),
         EditorView.contentAttributes.of({ autocorrect: "off", autocapitalize: "off" }),
         EditorView.updateListener.of((u) => {
+          // 用户自己点/选/输入时恢复正常文字选区显示；预览发起的“只显示行底色”到此结束
+          // （预览 dispatch 在本监听之后才加 class，不会被这一句立刻清掉）
+          if (u.docChanged || u.selectionSet) u.view.dom.classList.remove("line-only-selection");
           // P1-3：按键热路径不再 toString + 全文比较；只挂脏，正文快照由 store 防抖取一次
           if (u.docChanged) {
             s.markDraftChanged();
@@ -756,6 +1276,7 @@ export default function EditorPane() {
             schedulePreview();
           }
           if (u.viewportChanged || u.selectionSet) syncOutline();
+          if (u.selectionSet) schedulePreviewSelectionSync();
           // 折叠占位胶囊文案（已折叠 N 行）随折叠/正文变化更新；每帧最多一次
           if (!foldRaf) {
             foldRaf = requestAnimationFrame(() => {
@@ -902,6 +1423,9 @@ export default function EditorPane() {
       if (foldRaf) cancelAnimationFrame(foldRaf);
       window.clearTimeout(previewTimer);
       cancelAnimationFrame(syncRaf);
+      cancelAnimationFrame(selSyncRaf);
+      window.removeEventListener("resize", schedulePreviewSelectionSync);
+      clearPreviewSelection();
       view?.destroy();
     });
   });
@@ -998,13 +1522,15 @@ export default function EditorPane() {
       </div>
       <Show when={split()}>
         <div class="preview-pane" ref={(el) => { paneEl = el; }} onScroll={onPreviewScroll}>
+          <div class="preview-line-layer" ref={(el) => { previewBandEl = el; }} />
           <article class="prose" ref={(el) => { previewEl = el; }}
             classList={{
               sans: !s.settings().serif,
               "density-compact": s.settings().tableDensity === "compact",
               "density-loose": s.settings().tableDensity === "loose",
             }}
-            onClick={onPreviewClick} />
+            onClick={onPreviewClick}
+            onMouseUp={onPreviewMouseUp} />
         </div>
       </Show>
     </div>

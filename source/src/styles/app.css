@@ -18,6 +18,8 @@
   --r-win:0px; --r-3:10px; --r-2:7px; --r-1:5px;
   --h-title:40px; --h-status:30px; --w-rail:48px; --w-side:266px;
   --amber:#F59E0B;
+  /* 文本选中底色（编辑器与预览统一）：36% 强调色混编辑区底色；浅色+石青 = #ADC7CC */
+  --selection-bg:color-mix(in srgb,var(--accent) 36%,var(--bg-edit));
 }
 /* 仅英文界面换用 Inter；中文界面沿用 :root 原栈，Inter 缺失的字形（中文/日文等）按后续回退链显示 */
 html[lang="en-US"]{--font-ui:"Inter","Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif}
@@ -647,9 +649,21 @@ svg{display:block}
  * 点标题栏「阅读」/ Ctrl+E，编辑器仍盖在阅读窗上，看起来"切不回去"。补一条 0-3-0 复合选择器，
  * 让 is-hidden 在任何分栏变体下都成立；日后新增 .editor-wrap.* 显示态必须一并复核。 */
 .editor-wrap.split.is-hidden{display:none}
-.preview-pane{grid-column:2;grid-row:2;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;
+.preview-pane{position:relative;grid-column:2;grid-row:2;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;
   background:var(--bg-view)}
-.preview-pane .prose{max-width:none;margin:0;padding:24px 32px 90px 52px}
+/* 源码选区/当前行 → 预览区只画行块底色（2026-12-02：不再套文字级高亮）：
+ * 绝对定位条贯穿预览窗左右；多行选区按垂直区间合并，段落间距也被填满，不留上下空白。 */
+.preview-line-layer{position:absolute;left:0;right:0;top:0;pointer-events:none;z-index:0}
+.preview-line-band{position:absolute;left:0;right:0;background:var(--accent-bg)}
+/* 表格行：单元格自带底纹会挡住外层色条，直接给整行单元格上色 */
+.preview-pane .prose tr.preview-line-row > th,
+.preview-pane .prose tr.preview-line-row > td{background:var(--accent-bg)}
+/* 代码块内的高亮：外层色条被 <pre> 底纹挡住，用 pre 内负 z-index 伪元素垫在代码文字下面 */
+.preview-pane pre.preview-line-code{position:relative;z-index:0}
+.preview-pane pre.preview-line-code::before{content:"";position:absolute;left:0;right:0;
+  top:var(--line-top,0);height:var(--line-h,0);background:var(--accent-bg);
+  border-radius:inherit;pointer-events:none;z-index:-1}
+.preview-pane .prose{position:relative;z-index:1;max-width:none;margin:0;padding:24px 32px 90px 52px}
 .preview-pane .prose h1{font-size:26px}
 .preview-pane .prose h2{font-size:20px}
 @media (max-width:1100px){
@@ -715,8 +729,24 @@ svg{display:block}
   font-family:var(--font-ui);font-size:10px;font-weight:500;letter-spacing:.01em;
   font-variant-numeric:tabular-nums;vertical-align:1px;cursor:pointer}
 .cm-editor .cm-foldPlaceholder:hover{background:var(--bg-hover);color:var(--text-2)}
-.cm-editor .cm-activeLine{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+/* 当前行/选中行整块底色（2026-12-01）：正文只到 .cm-content 的内容盒，左右各 24px 内边距
+ * 原本是空白，折叠图标列看起来把高亮“折断”。伪元素补满左右内边距，行号带与正文连成一块；
+ * 多行选区每行各挂一条，行高连续、上下无缝。 */
+.cm-editor .cm-activeLine,
+.cm-editor .cm-line.cm-selected-line{background:var(--accent-bg);position:relative;z-index:0}
+.cm-editor .cm-activeLine::before,
+.cm-editor .cm-line.cm-selected-line::before{content:"";position:absolute;top:0;bottom:0;left:-24px;
+  width:24px;background:var(--accent-bg);pointer-events:none}
+.cm-editor .cm-activeLine::after,
+.cm-editor .cm-line.cm-selected-line::after{content:"";position:absolute;top:0;bottom:0;left:100%;
+  width:24px;background:var(--accent-bg);pointer-events:none}
 .cm-editor .cm-activeLineGutter{background:var(--accent-bg);color:var(--accent);font-weight:600}
+/* 编辑器与预览的文本选中底色统一（浅色+石青 = #ADC7CC）；CM 自带的选中色优先级更高，这里兜底覆盖 */
+.cm-editor .cm-selectionBackground{background:var(--selection-bg)!important}
+.cm-editor ::selection,.preview-pane ::selection{background:var(--selection-bg);color:inherit}
+/* 预览点选行 → 源码只留行底色：遮掉 CM 自绘选区层与浏览器原生选区，不改 selection 状态本身 */
+.cm-editor.line-only-selection .cm-selectionBackground{background:transparent!important}
+.cm-editor.line-only-selection .cm-content ::selection{background:transparent!important;color:inherit}
 .cm-editor .cm-content{caret-color:var(--text)}
 .cm-editor.cm-focused{outline:none}
 
@@ -751,13 +781,24 @@ svg{display:block}
 .cm-editor .cm-bullet{color:var(--s-bullet);font-weight:700}
 /* 整行底色：引用 / 围栏（原型 hl-quote、hl-fence 都是整条底纹，不是逐字符） */
 .cm-editor .cm-line.cm-quote-line{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+/* 引用/标注块行自带 6% 底纹，同样会盖住当前行/选中行；叠加类名提高权重 */
+.cm-editor .cm-line.cm-quote-line.cm-activeLine,
+.cm-editor .cm-line.cm-quote-line.cm-selected-line{background:var(--accent-bg)}
 .cm-editor .cm-line.cm-fence-line{background:color-mix(in srgb,var(--bg-frame) 26%,transparent);color:var(--text-2)}
+/* 围栏/公式行自带底纹，会盖住当前行/选中行底色；叠加类名提高权重，让整行高亮压过底纹 */
+.cm-editor .cm-line.cm-fence-line.cm-activeLine,
+.cm-editor .cm-line.cm-fence-line.cm-selected-line{background:var(--accent-bg)}
+.cm-editor .cm-line.cm-math-fence.cm-activeLine,
+.cm-editor .cm-line.cm-math-fence.cm-selected-line{background:var(--accent-bg)!important}
 /* 围栏行内的 monospace 要退成 hl-fence 观感（与行内代码同 tag，靠行类名覆写）；
    写在引用之后：引用里嵌围栏时 fence 样式胜出 */
 .cm-editor .cm-line.cm-fence-line .cmx-code{color:var(--text-2);background:transparent}
 /* 数学块（$…$）：整行统一颜色，覆盖 LaTeX 被误判成 Markdown 转义后的逐字符着色 */
 .cm-editor .cm-line.cm-math-line{background:color-mix(in srgb,var(--accent) 6%,transparent)}
 .cm-editor .cm-line.cm-math-line,.cm-editor .cm-line.cm-math-line span{color:var(--text-2)!important;background:transparent!important;text-decoration:none!important}
+/* 公式块行被 transparent!important 抹掉底纹；当前行/选中行用更高权重补回整行高亮 */
+.cm-editor .cm-line.cm-math-line.cm-activeLine,
+.cm-editor .cm-line.cm-math-line.cm-selected-line{background:var(--accent-bg)!important}
 .cm-editor .cm-line.cm-math-fence,.cm-editor .cm-line.cm-math-fence span{color:var(--accent)!important;background:transparent!important;font-weight:600}
 
 /* ---- status bar ---- */

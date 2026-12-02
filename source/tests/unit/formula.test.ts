@@ -100,6 +100,8 @@ test("zenuml 路由标记：首行 zenuml 关键字 → data-zuml（归 @zenuml/
 test("classifyCodeLang 精确匹配", () => {
   assert.equal(classifyCodeLang("math"), "math");
   assert.equal(classifyCodeLang("MATH"), "math");
+  assert.equal(classifyCodeLang("mathjax"), "math");
+  assert.equal(classifyCodeLang("MathJax"), "math");
   assert.equal(classifyCodeLang("mermaid"), "mermaid");
   assert.equal(classifyCodeLang("Mermaid"), "mermaid");
   assert.equal(classifyCodeLang("mathml"), "code", "不能把 mathml 判成 math");
