@@ -22,7 +22,8 @@ npm test              # 全部 TS 单元 + 契约测试
 npm run test:unit     # 只看 tests/unit
 npm run test:contract # 只看 tests/contract
 npm run test:coverage # 全部 TS 测试 + Node 覆盖率报告
-npm run check         # typecheck + 全部 TS 测试
+npm run test:e2e      # Playwright 浏览器层主路径测试（source/e2e）
+npm run check         # 版本 + typecheck + i18n + IPC 契约 + Biome + 全部 TS 测试
 
 cargo test --workspace # Rust 单元 / 集成 / 契约测试
 ```
@@ -34,7 +35,8 @@ cargo test --workspace # Rust 单元 / 集成 / 契约测试
 | L1 单元 | Markdown 解析、插入模板、目录树、导航、排版、搜索片段等纯逻辑 | `tests/unit`、各 crate 的 `#[cfg(test)]` | 必须确定性、无网络、无真实窗口 |
 | L2 契约 | TS ↔ Rust 共享输入输出 | `tests/contract`、`tests/fixtures`、`crates/*/tests` | 两侧读同一份夹具，禁止各改各的期望值 |
 | L3 集成 | SQLite、文件系统、命令层 | `crates/*/tests`、`src-tauri/tests` | 允许临时目录；必须可重复运行 |
-| L4 窗口冒烟 | 真实 WebView 的布局、滚动、导出 | `source/_cdp_*.mjs` | 不属于 `npm test`，按需手工跑 |
+| L4 浏览器 E2E | 读 / 编 / 搜 / 设 / 导出主路径（浏览器 mock） | `source/e2e` | `npm run test:e2e`；不覆盖真实 WebView2 |
+| L5 窗口冒烟 | 真实 WebView 的布局、滚动、导出 | `source/_cdp_*.mjs` | 不属于 `npm test`，按需手工跑 |
 
 ## 契约夹具纪律
 

@@ -49,11 +49,13 @@ dev-desktop.cmd        # 同上（CMD / 双击）：联合调试启动器
 
 ```bash
 npm test                  # 前端单元 + 跨语言契约测试（node:test）
+npm run test:e2e          # Playwright 浏览器层主路径测试（读/编/搜/设/导出）
 npm run test:coverage     # 前端测试 + 覆盖率报告
 cargo check --workspace   # Rust 类型检查
 cargo test --workspace    # Rust 单测 + 集成测试
 npm run typecheck         # 只做 TypeScript 检查
 npm run build             # TypeScript 检查 + 前端生产构建
+npm run check             # 版本 + 类型 + i18n + IPC 契约 + Biome + 测试
 ```
 
 单独运行某个前端测试：
@@ -79,10 +81,10 @@ npx tauri build
 
 `tauri build` 会依次：
 
-1. 调用 `scripts/bump-build.cjs` 发放新的编译次数；
-2. 执行 `npm run build`；
-3. 编译 Rust release；
-4. 生成 exe、NSIS 安装包和 MSI 安装包。
+1. 执行 `npm run build`（TypeScript 检查 + 前端生产构建）；
+2. 编译 Rust release；
+3. 生成 exe、NSIS 安装包和 MSI 安装包；
+4. 在签名私钥可用时生成 updater 更新包与签名。
 
 首次构建可能需要联网下载 NSIS/WiX 等打包工具。
 
@@ -94,7 +96,7 @@ npx tauri build
 ./release.sh
 ```
 
-`release.sh` 调用 `npx tauri build`，成功后把安装包文件名改成完整四段版本号。Windows 下请使用 Git Bash 运行。
+`release.sh` 先校验版本、在本地存在 `$HOME/.tauri/folio.key` 时加载签名私钥，再调用 `npx tauri build`；不再发号或改名，正式发布走 CI。Windows 下请使用 Git Bash 运行。
 
 ## 3. 构建产物
 
@@ -118,16 +120,18 @@ source/
 │  └─ folio-search/        搜索查询规划与结果片段
 ├─ src-tauri/
 │  ├─ src/commands.rs      IPC 命令的纯逻辑
-│  ├─ src/lib.rs           Tauri 命令包装、窗口、深链、导出
-│  ├─ tauri.conf.json      窗口、CSP、文件关联和打包配置
+│  ├─ src/watcher.rs       当前文档父目录的外部修改监听（notify）
+│  ├─ src/lib.rs           Tauri 命令包装、窗口、深链、更新、导出与日志
+│  ├─ tauri.conf.json      窗口、CSP、文件关联、更新和打包配置
 │  └─ build.rs             版本资源和构建注入
 ├─ src/
 │  ├─ components/          阅读器、编辑器、侧栏、弹层和设置
-│  ├─ lib/                 状态、API、解析、导航、导出和样式逻辑
+│  ├─ lib/                 状态、API、解析、导航、书签、i18n、更新和导出逻辑
 │  ├─ styles/              主题 token 和界面样式
-│  └─ assets/              欢迎页等构建输入
+│  └─ assets/              内置欢迎页/使用指南与字体等构建输入
 ├─ tests/                  前端单元 + 跨语言契约测试
-├─ scripts/bump-build.cjs  版本发号器
+├─ e2e/                    Playwright 浏览器层主路径测试
+├─ scripts/                版本校验、i18n/IPC 检查、SBOM 等工程脚本
 └─ release.sh              版本化打包脚本
 ```
 
@@ -138,7 +142,7 @@ source/
 Rust workspace 包含四个业务 crate，`src-tauri` 只是桌面壳：
 
 - `folio-core`：Markdown 解析口径的唯一权威实现，负责标题、锚点、统计、slug 和任务清单回写。
-- `folio-db`：SQLite schema v4，保存文档登记、FTS 索引、阅读位置、设置、文件夹根和最近打开。
+- `folio-db`：SQLite schema v8，保存文档登记、FTS 索引、短查询字符位图、阅读位置、设置、文件夹根和最近打开。
 - `folio-fs`：文件读写、目录扫描、原子写和编码容错。
 - `folio-search`：根据查询长度选择 FTS5 或 LIKE，并生成搜索片段。
 - `src-tauri/commands.rs`：不依赖 Tauri 的命令逻辑，方便单测。
@@ -157,19 +161,25 @@ Rust workspace 包含四个业务 crate，`src-tauri` 只是桌面壳：
 - `src/lib/api.ts`：Tauri IPC 与浏览器 mock 的适配层。
 - `src/lib/md.ts`：Markdown 渲染器，必须与 Rust 解析器保持同一坐标系。
 - `src/lib/nav.ts`：阅读、历史和编辑模式之间的位置换算。
-- `src/components/EditorPane.tsx`：CodeMirror 6 编辑器，按需加载。
-- `src/components/Reader.tsx`：正文渲染、大纲联动和任务勾选。
+- `src/lib/bookmarks.ts`：阅读书签的锚点、重定位与 `.mk` 数据校验。
+- `src/lib/i18n/`：中英文文案目录、语言解析、数字/日期格式与内容语言检测。
+- `src/lib/updater.ts`：自动更新的节流判定与错误分类（Tauri 运行时动态加载插件）。
+- `src/components/EditorPane.tsx`：CodeMirror 6 编辑器，按需加载，含撤销历史与分栏预览。
+- `src/components/Reader.tsx`：正文渲染、大纲联动、任务勾选、阅读书签与就地编辑。
 
 ### 5.3 数据
 
-当前数据库为 schema v4，主要表：
+当前数据库为 schema v8，主要表：
 
 - `documents`：文档登记、路径、slug、统计、置顶和内置标记。
 - `docs_fts`：FTS5 trigram 搜索索引。
-- `positions`：每篇文档的阅读位置。
+- `doc_chars`：1–2 字短查询的字符位图预筛（schema v8）。
+- `positions`：每篇文档的阅读位置（含章节内源码行偏移）。
 - `settings`：JSON 格式的设置。
 - `roots`：当前打开的文件夹根，最多一行。
 - `recents`：最近打开记录。
+
+阅读书签不进入数据库，保存在文档同目录的 `.mk` 文件（旧 `.bmk` 只读兼容）。
 
 关键规则：
 
@@ -218,11 +228,12 @@ mock 只用于 UI 开发，不是产品行为。mock 与 Rust 不一致时，以
 
 ## 8. 已知边界
 
-- GBK 等非 UTF-8 编码尚未自动探测，当前以 UTF-8、BOM 剥离和 lossy 读取为主。
-- 超长文档的虚拟滚动尚未引入，先按真实样本压测。
-- 端到端浏览器测试尚未接入 Playwright。
-- 企业离线安装的固定 WebView2 runtime 尚未内置。
+- 无 BOM 的纯中文 UTF-16 无法可靠判断端序（没有空字节可依据），不承诺自动识别；带 BOM 的 UTF-16 LE/BE 与 GBK/GB18030 已自动探测并按原编码回写。
+- 超长文档尚未引入虚拟滚动，按真实样本压测。
+- 端到端测试使用 Playwright 跑浏览器层 mock（`npm run test:e2e`），不覆盖真实 WebView2 窗口；窗口几何、PDF 导出等仍需真机验证。
+- 企业离线安装的固定 WebView2 runtime 尚未内置，仍使用下载引导。
 - 屏幕阅读器的深度语义支持仍在后续范围。
+- 内置更新器从 1.0.0 起生效；旧版本无法自动升级到 1.0.0，需要手动安装一次。
 
 ## 9. 排障
 

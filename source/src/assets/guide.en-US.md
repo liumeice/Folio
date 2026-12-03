@@ -1,8 +1,8 @@
 # Folio Guide
 
-**Version** `0.3.1.235` · **Updated** 2026-12-01
+**Version** `1.0.0` · **Updated** 2026-12-03
 
-Folio is a local Markdown reader for the Windows desktop. Open a folder and its Markdown documents become a complete library to browse; when you need to edit content, check tasks, insert tables or export for sharing, everything happens inside the current document — no other tool required.
+Folio is a local Markdown reader for the Windows desktop. Open a folder and its Markdown documents become a complete library to browse; when you need to edit content, check tasks, insert tables, add reading bookmarks or export for sharing, everything happens inside the current document — no other tool required. The interface supports Simplified Chinese and English, following the Windows display language or switching manually.
 
 > [!NOTE]
 > This document serves both as the app's built-in guide and the repository's official manual. It never appears in a folder's directory tree — only in the Recent list. Like any other document, it supports reading, editing and full-text search.
@@ -23,7 +23,7 @@ Folio is a local Markdown reader for the Windows desktop. Open a folder and its 
 | 8 | [Exporting: HTML and PDF output](#s8) | Produce self-contained HTML and PDF files |
 | 9 | [Markdown syntax reference and examples](#s9) | Common GFM constructs and how Folio renders them |
 | 10 | [Shortcut overview](#s10) | Quick reference by file, navigation, editing and search |
-| 11 | [FAQ and local data notes](#s11) | Frequent questions, bookmark files, where data lives, recovery limits |
+| 11 | [FAQ and local data notes](#s11) | Frequent questions, automatic updates, logs, where data lives, recovery limits |
 | 12 | [Three hands-on exercises](#s12) | Chain reading, tidying and sharing with three small tasks |
 
 > [!TIP]
@@ -45,6 +45,8 @@ A first session takes just five steps: open a library, pick a document, locate c
 4. **Edit and save**: press `Ctrl+E` to enter Edit mode when you need changes, then `Ctrl+S` to save.
 5. **Export and share**: export an HTML or PDF file in one click from the File menu when it's time to share.
 
+You can also drag `.md` files or a whole folder straight into the window: files open individually, folders become a library. After installation, double-clicking `.md`, `.markdown` or `.txt` files, or opening a `folio://` deep link, also hands them to Folio. The built-in welcome document opens on first launch.
+
 > [!TIP]
 > If you only want to read for now, steps 1–3 are enough; steps 4–5 come into play when you edit or share.
 
@@ -53,10 +55,13 @@ A first session takes just five steps: open a library, pick a document, locate c
 | Goal | How |
 | :--- | :--- |
 | Browse a set of documents by directory | Choose "Open Folder" → click the directory tree on the left |
+| Open a single document | `Ctrl+O`, or drag the file into the window |
 | Get back to a document you read | The Recent panel on the left |
 | Jump to a specific section | Click the Outline on the left, or press `Alt+↑` / `Alt+↓` |
 | Search for a keyword | `Ctrl+F` or `Ctrl+K` |
 | Edit content / check tasks | `Ctrl+E` to enter Edit; task items toggle with a click; press `Ctrl+S` when done |
+| Annotate an important passage | Select text → right-click "Add bookmark" → write a note and save |
+| See every shortcut | `Ctrl+/` |
 
 [↑ Back to contents](#toc)
 
@@ -85,9 +90,10 @@ They are independent features with different use cases and no shared logic:
 More notes:
 
 - Only one folder can be open at a time; opening a new folder replaces the current library.
-- Opening a folder only reads and scans — source files are never modified, moved or copied.
+- Opening a folder only reads and scans — source files are never modified, moved or copied. Use the refresh button next to the library path to rescan at any time.
 - `.md`, `.markdown` and `.txt` are supported; batch opens are capped at 100 files.
-- Reading handles UTF-8, GBK/GB18030 and UTF-16 LE/BE encodings; saving writes back in the original encoding, and the status bar shows the current one.
+- Reading handles UTF-8, GBK/GB18030 and UTF-16 LE/BE encodings; saving writes back in the original encoding, and the status bar shows the current one. UTF-16 without a BOM and pure CJK content cannot be reliably endian-detected; keep the BOM when saving.
+- The built-in welcome page and guide belong to no library — they only appear in Recent.
 
 ### 2.2 Managing tabs
 
@@ -96,17 +102,19 @@ More notes:
 - Closing the last tab returns you to the blank view; it never deletes files on disk or clears the Recent list.
 - Tabs with unsaved changes show an unsaved marker; closing one asks for confirmation first.
 - After a file is renamed, its tab follows the new path automatically — no duplicate tab is created.
+- On launch, Folio restores the whole set of tabs that was open last time, including the active tab. If you closed every tab before quitting, the next launch starts empty.
 
 ### 2.3 Reading helpers
 
 - `Ctrl + mouse wheel`: zoom the reading area's body text in / out.
 - `Home`: jump to the top of the document; `Alt+↑` / `Alt+↓`: previous / next section.
 - Every code block has a copy button in its top-right corner and shows its language label.
-- A single image is centered by default; consecutive images automatically form an image row that stays side by side.
-- External links open in your system's default browser — Folio's main window never navigates to the web.
+- A single image is centered by default; consecutive images automatically form an image row that stays side by side. Click an image to zoom it.
+- External links open in your system's default browser — Folio's main window never navigates to the web. Relative links to local `.md` documents open inside Folio.
 - The reading view can show source line numbers on the left (on by default; turn it off in Settings) to help you compare against the editor.
 - Hovering the left edge of a block reveals a pencil; click it to jump straight into editing at that line.
-- Reading position is saved every time you leave a document; reopening it returns to where you left off.
+- Callouts written as `> [!NOTE]-` / `> [!NOTE]+` can be folded; click the title to expand or collapse them.
+- A thin progress bar at the top and the status bar show the reading percentage. Reading position is saved every time you leave a document; reopening it returns to where you left off.
 
 ### 2.4 In-place editing and the reading-view context menu
 
@@ -121,10 +129,11 @@ More notes:
 
 - Select body text, right-click and choose "Add bookmark", write a note and save. A bookmark records the selected text, its section and its line so it can be relocated after the document changes.
 - The "Bookmarks" panel on the left lists every bookmark in the current document; click to jump, hover to edit or delete.
-- A single line can hold multiple bookmarks; hover a bookmark marker in the body to see its note and selected text.
+- A single line can hold multiple bookmarks; hover a bookmark marker in the body to see its note and selected text, and a count badge appears when a line has several.
 - When editing a bookmark the input is focused automatically: `Esc` cancels, `Ctrl+Enter` saves, and the trash icon deletes it directly.
-- Bookmarks live in a `.mk` file with the same name next to the document (for example `notes.md` → `notes.mk`) — never inside the Markdown body. Copy or move the `.mk` file together with the document.
-- Renaming or saving the document as a new file carries the bookmark file along; if the content changes enough that a position cannot be matched exactly, the bookmark is marked "Position may have changed" or "Dead bookmark".
+- Bookmarks live in a `.mk` file next to the document — `notes.md` → `notes.mk`, `notes.markdown` → `notes.markdown.mk`, `notes.txt` → `notes.txt.mk` — never inside the Markdown body. Copy or move the `.mk` file together with the document.
+- Renaming a document renames its bookmark file too; "Save As" copies the bookmarks to the new location. If the content changes enough that a position cannot be matched exactly, the bookmark is marked "Position may have changed" or "Dead bookmark".
+- Legacy `.bmk` files are still readable; new saves always write `.mk`.
 
 [↑ Back to contents](#toc)
 
@@ -141,6 +150,7 @@ Long documents should not be scrolled through by hand. The Outline, full-text se
 - The Outline builds a hierarchy from the document's `h1`–`h6` headings; only the first level is expanded by default.
 - The section you are reading is highlighted automatically; jumping to a section expands its ancestors.
 - Expand all / collapse all with one click; switching documents does not carry over the previous fold state.
+- Inside the Outline, use `↑` / `↓` to move, `←` to collapse or go to the parent, `→` to expand or enter the first child, and `Enter` / Space to jump.
 - The same outline powers section jumps, PDF bookmark generation and reading-position restore.
 
 > [!NOTE]
@@ -149,9 +159,10 @@ Long documents should not be scrolled through by hand. The Outline, full-text se
 ### 3.2 Full-text search
 
 - Open the search panel with `Ctrl+F` or `Ctrl+K`.
-- By default it searches every document in the current library; you can also switch it to the current document only.
+- By default it searches every registered document; use the button to the right of the search box to switch to the current document only. If the current document has unsaved changes, its in-memory content is searched.
 - One- and two-character Chinese terms match exactly; queries of three characters or more use the full-text index for speed.
 - Results show the owning document, the section and the matched snippet; clicking a result jumps straight there, and `F3` / `Shift+F3` cycle through multiple hits.
+- A single query returns at most 200 hits; short queries use a character bitmap prefilter instead of scanning every document's body.
 - `Esc` closes the panel and clears the keyword highlights.
 
 > [!NOTE]
@@ -162,7 +173,8 @@ Long documents should not be scrolled through by hand. The Outline, full-text se
 - Every document keeps its own reading position; they never interfere.
 - Restore prefers the "section + source-line offset within the section" calculation, which stays accurate as the layout shifts.
 - The "Restore last document on startup" setting is on by default; turn it off for an instant empty start.
-- On a page refresh or WebView reload, Folio restores the current document correctly — it is not mistaken for a cold start.
+- On launch, Folio restores the whole tab set that was open last time. A page refresh or WebView reload also restores the current session — it is not mistaken for a cold start.
+- After an abnormal exit, opening the same document again offers to restore an unsaved draft that is newer than the file on disk.
 
 [↑ Back to contents](#toc)
 
@@ -177,7 +189,8 @@ Reading and Edit share the same document. Understanding the boundary — in part
 ### 4.1 Reading / Edit mode switching
 
 - `Ctrl+E` toggles between Reading and Edit mode in one keystroke.
-- The editor is built on CodeMirror: syntax highlighting, line numbers, code folding and soft wrapping.
+- `Ctrl+N` creates a document in an internal draft first; the first save asks for a file name and folder. Cancelling before saving writes nothing to the folder you choose.
+- The editor is built on CodeMirror: syntax highlighting, line numbers, code folding, soft wrapping, bracket auto-closing and input completion.
 - The left side of the editor bar has Word-style undo / redo buttons: click to step once, or click the dropdown arrow to open the operation history and jump several steps back or forward.
 - The bar also has indent, outdent and format buttons: with a selection they act on the selected lines; without one, indent acts on the current line and format acts on the whole document.
 - The eye icon at the right of the editor bar turns the live split preview on or off.
@@ -194,6 +207,8 @@ In Reading mode you can click task checkboxes directly. Checking only changes th
 - [x] Finish the regression test
 ```
 
+In preview reading (switching back to the reading view during an editing session) you can also check tasks directly: the change goes into the editor draft, can be undone with `Ctrl+Z` in one step, and is still not written to disk automatically.
+
 > [!IMPORTANT]
 > Task checkboxes change memory only — they never auto-write to disk. Close or discard without saving and the file on disk stays exactly as it was.
 
@@ -203,9 +218,11 @@ In Reading mode you can click task checkboxes directly. Checking only changes th
 ### 4.3 Save, discard and file conflicts
 
 - `Ctrl+S` saves the current document; pending checkbox changes from Reading mode go out with it.
+- `Ctrl+Shift+S` saves as a new file: the content goes to the new path, the tab switches to it and the original file stays untouched; bookmarks are copied to the new location.
 - Discarding restores the in-memory content to the latest disk state and clears the unsaved marker.
 - Before saving, the file's modification time is verified; if an external program changed the same file, Folio asks whether to reload or overwrite.
-- After a save, the search index, document outline and statistics update automatically.
+- After a save, the search index, document outline and statistics update automatically. A failed save is reported explicitly and never silently overwrites the file.
+- Edits are snapshotted into a local draft after a short debounce; if the app exits abnormally, opening the document again can restore the unsaved draft.
 
 ### 4.4 Live split preview
 
@@ -240,9 +257,10 @@ Right-click inside the editor to insert common Markdown structures fast:
 
 | Group | What you can insert |
 | :--- | :--- |
+| Clipboard | Cut, copy, paste, delete selection, select all |
 | Inline | Bold, italic, strikethrough, inline code, link |
 | Lists | Bulleted list, numbered list, task list; repeated clicks append items |
-| Blocks | Quote, table, heading, code block, callout, image, link, divider |
+| Blocks | Quote, table, heading, code block, callout, image, link, divider, YAML header |
 | Emoji | Grouped emoji picker panel |
 
 More notes:
@@ -250,6 +268,8 @@ More notes:
 - Tables pick their size from a visual "columns × rows" grid.
 - Code block languages are grouped: general, frontend, backend, data, scripting, diagrams, other.
 - Lists keep numbering and indentation consistent as you append; tables, code blocks, callouts and dividers get blank lines around them automatically.
+- The YAML header is always inserted at the very top; if the document already starts with front matter it is not inserted twice.
+- The top-level menu anchors to the cursor and submenus position relative to their parent item; near the window's right or bottom edge they flip or clamp automatically.
 - Every insertion can be undone as one step with `Ctrl+Z`; the menu only changes the editor buffer — it never saves to the file by itself.
 
 ### 5.2 Callout blocks
@@ -276,6 +296,18 @@ Supported types and when to use them:
 
 Inserting into a selection turns the selected lines into a quote and prepends the type line; inserting at an empty cursor generates a blank template.
 
+Callouts support two extended forms:
+
+```markdown
+> [!TIP] Custom title
+> The title can live on this line.
+
+> [!NOTE]-
+> Collapsed by default; click the title to expand.
+```
+
+`[!NOTE]-` means collapsed by default and `[!NOTE]+` means expanded by default; click the title to toggle. Without `+` / `-`, a callout is always expanded.
+
 ### 5.3 Emoji
 
 Choose "Emoji" in the right-click menu to open the picker:
@@ -284,7 +316,7 @@ Choose "Emoji" in the right-click menu to open the picker:
 - Clicking inserts the Unicode character by default (`🚀`); the top-right toggle switches to shortcode format (`:rocket:`).
 - Hover an entry to see its shortcode name and typical scenario.
 
-Shortcodes render as the actual emoji in the reading view. Example:
+The reading view supports the full GitHub gemoji shortcode set (about 1,900 entries), not just the 105 in the picker. Unknown shortcodes stay literal, just as they do on GitHub; if the local emoji font lacks a glyph, the shortcode is kept instead of showing a tofu box. Example:
 
 ```text
 Release status: :white_check_mark: approved
@@ -294,6 +326,7 @@ Release status: :white_check_mark: approved
 
 - Code blocks show a language label and a one-click copy button.
 - The language panel spans 7 groups and 24 common languages; "no language" and plain-text modes are available too.
+- Choosing MathJax inserts a fence tagged `mathjax`, rendered as math just like `math`; Mermaid fences render as diagrams.
 
 Backtick fence example:
 
@@ -360,7 +393,8 @@ After formatting:
 - Files open with the base name selected; folders open with the full name selected.
 - Press `Enter` or click elsewhere to commit; press `Esc` to cancel.
 - Names are validated automatically: empty names, illegal characters, trailing characters, length, extension, duplicates and directory existence.
-- After a rename, the file on disk, the directory tree, open tabs, Recent entries, the search index and reading progress all stay in sync.
+- After a rename, the file on disk, the directory tree, open tabs, Recent entries, the search index and reading progress all stay in sync; the document's `.mk` bookmark file is renamed with it.
+- Renaming a folder renames the whole subtree, moving the paths of all documents, tabs and bookmark files inside it.
 
 > [!NOTE]
 > **Example scenario**: rename `notes\old.md` to `notes\release.md`; the already-open tab follows the new path without reopening. Cancel or fail, and the original name stays put.
@@ -373,7 +407,7 @@ After formatting:
 
 ## 7. Appearance: theme, typography and line-break settings
 
-Click the settings button in the title bar, or use the View menu, to open Settings. There are five groups:
+Click the settings button in the title bar, or use the View menu, to open Settings. There are five groups with 16 items:
 
 | Group | Adjustable items |
 | :--- | :--- |
@@ -385,9 +419,12 @@ Click the settings button in the title bar, or use the View menu, to open Settin
 
 More notes:
 
-- Three themes are built in: dark, light and eye-friendly sepia.
-- Twelve accent colors, each adapting to the light and dark theme automatically.
-- Every change applies immediately and saves itself; settings can be imported, exported, reverted or restored to defaults.
+- Three themes are built in: dark, light and eye-friendly sepia; first launch defaults to light with the Stone Blue accent.
+- Twelve accent colors; some adapt automatically to the light and dark theme.
+- Interface language offers System / Simplified Chinese / English. Switching applies immediately, and the built-in welcome page and guide switch language too (copies you have edited are never overwritten).
+- Every change applies immediately and saves itself; settings can be imported or exported at the top and restored to defaults at the bottom.
+- Cancel rolls back changes made since the panel was opened; OK simply closes it (changes are already saved).
+- At the very bottom, "Clear local database" deletes only the index, Recent entries, reading positions and settings — never Markdown files on disk. A confirmation shows the database path, size and document count first.
 
 ### 7.1 Show line breaks within paragraphs
 
@@ -435,10 +472,11 @@ Folio exports the current document as a self-contained HTML or PDF file; images,
 - Local images referenced in the body are copied into an `images/` folder next to the HTML; remote images are downloaded automatically.
 - The exported HTML does not depend on Folio — open it in any browser.
 - Soft-break settings, table wrapping and alignment, footnotes and image rows all match the reading view.
+- The exported HTML is tagged with the body's detected language; if no language can be detected it falls back to the current UI language.
 
 ### 8.2 PDF export
 
-- The current reading view exports as an A4 PDF file.
+- The current reading view exports as an A4 PDF file; unsaved content currently shown in the reading view is included.
 - Page margins: 15 mm top/bottom, 12 mm left/right.
 - The page background follows the current theme — no fixed black border.
 - Title bar, sidebar, status bar and overlays are excluded from the PDF.
@@ -458,7 +496,7 @@ Folio exports the current document as a self-contained HTML or PDF file; images,
 
 ## 9. Markdown syntax reference and examples
 
-Folio renders against the GFM 0.29-gfm baseline, so GitHub READMEs, technical docs and ordinary notes all read correctly out of the box.
+Folio renders against the GitHub Flavored Markdown baseline, with inline and block parsing aligned to CommonMark 0.31.2, so GitHub READMEs, technical docs and ordinary notes all read correctly out of the box. Beyond standard GFM it supports footnotes, YAML front matter, GitHub-style callouts and gemoji shortcodes.
 
 > [!TIP]
 > The fenced code blocks in this section show syntax examples. When an example itself contains fences, a longer outer fence wraps it so nothing closes early.
@@ -663,6 +701,7 @@ You do not need to memorize them all — come back to the right category when yo
 | :--- | :--- |
 | `Ctrl+F` / `Ctrl+K` | Full-text search |
 | `F3` / `Shift+F3` | Next / previous search hit |
+| `Ctrl+/` | Open the shortcut overview |
 | `Esc` | Close overlays, clear highlights or discard edits |
 
 [↑ Back to contents](#toc)
@@ -708,16 +747,40 @@ Default location on Windows:
 
 The same directory also contains `folio.db-wal`, `folio.db-shm`, `drafts\`, `guide.md` and `welcome.md`. Before backing up, quit Folio first, then copy `folio.db`, `folio.db-wal` and `folio.db-shm` together.
 
+Runtime and crash logs live in the local application data directory:
+
+```text
+%LOCALAPPDATA%\app.folio.desktop\logs\
+```
+
+Logs rotate at 10 MB and keep 7 files; a crash also writes a `crash-*.log`. Use Help → About → "Open log folder" to find them.
+
 > [!TIP]
-> Exit Folio before copying — a live database can copy out as an incomplete file.
+> Exit Folio before copying — a live database can copy out as an incomplete file. Markdown files, `.mk` bookmark files and images are not in the app data directory; back them up with the document folder.
 
 ### 11.6 Where are bookmarks stored?
 
 Reading bookmarks live in a `.mk` file with the same name next to the document (for example `notes.md` → `notes.mk`). They are never written into the Markdown body and do not go into the app database. When copying, moving or sharing a document, take the `.mk` file with it; copying only the `.md` leaves the bookmarks behind. Legacy `.bmk` files are still readable for compatibility.
 
-### 11.7 Why did a refresh or crash restore only one document?
+### 11.7 What is restored after a refresh or crash?
 
-Folio automatically restores the most recent document from history along with its reading position, but restoring all open tabs is not supported yet — that is the current product boundary. Unsaved checkbox changes made in Reading mode may be lost after a refresh or crash, so save important edits promptly.
+Folio restores the whole set of tabs that was open last time, returns to the active tab and each document's reading position. If you closed every tab before quitting, the next launch starts empty. A page refresh or WebView reload restores the current session too.
+
+Edits are snapshotted into a local draft; after an abnormal exit, opening the same document again offers to restore it. Checkbox changes made in Reading mode are not part of that draft and may be lost after a refresh or crash, so press `Ctrl+S` for important changes.
+
+### 11.8 How do I check for updates?
+
+Folio 1.0.0 and later checks automatically: about 30 seconds after launch, then at most once every 24 hours. A new version is announced at the top of the window. You can also open Help → About and click "Check for updates" to check, download and restart manually.
+
+Update packages are verified with minisign signatures, and network failures or offline use never interrupt reading. Versions 0.3.1.x and earlier have no built-in updater — install 1.0.0 manually once, and later versions update automatically.
+
+### 11.9 What should I include in a bug report?
+
+Include the Folio version (shown in About), your Windows version, reproduction steps or a minimal Markdown file, and a redacted log excerpt from About → Open log folder. A `crash-*.log` from the failure is especially useful.
+
+### 11.10 How do I clear local data?
+
+Open Settings, scroll to the bottom and click "Clear local database". The confirmation shows the database file name, size and registered document count; confirming deletes the index, Recent entries, reading positions and settings, then reloads the UI. It never deletes Markdown files, images or `.mk` bookmarks on disk.
 
 [↑ Back to contents](#toc)
 

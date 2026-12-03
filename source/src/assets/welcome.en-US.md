@@ -1,10 +1,11 @@
 # Welcome to Folio
 
-**A local Markdown reader for Windows**  
+**A local Markdown reader for Windows** · `1.0.0`
+
 *Strictly follows the official GitHub GFM rendering standard; across many formatting scenarios it reproduces the intended result more faithfully than mainstream commercial Markdown software.*
 
 > **Open and read — never get lost in long documents.**  
-> Open a folder and its Markdown files become a complete book. Reading progress is saved automatically, you can edit at any time, and one click exports for sharing.
+> Open a folder and its Markdown files become a complete book. Reading progress is saved automatically, important passages can be bookmarked, you can edit at any time, and one click exports for sharing.
 
 | Open and read | No getting lost | Read & edit in one |
 | :---: | :---: | :---: |
@@ -26,16 +27,20 @@
 ### A more complete reading experience
 
 - **Standards-based rendering, no format drift**: every scenario was adapted against the official [GitHub Flavored Markdown Spec](https://github.github.com/gfm/). Given the same sample document, Folio's output stays closer to the official standard on details such as soft line breaks, headings spanning lines, link reference definitions split across lines, and non-standard email autolinks; mainstream commercial software still shows several visible deviations.
-- **A folder is a library, the reading experience is complete**: directory tree, document outline, section jumps, reading-progress memory, multiple tabs, and back/forward navigation — the full reading toolkit, so long documents never get lost.
+- **A folder is a library, the reading experience is complete**: directory tree, document outline, section jumps, reading-progress memory, multiple tabs, and back/forward navigation — the full reading toolkit, so long documents never get lost; on launch the whole tab set from last time is restored.
 - **Full-text search, precise targeting**: searches the whole library; even one- or two-character Chinese keywords match normally; clicking a result jumps straight to the paragraph.
+- **Reading bookmarks, annotated in place**: select text, right-click to add a bookmark and write a note; bookmarks live in a `.mk` file next to the document — copy or move that file together with the document.
 - **Fully local, privacy fully under your control**: all data stays on this machine — no sign-in, no file uploads, no telemetry. Your documents are safe.
 
 ### Writing and organizing are easier
 
 - **Read and edit in one place, switching is smooth**: press `Ctrl+E` to enter editing instantly; task list items can be checked directly; `Ctrl+S` saves — no back-and-forth between Reading and Edit modes.
+- **Live split preview**: the eye button in the editor bar opens a side-by-side preview that updates as you type, with formulas, Mermaid diagrams and two-way scroll sync.
 - **No syntax to memorize, zero barrier to entry**: the right-click menu inserts tables, code blocks, callouts and emoji quickly; 105 common emoji are built in — pick and insert, no Markdown syntax required.
 - **One-click tidying, standardized formatting**: press `Shift+Alt+F` to auto-format Markdown source, press `F2` to rename a file or folder quickly — batch organization gets easier.
+- **External changes handled calmly**: when a file changes in Explorer or another program, Folio shows a banner and lets you reload or keep your edits.
 - **Export and use as-is, formatting fully preserved**: one-click export to HTML and PDF; images, tables, footnotes and heading bookmarks all come along, and the exported file is ready to share.
+- **Automatic updates and diagnosable problems**: built-in auto-update since 1.0.0; About can check for updates and open the log folder when you need to report an issue.
 
 [↑ Back to contents](#toc)
 
@@ -43,8 +48,8 @@
 
 ## 30-second quick start
 
-1. **Open a file**: press `Ctrl+O` to open a single Markdown file, or drag the file straight into the window.
-2. **Open a library**: choose File → Open Folder… to browse an entire directory as one book.
+1. **Open a file**: press `Ctrl+O` to open a single Markdown file, drag the file straight into the window, or double-click a `.md` after installation.
+2. **Open a library**: choose File → Open Folder… to browse an entire directory as one book; folders can also be dragged into the window.
 3. **Locate content fast**: click the Outline on the left to jump between sections; press `Ctrl+F` to search; press `Alt+↑` / `Alt+↓` to move to the previous / next section.
 4. **Edit and save**: press `Ctrl+E` to enter Edit mode, then `Ctrl+S` to save when done.
 5. **Export and share**: export HTML or PDF from the File menu, ready to distribute.
@@ -62,8 +67,11 @@
 | :--- | :--- |
 | Open a project's docs folder | Jump between the Installation / Configuration / Usage sections via the Outline |
 | Search a Chinese keyword | Clicking a result lands exactly on the matching paragraph |
+| Select text and right-click "Add bookmark" | The bookmark appears in the left panel and follows the document when renamed |
+| Open several documents, quit and relaunch | Check that the whole tab set and each reading position are restored |
 | Check a task list item | After saving, confirm `[ ]` became `[x]` in the source |
 | Format a messy Markdown file | Press `Shift+Alt+F` to see the result, then `Ctrl+Z` to undo and compare |
+| Click the eye icon in the editor bar | The preview updates beside the source and both scroll together |
 | Export a PDF | Check that heading bookmarks, tables and images survive intact |
 
 [↑ Back to contents](#toc)
@@ -72,7 +80,7 @@
 
 ## More help
 
-Read the [full guide](guide.md): UI entry points, search tips, editing, right-click insertion, source formatting, export settings, the shortcut overview and FAQs.
+Read the [full guide](guide.md): UI entry points, search tips, editing, right-click insertion, reading bookmarks, source formatting, export settings, automatic updates, the shortcut overview and FAQs.
 
 > [!NOTE]
-> The guide is both an in-app built-in document and the repository's official documentation — it supports reading, editing and full-text search like any other document.
+> The guide is both an in-app built-in document and the repository's official documentation — it supports reading, editing and full-text search like any other document. For update checks, the log folder or reporting an issue, open Help → About.
