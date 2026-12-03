@@ -43,6 +43,7 @@ import {
   reduceJournal,
   txTexts,
 } from "../lib/editorJournal";
+import { detectEol, withEol } from "../lib/eol";
 import { t, tp } from "../lib/i18n";
 import { indentBlockLines, renumberOrderedBlock, splitListLine } from "../lib/listNumbers";
 import { typesetMathIn } from "../lib/mathjax";
@@ -182,6 +183,13 @@ export default function EditorPane() {
   const s = useStore();
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
+  /* CodeMirror 的 Text 只存行，doc.toString() 恒用 LF；回写 store / 预览比较 / 保存时
+   * 必须按文件原始行尾还原，否则 CRLF 文档「编辑 → 阅读」会被误判为未保存。 */
+  let lineEnding = detectEol(s.draftSrc());
+  function currentEditorText(): string {
+    const raw = view?.state.doc.toString();
+    return raw == null ? s.draftSrc() : withEol(raw, lineEnding);
+  }
   let raf = 0;
   let foldRaf = 0;
   /* Word 式撤销/重做下拉：步骤日志随每次事务更新；
@@ -1513,6 +1521,7 @@ export default function EditorPane() {
     function reloadText(text: string, line: number, focus = true) {
       const v = view;
       if (!v) return;
+      lineEnding = detectEol(text);
       const hadFocus = v.hasFocus;
       v.setState(EditorState.create({ doc: text, extensions }));
       setJournal(emptyJournal());
@@ -1529,7 +1538,7 @@ export default function EditorPane() {
       jumpToLineStart,
       focusLineStart,
       topLine,
-      docText: () => view?.state.doc.toString() ?? s.draftSrc(),
+      docText: () => currentEditorText(),
       replaceAll,
       hasSelection,
       runEditorCommand,

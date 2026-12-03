@@ -6,6 +6,7 @@
 import { createContext, createEffect, createSignal, type JSX, onMount, type ParentProps, useContext } from "solid-js";
 import { api, type FileChangedEvent } from "./api";
 import { DEFAULT_SETTINGS } from "./defaults";
+import { normalizeEol } from "./eol";
 import { swapPathPrefix } from "./filename";
 import { resolveLocale, t } from "./i18n/index.ts";
 import { headingsOfSrc } from "./md";
@@ -301,9 +302,10 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       setDirty(false);
       return;
     } // 未经读盘链路的文档（如空草稿）按干净处理
-    // v1.1：预览态按「预览文本」与磁盘比较，保证页签脏点不丢；否则按编辑缓冲/阅读正文
+    // v1.1：预览态按「预览文本」与磁盘比较，保证页签脏点不丢；否则按编辑缓冲/阅读正文。
+    // 行尾不参与脏判定：CodeMirror 内部恒为 LF，CRLF 文档「编辑 → 阅读」不得因此误报未保存。
     const working = previewDoc()?.src ?? (mode() === "edit" ? draftSrc() : c.src);
-    setDirty(working !== disk);
+    setDirty(normalizeEol(working) !== normalizeEol(disk));
   }
 
   /* ── toast 队列（N1）：同屏最多 2 条，其余排队；默认停留 2600ms，可按条指定
@@ -565,7 +567,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     // 启动恢复（boot）不弹「发现未保存的修改」：静默保留草稿，等用户之后主动打开该文档再问。
     if (!opts?.boot) {
       const dr = getDraft(doc.meta.path);
-      if (dr && dr.at > doc.meta.mtime * 1000 + 1500 && dr.text !== doc.src) {
+      if (dr && dr.at > doc.meta.mtime * 1000 + 1500 && normalizeEol(dr.text) !== normalizeEol(doc.src)) {
         const yes =
           (await ui.ask({
             icon: "i-info",
@@ -773,7 +775,11 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setMode("read");
     /* 内容未改、编辑器顶行与进编辑前一致 → 阅读位置没动过：直接还原精确 scrollTop，
      * 不做行号换算（反复切换不漂移）；否则按小数行号定位。 */
-    const untouched = lastReadText != null && text === lastReadText && lastReadY != null && !ui.getEditorTouched();
+    const untouched =
+      lastReadText != null &&
+      normalizeEol(text) === normalizeEol(lastReadText) &&
+      lastReadY != null &&
+      !ui.getEditorTouched();
     if (untouched) setNavRequest({ kind: "pixel", y: lastReadY! });
     else if (line != null) setNavRequest({ kind: "line", line });
     recomputeDirty(); // 脏标记 = 预览文本 vs 磁盘
