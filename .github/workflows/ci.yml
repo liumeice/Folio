@@ -46,6 +46,12 @@ jobs:
             tail -200 "$RUNNER_TEMP/folio-test.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Test failure annotation
+        if: failure()
+        shell: bash
+        run: |
+          # 把失败尾部写成 check-run annotation，公开 API 可读，便于无 Actions 日志权限时定位
+          tail -80 "$RUNNER_TEMP/folio-test.log" | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do echo "::error::$line"; done
       - run: npm run build
       - run: npm run check:bundle
       - run: npm run test:e2e
