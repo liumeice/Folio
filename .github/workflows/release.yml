@@ -1,47 +1,100 @@
-# 发布流水线：推 v* tag → 校验版本 → Windows 构建 → draft release → 人工 Publish。
+# 发布流水线：推 v* tag → gate/CI 状态/最小测试校验 → Windows 构建 → 自动发布。
+# 发布说明缺失会在 gate 阶段失败；构建成功后由独立 publish job 转正。
 name: Release
 on:
   push: { tags: ["v*"] }
-permissions: { contents: write }
+permissions: { contents: read }
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 env:
   CARGO_INCREMENTAL: "0"
   FOLIO_COMMIT: ${{ github.sha }}
+  RUST_TOOLCHAIN: "1.100.1"
+  RUSTUP_TOOLCHAIN: "1.100.1"
 
 jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version-file: .node-version }
       - name: tag 必须等于 tauri.conf.json 版本
         run: |
           CONF=$(node -p "require('./source/src-tauri/tauri.conf.json').version")
           [ "v${CONF}" = "${GITHUB_REF_NAME}" ] || { echo "::error::tag=${GITHUB_REF_NAME} conf=${CONF}"; exit 1; }
       - run: node source/scripts/check-versions.mjs --tag "${GITHUB_REF_NAME}"
+      - name: Release notes 必须存在
+        run: |
+          test -f "release-notes/${GITHUB_REF_NAME}.md" || {
+            echo "::error::缺少 release-notes/${GITHUB_REF_NAME}.md"; exit 1; }
+
+  ci-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read, checks: read }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version-file: .node-version }
+      - name: 等待 tag commit 的 CI 全绿
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_REQUIRED_CHECKS: frontend,rust,supply-chain
+        run: node source/scripts/check-ci-status.mjs
+
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash, working-directory: source } }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "${{ env.RUST_TOOLCHAIN }}"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: source }
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm run check:bundle
+      - run: npm run test:e2e
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
 
   build-windows:
-    needs: gate
+    needs: [gate, ci-status, verify]
     runs-on: windows-latest
     timeout-minutes: 60
     environment: release
+    permissions: { contents: write }
     defaults: { run: { shell: bash, working-directory: source } }
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: source/package-lock.json
       - run: npm ci
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "${{ env.RUST_TOOLCHAIN }}"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: source }
 
       - name: 确认锁文件与工具链
@@ -67,23 +120,7 @@ jobs:
         working-directory: .
         run: |
           file="release-notes/${GITHUB_REF_NAME}.md"
-          if [ ! -f "$file" ]; then
-            echo "::warning::缺少 $file，使用 新增/改进/修复 空模板"
-            cat > /tmp/folio-release-notes.md <<'EOF'
-          ## 新增
-
-          -
-
-          ## 改进
-
-          -
-
-          ## 修复
-
-          -
-          EOF
-            file=/tmp/folio-release-notes.md
-          fi
+          [ -f "$file" ] || { echo "::error::缺少 $file"; exit 1; }
           {
             echo "body<<EOF"
             cat "$file"
@@ -91,7 +128,7 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         with:
           projectPath: source
@@ -136,9 +173,14 @@ jobs:
           }
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
 
+  publish:
+    needs: [build-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Publish release
         # 资产、说明、校验和都就绪后才把 draft 转为正式 release；1.0.0 起自动发布。
-        shell: bash
-        working-directory: .
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: gh release edit "${GITHUB_REF_NAME}" --draft=false --latest

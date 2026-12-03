@@ -222,7 +222,7 @@ mock 只用于 UI 开发，不是产品行为。mock 与 Rust 不一致时，以
   - `src-tauri/tauri.conf.json`
 - 改版本：`node scripts/set-version.mjs 1.0.1`（会同步上述文件并刷新 `Cargo.lock`）。
 - 校验：`node scripts/check-versions.mjs`；发布门禁用 `--tag v1.0.1` 同时校验 tag。
-- 发布走 CI：打 `v<主.次.修>` tag → `.github/workflows/release.yml` → draft release → 人工 Publish。
+- 发布走 CI：打 `v<主.次.修>` tag → `.github/workflows/release.yml` 的 gate/CI 状态/最小测试校验 → 构建 → 自动发布；发布说明缺失会在 gate 阶段失败。
 - `release.sh` 只用于本地打包，不再发号、不再改名；不存在第四段 / `.build` 游标 / `bump-build.cjs`。
 - 本地打包需要更新签名私钥：`release.sh` 会自动读取 `$HOME/.tauri/folio.key`；CI 由 Secrets 注入 `TAURI_SIGNING_PRIVATE_KEY`。私钥丢失将无法签更新包，必须异地备份。
 
@@ -230,7 +230,7 @@ mock 只用于 UI 开发，不是产品行为。mock 与 Rust 不一致时，以
 
 - 无 BOM 的纯中文 UTF-16 无法可靠判断端序（没有空字节可依据），不承诺自动识别；带 BOM 的 UTF-16 LE/BE 与 GBK/GB18030 已自动探测并按原编码回写。
 - 超长文档尚未引入虚拟滚动，按真实样本压测。
-- 端到端测试使用 Playwright 跑浏览器层 mock（`npm run test:e2e`），不覆盖真实 WebView2 窗口；窗口几何、PDF 导出等仍需真机验证。
+- 端到端测试使用 Playwright 跑浏览器层 mock（`npm run test:e2e`）；真实窗口运行态由 `scripts/smoke-window.mjs` 覆盖（`.github/workflows/smoke.yml`，手动/nightly），窗口几何、PDF 导出等仍建议真机复核。
 - 企业离线安装的固定 WebView2 runtime 尚未内置，仍使用下载引导。
 - 屏幕阅读器的深度语义支持仍在后续范围。
 - 内置更新器从 1.0.0 起生效；旧版本无法自动升级到 1.0.0，需要手动安装一次。

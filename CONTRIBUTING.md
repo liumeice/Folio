@@ -51,7 +51,8 @@ cargo machete         # 需本机安装；先人工确认报告
 ## 提交与发布
 
 - 一个 PR 只做一件事；格式化/重排单独提交，避免淹没逻辑 diff。
-- 发布走 GitHub Actions：打 `v<主.次.修>` tag → draft release → 人工 Publish；不要在本机用 `release.sh` 发版。
+- 发布走 GitHub Actions：打 `v<主.次.修>` tag → gate/CI 状态/最小测试校验 → 构建 → 自动发布；发布说明缺失会在 gate 阶段失败。不要在本机用 `release.sh` 发版。
+- 只允许从 `main` 上 CI 全绿的 commit 打 `v*` tag；仓库应开启 `v*` tag protection（限制维护者创建/更新/删除）。
 - 更新签名私钥不在仓库里；需要发布权限时找维护者配置 `TAURI_SIGNING_PRIVATE_KEY`。
 - 用户可见文案必须同时进 `src/lib/i18n/catalog/zh-CN.ts` 与 `en-US.ts`，`npm run check:i18n` 会拦硬编码中文。
 

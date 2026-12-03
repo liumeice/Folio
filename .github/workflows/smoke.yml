@@ -4,6 +4,9 @@ name: GUI Smoke
 on: workflow_dispatch
 permissions: { contents: read }
 concurrency: { group: gui-smoke, cancel-in-progress: true }
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+  RUSTUP_TOOLCHAIN: "1.100.1"
 
 jobs:
   windows:
@@ -11,14 +14,16 @@ jobs:
     timeout-minutes: 45
     defaults: { run: { shell: bash, working-directory: source } }
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: source/package-lock.json
       - run: npm ci
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { toolchain: "${{ env.RUST_TOOLCHAIN }}" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: source }
       - name: Build exe（不打安装包）
         run: npx tauri build --no-bundle

@@ -5,7 +5,7 @@ GitHub Release 的说明统一按 **新增 / 改进 / 修复** 三段写。
 ## 文件命名
 
 - 每个版本一个文件：`release-notes/v<主.次.修>.md`，必须与 tag 完全一致（例如 `v1.0.0.md`）。
-- `release.yml` 在打 tag 时读取该文件，写入 draft release 的正文；文件缺失时用空模板并打 warning。
+- `release.yml` 在 gate 阶段校验该文件；缺失会直接失败，不再生成占位正文。文件内容会写入 draft release 的正文。
 
 ## 格式
 
