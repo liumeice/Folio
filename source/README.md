@@ -16,7 +16,7 @@ Folio 的 Windows 桌面正式版工程，当前版本见同目录 `package.json
 | Rust | 1.100+，MSVC 工具链 | Rust workspace |
 | Visual Studio Build Tools | 含 C++ 桌面开发负载 | 链接 Windows 原生依赖 |
 | Windows SDK | 10 | Windows API 和资源编译 |
-| Node.js | 22.6+ | 前端开发和构建 |
+| Node.js | 22.20+ | 前端开发和构建 |
 | WebView2 Runtime | Evergreen | 应用运行时 |
 | Git Bash | 可选 | 运行 `release.sh` |
 

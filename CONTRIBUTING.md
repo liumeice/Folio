@@ -4,7 +4,7 @@
 
 - Windows 10 1903+ / Windows 11
 - Rust stable（≥1.100；`source/rust-toolchain.toml` 会自动选通道）
-- Node.js 22.12.0（见 `.node-version`）
+- Node.js 22.20.0（见 `.node-version`）
 - Visual Studio Build Tools（C++ 桌面负载）与 Windows SDK 10
 - WebView2 Runtime
 
