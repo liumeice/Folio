@@ -56,8 +56,8 @@ jobs:
         working-directory: .
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
-          id=$(gh release list --limit 100 --json tagName,id \
-            --jq ".[] | select(.tagName == \"${GITHUB_REF_NAME}\") | .id" | head -n1)
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${GITHUB_REF_NAME}\") | .id" | head -n1)
           echo "id=${id}" >> "$GITHUB_OUTPUT"
           echo "existing release id: ${id:-<none>}"
 
