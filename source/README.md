@@ -196,22 +196,25 @@ mock 只用于 UI 开发，不是产品行为。mock 与 Rust 不一致时，以
 
 ## 7. 版本机制
 
-版本号格式为：
+版本号格式为纯三段 semver：
 
 ```text
-主.次.修复.编译次数
+主.次.修复
 ```
 
-例如 `0.2.1.63`。
+例如 `1.0.0`。
 
-- 前三段是基线版本，需要同时存在于：
-  - `src-tauri/tauri.conf.json`
-  - `Cargo.toml` 的 `workspace.package.version`
+- 版本必须同时存在于六处：
   - `package.json`
-- 第四段由 `scripts/bump-build.cjs` 自动发放，每次 `tauri build` 加一。
-- 发号游标在 `.build`，本次完整版本在 `.build-version`。
-- `.build.lock` 防止多个构建进程同时发号。
-- `release.sh` 不单独发号，只负责调用构建、失败时回收本次号、重命名安装包。
+  - `package-lock.json`（`version` 与 `packages[""].version`）
+  - `Cargo.toml` 的 `[workspace.package].version`
+  - `Cargo.lock` 里的 5 个 `folio-*` 包
+  - `src-tauri/tauri.conf.json`
+- 改版本：`node scripts/set-version.mjs 1.0.1`（会同步上述文件并刷新 `Cargo.lock`）。
+- 校验：`node scripts/check-versions.mjs`；发布门禁用 `--tag v1.0.1` 同时校验 tag。
+- 发布走 CI：打 `v<主.次.修>` tag → `.github/workflows/release.yml` → draft release → 人工 Publish。
+- `release.sh` 只用于本地打包，不再发号、不再改名；不存在第四段 / `.build` 游标 / `bump-build.cjs`。
+- 本地打包需要更新签名私钥：`release.sh` 会自动读取 `$HOME/.tauri/folio.key`；CI 由 Secrets 注入 `TAURI_SIGNING_PRIVATE_KEY`。私钥丢失将无法签更新包，必须异地备份。
 
 ## 8. 已知边界
 

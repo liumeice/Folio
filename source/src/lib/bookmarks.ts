@@ -24,7 +24,9 @@ export interface ResolvedBookmark {
 
 /** 空白归一：定位比较口径（换行/连续空白折叠成一个空格） */
 export function bmkNorm(s: string | null | undefined): string {
-  return String(s ?? "").replace(/\s+/g, " ").trim();
+  return String(s ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 /** 去全部空白：中文选区跨行时空白位置不稳定，折叠成单空格仍可能与原文不匹配，
  *  再兜一层"去空白包含"比较（英文场景有极小误配风险，书签场景可接受）。 */
@@ -34,10 +36,7 @@ function bmkHas(hay: string, needle: string): boolean {
 }
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 
-export function resolveBookmarks(
-  file: BookmarkFile | null | undefined,
-  blocks: BlockView[],
-): ResolvedBookmark[] {
+export function resolveBookmarks(file: BookmarkFile | null | undefined, blocks: BlockView[]): ResolvedBookmark[] {
   const list = file?.bookmarks ?? [];
   const maxLine = blocks.reduce((m, b) => Math.max(m, b.line), 0);
   const idxOf = (line: number) => blocks.findIndex((b) => b.line === line);
@@ -102,8 +101,7 @@ export function newRangeBookmark(args: {
   const bt = bmkNorm(args.blockText);
   const idx = quote ? bt.indexOf(quote) : -1;
   const prefix = idx > 0 ? clip(bt.slice(Math.max(0, idx - 64), idx), 64) : undefined;
-  const suffix =
-    idx >= 0 ? clip(bt.slice(idx + quote.length, idx + quote.length + 64), 64) || undefined : undefined;
+  const suffix = idx >= 0 ? clip(bt.slice(idx + quote.length, idx + quote.length + 64), 64) || undefined : undefined;
   const now = new Date().toISOString();
   return {
     id: newId(),

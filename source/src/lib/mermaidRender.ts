@@ -5,7 +5,7 @@
  *     首行 `zenuml` 关键字的块由 zenumlRender.ts 走 @zenuml/core 原生渲染，这里显式排除。
  * 失败策略（需求方最终定夺）：对应位置「框起源码 + 标注语法错误」；两条错误路都要拦——
  * ① render() reject；② 不抛异常、把"炸弹 + Syntax error in text"错误图当成功返回。 */
-import { escapeHtml, DEFAULT_RENDER_OPTIONS, type RenderOptions } from "./md.ts";
+import { DEFAULT_RENDER_OPTIONS, escapeHtml, type RenderOptions } from "./md.ts";
 import { compensateAnchor } from "./nav.ts";
 
 interface MermaidLike {
@@ -24,7 +24,10 @@ async function getMermaid(): Promise<MermaidLike> {
         if (!mod || typeof mod.initialize !== "function") throw new Error("Invalid Mermaid module export");
         return mod as unknown as MermaidLike;
       })
-      .catch((e) => { modPromise = null; throw e; }); // 失败不缓存：下次含图文档可重试
+      .catch((e) => {
+        modPromise = null;
+        throw e;
+      }); // 失败不缓存：下次含图文档可重试
   }
   return modPromise;
 }
@@ -54,8 +57,10 @@ export function isMermaidErrorSvg(svg: string): boolean {
 
 function fallback(el: HTMLElement, ro: RenderOptions): void {
   // 语法错误退化（需求方最终定夺）：原文位置框起源码 + 标注，尺寸受控（max-height 滚动），绝不炸弹大图
-  compensateAnchor(() => {   // 原地替换即布局推挤事件，经可见锚补偿（滚动同步方案 §4.2）
-    el.innerHTML = `<div class="fb-box"><div class="fb-label">${escapeHtml(ro.mermaidError)}</div>` +
+  compensateAnchor(() => {
+    // 原地替换即布局推挤事件，经可见锚补偿（滚动同步方案 §4.2）
+    el.innerHTML =
+      `<div class="fb-box"><div class="fb-label">${escapeHtml(ro.mermaidError)}</div>` +
       `<pre class="formula-fallback">${escapeHtml(el.getAttribute("data-code") ?? "")}</pre></div>`;
     el.classList.add("f-error");
   });
@@ -102,7 +107,7 @@ async function doRender(
     const tempId = "folio-mmd-" + ++idSeq;
     try {
       const { svg } = await m.render(tempId, codeOf(el));
-      if (isMermaidErrorSvg(svg)) throw new Error(ro.mermaidAlt);   // 内部标记（catch 后走退化框，不上屏）
+      if (isMermaidErrorSvg(svg)) throw new Error(ro.mermaidAlt); // 内部标记（catch 后走退化框，不上屏）
       if (!el.isConnected) return; // 渲染期间文档已切换：丢弃结果
       compensateAnchor(() => {
         el.innerHTML = svg;

@@ -1,10 +1,9 @@
 /* 左右栏宽度约束的纯函数断言（分隔条的行为核心都在这里）。
  * 运行：node --experimental-strip-types --test tests/unit/layout.test.ts */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
-import {
-  clampSide, sideMax, SIDE_DEFAULT, SIDE_MAX_STATIC, SIDE_MIN, CENTER_MIN,
-} from "../../src/lib/layout.ts";
+import { test } from "node:test";
+import { CENTER_MIN, clampSide, SIDE_DEFAULT, SIDE_MAX_STATIC, SIDE_MIN, sideMax } from "../../src/lib/layout.ts";
 
 test("缺省与非法值都落到合法区间", () => {
   assert.equal(clampSide(null, 1280), SIDE_DEFAULT);
@@ -15,8 +14,8 @@ test("缺省与非法值都落到合法区间", () => {
 });
 
 test("窗口越窄，上限越紧，但绝不超过静态 560", () => {
-  assert.equal(sideMax(1000), 1000 - CENTER_MIN);          // 最小窗口：320
-  assert.equal(sideMax(1240), SIDE_MAX_STATIC);            // 1240-680=560 正好触顶
+  assert.equal(sideMax(1000), 1000 - CENTER_MIN); // 最小窗口：320
+  assert.equal(sideMax(1240), SIDE_MAX_STATIC); // 1240-680=560 正好触顶
   assert.equal(sideMax(2000), SIDE_MAX_STATIC, "再宽也不给超过 560");
   assert.equal(sideMax(600), SIDE_MIN, "窗口小于最小值时也要留得下侧栏");
 });

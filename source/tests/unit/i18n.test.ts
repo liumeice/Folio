@@ -1,12 +1,21 @@
 /* i18n 目录完整性与解析矩阵（设计 §7.1.1）。运行：
  * node --experimental-strip-types --test tests/unit/i18n.test.ts */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
-import { zhCN } from "../../src/lib/i18n/catalog/zh-CN.ts";
+import { test } from "node:test";
 import { enUS } from "../../src/lib/i18n/catalog/en-US.ts";
+import { zhCN } from "../../src/lib/i18n/catalog/zh-CN.ts";
 import {
-  resolveLocale, interpolate, tp, t, locale,
-  setLocale, bootLocale, rememberPref, LS_PREF, LS_RESOLVED,
+  bootLocale,
+  interpolate,
+  LS_PREF,
+  LS_RESOLVED,
+  locale,
+  rememberPref,
+  resolveLocale,
+  setLocale,
+  t,
+  tp,
 } from "../../src/lib/i18n/index.ts";
 
 const zhKeys = Object.keys(zhCN).sort();
@@ -64,9 +73,9 @@ test("resolveLocale 解析矩阵（设计 §2.2）", () => {
   assert.equal(resolveLocale("auto", ["en-US", "zh-CN"]), "en-US");
   assert.equal(resolveLocale("auto", ["en-GB"]), "en-US");
   assert.equal(resolveLocale("auto", ["zh-Hans"]), "zh-CN");
-  assert.equal(resolveLocale("auto", ["zh-TW"]), "zh-CN");   // 繁中暂回退简体
-  assert.equal(resolveLocale("auto", ["ja-JP"]), "en-US");   // 不支持 → en-US
-  assert.equal(resolveLocale("auto", []), "zh-CN");          // 无 navigator → 源语言兜底
+  assert.equal(resolveLocale("auto", ["zh-TW"]), "zh-CN"); // 繁中暂回退简体
+  assert.equal(resolveLocale("auto", ["ja-JP"]), "en-US"); // 不支持 → en-US
+  assert.equal(resolveLocale("auto", []), "zh-CN"); // 无 navigator → 源语言兜底
   assert.equal(resolveLocale("bogus" as unknown as string, ["en-US"]), "en-US"); // 非法值按 auto
 });
 

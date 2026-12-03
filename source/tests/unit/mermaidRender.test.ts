@@ -1,14 +1,15 @@
 /* Mermaid 渲染的同步边界契约：错误图判定只认可见文案；无目标块时零加载、零副作用。
  * 真渲染（v11 引擎）属于窗口级冒烟，不放进单元测试。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { installDom } from "../helpers/dom.ts";
 
 const dom = installDom();
 const { isMermaidErrorSvg, renderMermaid } = await import("../../src/lib/mermaidRender.ts");
 
 test("isMermaidErrorSvg：只认 Syntax error in text", () => {
-  assert.equal(isMermaidErrorSvg('<svg><text>Syntax error in text</text></svg>'), true);
+  assert.equal(isMermaidErrorSvg("<svg><text>Syntax error in text</text></svg>"), true);
   assert.equal(isMermaidErrorSvg('<svg><g class="error-icon"></g></svg>'), false, "合法图也内嵌 error-icon 样式");
   assert.equal(isMermaidErrorSvg('<svg><path d="M0 0"/></svg>'), false);
 });

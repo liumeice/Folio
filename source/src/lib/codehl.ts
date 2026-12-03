@@ -38,25 +38,52 @@ const LOADERS: Record<string, () => Promise<{ default: LangFn }>> = {
 
 /** Markdown 围栏常见写法 → 已支持语言名（不做全量 alias 依赖，显式可控） */
 const ALIAS: Record<string, string> = {
-  js: "javascript", jsx: "javascript", mjs: "javascript", node: "javascript",
-  ts: "typescript", tsx: "typescript",
-  html: "xml", htm: "xml", xhtml: "xml", vue: "xml",
-  py: "python", python3: "python",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  node: "javascript",
+  ts: "typescript",
+  tsx: "typescript",
+  html: "xml",
+  htm: "xml",
+  xhtml: "xml",
+  vue: "xml",
+  py: "python",
+  python3: "python",
   rs: "rust",
   golang: "go",
-  "c++": "cpp", cc: "cpp", cxx: "cpp", h: "cpp", hpp: "cpp",
-  "c#": "csharp", cs: "csharp",
+  "c++": "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  h: "cpp",
+  hpp: "cpp",
+  "c#": "csharp",
+  cs: "csharp",
   rb: "ruby",
   kt: "kotlin",
-  sh: "bash", shell: "bash", zsh: "bash", console: "bash", profile: "bash",
-  ps1: "bash", powershell: "bash",
-  mysql: "sql", psql: "sql", plsql: "sql",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  console: "bash",
+  profile: "bash",
+  ps1: "bash",
+  powershell: "bash",
+  mysql: "sql",
+  psql: "sql",
+  plsql: "sql",
   yml: "yaml",
-  toml: "ini", conf: "ini", cfg: "ini", properties: "ini",
+  toml: "ini",
+  conf: "ini",
+  cfg: "ini",
+  properties: "ini",
   docker: "dockerfile",
-  mk: "makefile", mak: "makefile",
-  patch: "diff", udiff: "diff",
-  text: "plaintext", txt: "plaintext", plain: "plaintext",
+  mk: "makefile",
+  mak: "makefile",
+  patch: "diff",
+  udiff: "diff",
+  text: "plaintext",
+  txt: "plaintext",
+  plain: "plaintext",
 };
 
 /* 同一语言可能被多个代码块并发请求注册：inflight 去重，只 import 一次 */
@@ -68,7 +95,10 @@ function ensureRegistered(lang: string): Promise<boolean> {
   const loader = LOADERS[lang];
   if (!loader) return Promise.resolve(false);
   const p = loader()
-    .then((m) => { hljs.registerLanguage(lang, m.default); return true; })
+    .then((m) => {
+      hljs.registerLanguage(lang, m.default);
+      return true;
+    })
     .catch(() => false); // 语言包加载失败：该块保持素文本
   registering.set(lang, p);
   return p;
@@ -83,15 +113,19 @@ function langOf(el: HTMLElement): string | null {
 
 export async function highlightCodeBlocks(root: HTMLElement): Promise<void> {
   const els = [...root.querySelectorAll<HTMLElement>("pre code")].filter((el) => el.dataset.hl !== "1");
-  await Promise.all(els.map(async (el) => {
-    const lang = langOf(el);
-    if (!lang || !(await ensureRegistered(lang))) return; // 未知语言：保持素文本
-    const code = el.textContent ?? "";
-    try {
-      el.innerHTML = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-      el.dataset.hl = "1";
-    } catch { /* 着色失败保持原文 */ }
-  }));
+  await Promise.all(
+    els.map(async (el) => {
+      const lang = langOf(el);
+      if (!lang || !(await ensureRegistered(lang))) return; // 未知语言：保持素文本
+      const code = el.textContent ?? "";
+      try {
+        el.innerHTML = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+        el.dataset.hl = "1";
+      } catch {
+        /* 着色失败保持原文 */
+      }
+    }),
+  );
 }
 
 export function registeredLanguages(): number {

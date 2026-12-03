@@ -7,9 +7,10 @@
  * :where/:is、伪元素、属性选择器，也不处理 !important 之外的层叠来源。它的价值是顺序守卫：
  * 将来任何人再往 `.editor-wrap.is-hidden` 后面追加 `.editor-wrap.*{display:…}`，这里会直接红。
  */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 
 const css = readFileSync(new URL("../../src/styles/app.css", import.meta.url), "utf8");
 

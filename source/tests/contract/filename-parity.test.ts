@@ -1,17 +1,25 @@
 /* 跨语言文件名校验契约（TS 侧）。
  * 与 Rust `src-tauri/tests/filename_contract.rs` 共享同一份夹具：
  * 原因码与短路顺序必须一致；OK 时还要校验 trim 后的落盘名。 */
-import { describe, test } from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateDirName, validateFileName, type FileReason } from "../../src/lib/filename.ts";
+import { describe, test } from "node:test";
+import { type FileReason, validateDirName, validateFileName } from "../../src/lib/filename.ts";
 
-interface NameCase { id: string; input: string; expected: FileReason | "OK"; normalized?: string }
-interface Suite { version: number; fileCases: NameCase[]; dirCases: NameCase[] }
+interface NameCase {
+  id: string;
+  input: string;
+  expected: FileReason | "OK";
+  normalized?: string;
+}
+interface Suite {
+  version: number;
+  fileCases: NameCase[];
+  dirCases: NameCase[];
+}
 
-const suite = JSON.parse(
-  readFileSync(new URL("../fixtures/filename-contract.json", import.meta.url), "utf8"),
-) as Suite;
+const suite = JSON.parse(readFileSync(new URL("../fixtures/filename-contract.json", import.meta.url), "utf8")) as Suite;
 
 describe("文件名跨语言契约（共享夹具）", () => {
   test("夹具 schema 版本与 ID 唯一", () => {

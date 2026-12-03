@@ -10,9 +10,15 @@
  *      SYNC_TOP 只用于交接采样线；ACTIVE_SEC_ZONE 只用于大纲高亮；HEAD_OFFSET 只用于标题锚点留白。 */
 
 export type NavRequest =
-  | { kind: "restore"; sec: number | null; secText: string | null; ratio: number; secOff?: number;
+  | {
+      kind: "restore";
+      sec: number | null;
+      secText: string | null;
+      ratio: number;
+      secOff?: number;
       /** "position"：按 ratio 绝对位置回位（历史导航）；缺省 "anchor"：锚点优先（打开恢复） */
-      prefer?: "anchor" | "position" }
+      prefer?: "anchor" | "position";
+    }
   | { kind: "anchor"; sec: number }
   /** v1.2 主交接坐标：小数源码行号（编辑⇄阅读互切、跨会话恢复走这里） */
   | { kind: "line"; line: number }
@@ -38,7 +44,12 @@ export const SYNC_EPSILON = 1;
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
 /** 锚点块：DOM 元素相对滚动内容顶的几何 + 源码行区间（闭区间，行号 0 起） */
-export interface AnchorBlk { start: number; end: number; top: number; bottom: number }
+export interface AnchorBlk {
+  start: number;
+  end: number;
+  top: number;
+  bottom: number;
+}
 
 /** 阅读窗像素 → 小数源码行号（方案 §4.1(b) 阅读→编辑规则，含三个防呆）：
  *  ① 取「第一个 bottom > sampleY」的块——标题外边距自然归属下一块，零高度占位自动跳过；
@@ -48,16 +59,19 @@ export function lineFromAnchors(blks: AnchorBlk[], sampleY: number, docLines: nu
   if (!blks.length) return null;
   let idx = 0;
   if (sampleY >= blks[0].top) {
-    let lo = 0, hi = blks.length - 1;
+    let lo = 0,
+      hi = blks.length - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (blks[mid].top <= sampleY) lo = mid; else hi = mid - 1;
+      if (blks[mid].top <= sampleY) lo = mid;
+      else hi = mid - 1;
     }
     idx = lo;
   }
   while (idx < blks.length - 1 && blks[idx].bottom <= sampleY) idx++;
-  const b = blks[idx], nx = blks[idx + 1];
-  const lineEnd = b.end > b.start ? b.end : (nx ? nx.start : Math.min(docLines - 1, b.start + 1));
+  const b = blks[idx],
+    nx = blks[idx + 1];
+  const lineEnd = b.end > b.start ? b.end : nx ? nx.start : Math.min(docLines - 1, b.start + 1);
   // 末块没有 next：用块自身渲染高度继续插值（末章读到底不失去行内精度）；零高度块防 NaN
   const denom = nx ? nx.top - b.top : Math.max(0, b.bottom - b.top);
   const pxFrac = denom > 0 ? clamp01((sampleY - b.top) / denom) : 0;
@@ -86,12 +100,17 @@ export function pxFromLine(blks: AnchorBlk[], lineFloat: number, docLines: numbe
 /** 小数源码行号 → { 锚定章节, 章节内行偏移 }（持久化主坐标；方案 §4.3）。
  *  无 outline 时 sec=null、off=绝对行（相对第 0 行）——无标题文档同链覆盖（R4）。 */
 export function lineOffFromLine(
-  outline: { sec: number; line: number }[], line: number,
+  outline: { sec: number; line: number }[],
+  line: number,
 ): { sec: number | null; off: number } {
   if (!outline.length) return { sec: null, off: line };
   if (line < outline[0].line) return { sec: null, off: line };
   let h = outline[0];
-  for (let i = outline.length - 1; i >= 0; i--) if (line >= outline[i].line) { h = outline[i]; break; }
+  for (let i = outline.length - 1; i >= 0; i--)
+    if (line >= outline[i].line) {
+      h = outline[i];
+      break;
+    }
   return { sec: h.sec, off: line - h.line };
 }
 
@@ -99,7 +118,8 @@ export function lineOffFromLine(
  *  否则 null，调用方退回 sec 锚点+secOff / ratio 旧链（老库行兼容）。 */
 export function navForRestorePos(
   pos: { sec: number | null; secLineOff: number },
-  outline: { sec: number; line: number }[], docLines: number,
+  outline: { sec: number; line: number }[],
+  docLines: number,
 ): NavRequest {
   const off = pos.secLineOff;
   if (off != null && off >= 0) {
@@ -118,7 +138,8 @@ export function navForRestorePos(
 
 /** 源码行 → {章节, 章节内比例}（topLine 为 0 起行号；outline 按 line 升序） */
 export function secFracFromTopline(
-  outline: { sec: number; line: number }[], topLine: number,
+  outline: { sec: number; line: number }[],
+  topLine: number,
 ): { sec: number | null; frac: number } {
   if (!outline.length) return { sec: null, frac: 0 };
   if (topLine < outline[0].line) return { sec: outline[0].sec, frac: 0 };
@@ -134,9 +155,7 @@ export function secFracFromTopline(
 }
 
 /** 章节 → 该章节起始源码行（找不到返回 null；大纲点击/Alt+↑↓ 跳章用） */
-export function lineForSec(
-  outline: { sec: number; line: number }[], sec: number,
-): number | null {
+export function lineForSec(outline: { sec: number; line: number }[], sec: number): number | null {
   const i = outline.findIndex((o) => o.sec === sec);
   return i < 0 ? null : outline[i].line;
 }
@@ -158,7 +177,9 @@ export interface HistLike {
  *  补偿与"抢滚动"性质不同（抵消别人的移动而非移动内容），不受让路条件约束。 */
 type Compensator = (fn: () => void) => void;
 let compensator: Compensator | null = null;
-export function registerAnchorCompensate(fn: Compensator | null) { compensator = fn; }
+export function registerAnchorCompensate(fn: Compensator | null) {
+  compensator = fn;
+}
 export function compensateAnchor(fn: () => void): void {
   if (compensator) compensator(fn);
   else fn();
@@ -166,8 +187,12 @@ export function compensateAnchor(fn: () => void): void {
 
 /** 排版落定标记（方案 §4.3）：finalize 前 ratio 是布局塌陷值，不许覆盖已存 ratio */
 let settledDocId = -1;
-export function markTypesetSettled(docId: number) { settledDocId = docId; }
-export function isTypesetSettled(docId: number) { return settledDocId === docId; }
+export function markTypesetSettled(docId: number) {
+  settledDocId = docId;
+}
+export function isTypesetSettled(docId: number) {
+  return settledDocId === docId;
+}
 
 /** ratio 太小视为"在顶部"，避免微小残留触发无意义恢复 */
 const RATIO_EPS = 0.02;

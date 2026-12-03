@@ -4,14 +4,7 @@
  * 呈现文案在 i18n 目录 `filename.error.<reason>`，由调用方 `t()` 组装。改一侧必须双跑（tests/unit/filename.test.ts）。 */
 
 /** 校验拒绝原因码（设计附录 B.2；`CONFLICT` 属保存/重命名的外部修改冲突，由 Rust 权威侧产出） */
-export type FileReason =
-  | "EMPTY"
-  | "ILLEGAL_CHARS"
-  | "BAD_END"
-  | "TOO_LONG"
-  | "BAD_EXT"
-  | "EXISTS"
-  | "NO_DIR";
+export type FileReason = "EMPTY" | "ILLEGAL_CHARS" | "BAD_END" | "TOO_LONG" | "BAD_EXT" | "EXISTS" | "NO_DIR";
 
 /** 校验文件名；返回 null=合法，否则=拒绝原因码。与 Rust 同序：空→非法字符→结尾→长度→扩展名 */
 export function validateFileName(raw: string): FileReason | null {

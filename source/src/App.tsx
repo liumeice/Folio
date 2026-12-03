@@ -1,24 +1,47 @@
 import { createEffect, createSignal, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
-import { useStore } from "./lib/store";
-import { api } from "./lib/api";
-import * as ui from "./lib/ui";
-import { newDoc, pickAndOpen, quitApp, formatDocument, undoDocument, redoDocument } from "./lib/actions";
 import Icons from "./components/Icons";
-import TitleBar from "./components/TitleBar";
-import { Rail, LibraryPanel, RecentsPanel, BookmarksPanel, OutlinePanel, PaneBar, CrumbBar, StatusBar } from "./components/SidePanels";
 import Reader from "./components/Reader";
+import {
+  BookmarksPanel,
+  CrumbBar,
+  LibraryPanel,
+  OutlinePanel,
+  PaneBar,
+  Rail,
+  RecentsPanel,
+  StatusBar,
+} from "./components/SidePanels";
 import Splitter from "./components/Splitter";
+import TitleBar from "./components/TitleBar";
+import { formatDocument, newDoc, pickAndOpen, quitApp, redoDocument, undoDocument } from "./lib/actions";
+import { api } from "./lib/api";
+import { useStore } from "./lib/store";
+import * as ui from "./lib/ui";
+
 /* 编辑器拆包懒加载（性能 P0-2）：CodeMirror 不再进入入口 bundle，首次进入编辑模式才拉取 */
 const EditorPane = lazy(() => import("./components/EditorPane"));
-import SearchPalette from "./components/SearchPalette";
-import { AboutModal, ContextMenu, CopyPop, DropVeil, ExportBusy, ExternalChangeUI, HitNav, ImgBox, KeysModal, PropsModal, ScanBusy } from "./components/Overlays";
-import SettingsPanel from "./components/SettingsPanel";
+
 import AskDialog from "./components/AskDialog";
-import { clampNum, STEP, typeVars } from "./lib/typography";
-import { setSoftBreakBr } from "./lib/md";
-import { applyAccent } from "./lib/accent";
-import { resolveLocale, rememberPref, setLocale, locale, t as tr, type Locale } from "./lib/i18n";
+import {
+  AboutModal,
+  ContextMenu,
+  CopyPop,
+  DropVeil,
+  ExportBusy,
+  ExternalChangeUI,
+  HitNav,
+  ImgBox,
+  KeysModal,
+  PropsModal,
+  ScanBusy,
+} from "./components/Overlays";
+import SearchPalette from "./components/SearchPalette";
+import SettingsPanel from "./components/SettingsPanel";
 import ToastZone from "./components/Toast";
+import { applyAccent } from "./lib/accent";
+import { type Locale, locale, rememberPref, resolveLocale, setLocale, t as tr } from "./lib/i18n";
+import { setSoftBreakBr } from "./lib/md";
+import { clampNum, STEP, typeVars } from "./lib/typography";
 
 export default function App() {
   const s = useStore();
@@ -75,13 +98,20 @@ export default function App() {
     const first = builtinLoc === null;
     builtinLoc = loc;
     // 真实切换后刷新登记表：内置文档标题/统计随模板语言变（首帧不刷，交给 store 启动路径）
-    api.syncBuiltinDocs(loc)
-      .then(() => { if (!first) void s.refreshDocs(); })
-      .catch(() => { /* 同步失败静默：下次切换/启动重试 */ });
+    api
+      .syncBuiltinDocs(loc)
+      .then(() => {
+        if (!first) void s.refreshDocs();
+      })
+      .catch(() => {
+        /* 同步失败静默：下次切换/启动重试 */
+      });
   });
 
   // 菜单关闭（任何途径）时子菜单一并收起——状态放 ui，复位收敛在这一处
-  createEffect(() => { if (!ui.menuOpen()) ui.setThemeSubOpen(false); });
+  createEffect(() => {
+    if (!ui.menuOpen()) ui.setThemeSubOpen(false);
+  });
 
   createEffect(() => {
     const p = s.settings();
@@ -98,9 +128,11 @@ export default function App() {
       if (kind === "dir") {
         try {
           const r = await api.scanFolder(p);
-          s.toast(tr("app.toast.folderOpened", { inserted: r.inserted, updated: r.updated, removed: r.removed })
-            + (r.truncated ? tr("app.toast.folderOpenedTruncated", { count: r.truncated }) : ""));
-          s.setSide("library");   // 2026-11-16：拖入文件夹=打开库，自动切到文档库面板
+          s.toast(
+            tr("app.toast.folderOpened", { inserted: r.inserted, updated: r.updated, removed: r.removed }) +
+              (r.truncated ? tr("app.toast.folderOpenedTruncated", { count: r.truncated }) : ""),
+          );
+          s.setSide("library"); // 2026-11-16：拖入文件夹=打开库，自动切到文档库面板
         } catch (e) {
           s.toast(tr("app.toast.openFolderFailed") + ui.fmtErr(e));
         }
@@ -111,19 +143,26 @@ export default function App() {
     // UI-04：多文件拖放与「文件→打开」同口径——全部登记打开（反序走打开漏斗，最后展示第一个），
     // 不再静默丢弃第一个之后的文件
     if (files.length) {
-      const batch = files.slice(0, 100);   // FR-1.2 批量上限与 pickAndOpen 一致
+      const batch = files.slice(0, 100); // FR-1.2 批量上限与 pickAndOpen 一致
       for (const p of [...batch].reverse()) {
-        try { await s.openPath(p); } catch (e) { s.toast(tr("app.toast.openFailedWithPath", { detail: String(e), path: p })); }
+        try {
+          await s.openPath(p);
+        } catch (e) {
+          s.toast(tr("app.toast.openFailedWithPath", { detail: String(e), path: p }));
+        }
       }
       if (files.length > batch.length) s.toast(tr("app.toast.manyFiles", { count: batch.length }));
-      s.setSide("outline");   // 2026-11-16：打开文件自动切到大纲面板
+      s.setSide("outline"); // 2026-11-16：打开文件自动切到大纲面板
     }
     void s.refreshDocs();
   }
 
   async function handleBrowserDrop(files: FileList) {
     const arr = [...files].filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
-    if (!arr.length) { s.toast(tr("app.toast.noMarkdown")); return; }
+    if (!arr.length) {
+      s.toast(tr("app.toast.noMarkdown"));
+      return;
+    }
     let first: string | null = null;
     for (const f of arr.slice(0, 100)) {
       const p = await api.importBrowserFile(f);
@@ -162,9 +201,7 @@ export default function App() {
       const t = wheelTarget;
       if (!t) return;
       wheelTarget = null;
-      s.saveSettings(t.key === "fsSerif"
-        ? { fsSerif: t.fs, codeFs: t.code }
-        : { fsSans: t.fs, codeFs: t.code });
+      s.saveSettings(t.key === "fsSerif" ? { fsSerif: t.fs, codeFs: t.code } : { fsSans: t.fs, codeFs: t.code });
     }, 250);
   }
 
@@ -192,14 +229,18 @@ export default function App() {
     const steps = Math.trunc(Math.abs(wheelAcc) / 100);
     if (steps === 0) {
       if (wheelTimer) window.clearTimeout(wheelTimer);
-      wheelTimer = window.setTimeout(() => { wheelAcc = 0; }, 300);
+      wheelTimer = window.setTimeout(() => {
+        wheelAcc = 0;
+      }, 300);
       return;
     }
-    const dir = wheelAcc < 0 ? 1 : -1;   // 向上滚 = 放大
+    const dir = wheelAcc < 0 ? 1 : -1; // 向上滚 = 放大
     wheelAcc = 0;
     bumpReaderFont(dir, Math.min(steps, 2));
     if (wheelTimer) window.clearTimeout(wheelTimer);
-    wheelTimer = window.setTimeout(() => { wheelAcc = 0; }, 300);
+    wheelTimer = window.setTimeout(() => {
+      wheelAcc = 0;
+    }, 300);
   }
 
   function onKeyDown(ev: KeyboardEvent) {
@@ -212,10 +253,13 @@ export default function App() {
     // 浏览器重载泄漏闸（bug 2026-11-22）：Ctrl+R / F5 / Ctrl+Shift+R 触发 WebView 整页重载，
     // 阅读现场被当成冷启动。启动侧已有 reload 识别兜底（boot.shouldRestoreOnBoot），
     // 但"刷新"从来不是产品动作——任何焦点下都不许漏给浏览器。
-    if (k === "F5" || (mod && (k === "r" || k === "R"))) { ev.preventDefault(); return; }
+    if (k === "F5" || (mod && (k === "r" || k === "R"))) {
+      ev.preventDefault();
+      return;
+    }
     if (mod && (k === "q" || k === "Q")) {
-      ev.preventDefault();   // 无论焦点在哪都不漏给系统默认（WebView2 里 Ctrl+W 会直接关窗）
-      if (!typing || inEditor) void quitApp(s);   // UI-03：非编辑器输入框中不触发退出确认
+      ev.preventDefault(); // 无论焦点在哪都不漏给系统默认（WebView2 里 Ctrl+W 会直接关窗）
+      if (!typing || inEditor) void quitApp(s); // UI-03：非编辑器输入框中不触发退出确认
       return;
     }
     if (mod && (k === "w" || k === "W")) {
@@ -234,23 +278,35 @@ export default function App() {
     }
     if (typing) {
       if (mod && (k === "s" || k === "S")) {
-        ev.preventDefault();   // 任何焦点下都不漏给浏览器「保存网页」（v2 N7）
+        ev.preventDefault(); // 任何焦点下都不漏给浏览器「保存网页」（v2 N7）
         // v1.1：编辑态与预览态都提交落盘；纯阅读态如实提示
         if (s.mode() === "edit" || s.editorSessionAlive()) void s.save();
         else s.toast(tr("app.toast.readingMode"));
         return;
       }
-      if (mod && (k === "e" || k === "E")) { ev.preventDefault(); s.toggleEdit(); return; }
-      if (mod && (k === "f" || k === "F" || k === "k" || k === "K")) { ev.preventDefault(); ui.setSearchOpen(true); return; }
+      if (mod && (k === "e" || k === "E")) {
+        ev.preventDefault();
+        s.toggleEdit();
+        return;
+      }
+      if (mod && (k === "f" || k === "F" || k === "k" || k === "K")) {
+        ev.preventDefault();
+        ui.setSearchOpen(true);
+        return;
+      }
       if (k !== "Escape") return;
-      if (s.mode() === "edit" && inEditor && !ui.anyOverlayOpen()) { ev.preventDefault(); s.discard(); return; }
+      if (s.mode() === "edit" && inEditor && !ui.anyOverlayOpen()) {
+        ev.preventDefault();
+        s.discard();
+        return;
+      }
       // 其余输入框里的 Esc：落到下面的通用弹层关闭链（关弹层/关设置，不再丢弃编辑内容）
     }
     // 撤销/重做兜底（《Folio-编辑窗撤销/重做功能方案》v1.0）：仅在「非输入焦点」走到这里——
     // 编辑器聚焦时上面的 typing 分支已早退交给 CodeMirror，避免双重撤销；
     // 普通输入框保留系统文本撤销；浮层打开不误改被遮挡的正文。
     if (mod && !ev.altKey && s.mode() === "edit" && !ui.anyOverlayOpen()) {
-      if ((k === "y" || k === "Y") || (ev.shiftKey && (k === "z" || k === "Z"))) {
+      if (k === "y" || k === "Y" || (ev.shiftKey && (k === "z" || k === "Z"))) {
         ev.preventDefault();
         redoDocument(s);
         return;
@@ -266,27 +322,84 @@ export default function App() {
       if (s.focusMode()) s.toggleFocus();
       return;
     }
-    if (mod && (k === "n" || k === "N")) { ev.preventDefault(); void newDoc(s); return; }
-    if (mod && (k === "o" || k === "O")) { ev.preventDefault(); void pickAndOpen(s); return; }
-    if (mod && (k === "f" || k === "F" || k === "k" || k === "K")) { ev.preventDefault(); ui.setSearchOpen(true); return; }
-    if (mod && (k === "e" || k === "E")) { ev.preventDefault(); s.toggleEdit(); return; }
-    if (mod && ev.shiftKey && (k === "s" || k === "S")) { ev.preventDefault(); void s.saveAs(); return; }
-    if (mod && (k === "s" || k === "S")) { ev.preventDefault(); void s.saveSmart(); return; }
-    if (mod && k === "/") { ev.preventDefault(); ui.setKeysOpen(true); return; }
-    if (k === "F3") { ev.preventDefault(); if (ui.hitNavVisible()) ui.stepHit(ev.shiftKey ? -1 : 1); return; }
-    if (k === "Enter" && ui.hitNavVisible()) { ev.preventDefault(); ui.stepHit(ev.shiftKey ? -1 : 1); return; }
-    if (ev.altKey && k === "ArrowLeft") { ev.preventDefault(); void s.back(); return; }
-    if (ev.altKey && k === "ArrowRight") { ev.preventDefault(); void s.forward(); return; }
-    if (ev.altKey && k === "ArrowUp") { ev.preventDefault(); ui.navSection(-1); return; }
-    if (ev.altKey && k === "ArrowDown") { ev.preventDefault(); ui.navSection(1); return; }
-    if (k === "Home") { ev.preventDefault(); ui.navTop(); }
+    if (mod && (k === "n" || k === "N")) {
+      ev.preventDefault();
+      void newDoc(s);
+      return;
+    }
+    if (mod && (k === "o" || k === "O")) {
+      ev.preventDefault();
+      void pickAndOpen(s);
+      return;
+    }
+    if (mod && (k === "f" || k === "F" || k === "k" || k === "K")) {
+      ev.preventDefault();
+      ui.setSearchOpen(true);
+      return;
+    }
+    if (mod && (k === "e" || k === "E")) {
+      ev.preventDefault();
+      s.toggleEdit();
+      return;
+    }
+    if (mod && ev.shiftKey && (k === "s" || k === "S")) {
+      ev.preventDefault();
+      void s.saveAs();
+      return;
+    }
+    if (mod && (k === "s" || k === "S")) {
+      ev.preventDefault();
+      void s.saveSmart();
+      return;
+    }
+    if (mod && k === "/") {
+      ev.preventDefault();
+      ui.setKeysOpen(true);
+      return;
+    }
+    if (k === "F3") {
+      ev.preventDefault();
+      if (ui.hitNavVisible()) ui.stepHit(ev.shiftKey ? -1 : 1);
+      return;
+    }
+    if (k === "Enter" && ui.hitNavVisible()) {
+      ev.preventDefault();
+      ui.stepHit(ev.shiftKey ? -1 : 1);
+      return;
+    }
+    if (ev.altKey && k === "ArrowLeft") {
+      ev.preventDefault();
+      void s.back();
+      return;
+    }
+    if (ev.altKey && k === "ArrowRight") {
+      ev.preventDefault();
+      void s.forward();
+      return;
+    }
+    if (ev.altKey && k === "ArrowUp") {
+      ev.preventDefault();
+      ui.navSection(-1);
+      return;
+    }
+    if (ev.altKey && k === "ArrowDown") {
+      ev.preventDefault();
+      ui.navSection(1);
+      return;
+    }
+    if (k === "Home") {
+      ev.preventDefault();
+      ui.navTop();
+    }
   }
 
   // WebView2 默认右键菜单出厂即开（wry `default_context_menus: true`），阅读窗区没有任何绑定
   // 时浏览器内置菜单就会露出——其中的「刷新」=整页重载，「另存为/打印/检查」更是产品面不该
   // 有的动作（bug 2026-11-22）。侧栏/编辑器自己的菜单在各自节点已 preventDefault，
   // 这里做全窗口兜底；粘贴等需求走应用内菜单与 Ctrl+V，不依赖浏览器菜单。
-  function onContextMenu(e: MouseEvent) { e.preventDefault(); }
+  function onContextMenu(e: MouseEvent) {
+    e.preventDefault();
+  }
 
   function onDocClick(e: MouseEvent) {
     const t = e.target as HTMLElement;
@@ -312,17 +425,28 @@ export default function App() {
           const p = ev.payload as { type: string; paths?: string[] };
           if (p.type === "enter" || p.type === "over") setVeil(true);
           else if (p.type === "leave") setVeil(false);
-          else if (p.type === "drop") { setVeil(false); void handleTauriDrop(p.paths ?? []); }
+          else if (p.type === "drop") {
+            setVeil(false);
+            void handleTauriDrop(p.paths ?? []);
+          }
         });
         disposeDrag = un;
       });
     } else {
       const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
-      const over = (e: DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setVeil(true); } };
-      const leave = (e: DragEvent) => { if (hasFiles(e)) setVeil(false); };
+      const over = (e: DragEvent) => {
+        if (hasFiles(e)) {
+          e.preventDefault();
+          setVeil(true);
+        }
+      };
+      const leave = (e: DragEvent) => {
+        if (hasFiles(e)) setVeil(false);
+      };
       const drop = (e: DragEvent) => {
         if (!hasFiles(e)) return;
-        e.preventDefault(); setVeil(false);
+        e.preventDefault();
+        setVeil(false);
         if (e.dataTransfer?.files.length) void handleBrowserDrop(e.dataTransfer.files);
       };
       window.addEventListener("dragover", over);
@@ -345,9 +469,7 @@ export default function App() {
       if (wheelTarget) {
         const t = wheelTarget;
         wheelTarget = null;
-        s.saveSettings(t.key === "fsSerif"
-          ? { fsSerif: t.fs, codeFs: t.code }
-          : { fsSans: t.fs, codeFs: t.code });
+        s.saveSettings(t.key === "fsSerif" ? { fsSerif: t.fs, codeFs: t.code } : { fsSans: t.fs, codeFs: t.code });
       }
       disposeDrag?.();
     });
@@ -356,22 +478,30 @@ export default function App() {
   return (
     <>
       <Icons />
-      <div class="win" classList={{ "focus": s.focusMode(), "hnv": ui.hitNavVisible(), "menu-up": ui.menuOpen() != null }}>
+      <div class="win" classList={{ focus: s.focusMode(), hnv: ui.hitNavVisible(), "menu-up": ui.menuOpen() != null }}>
         <TitleBar />
         <div class="body" classList={{ "settings-open": ui.settingsOpen() }}>
           <Rail />
           <aside class="side">
             <Show when={s.side() === "outline"}>
-              <div class="side-view"><OutlinePanel /></div>
+              <div class="side-view">
+                <OutlinePanel />
+              </div>
             </Show>
             <Show when={s.side() === "library"}>
-              <div class="side-view"><LibraryPanel /></div>
+              <div class="side-view">
+                <LibraryPanel />
+              </div>
             </Show>
             <Show when={s.side() === "recents"}>
-              <div class="side-view"><RecentsPanel /></div>
+              <div class="side-view">
+                <RecentsPanel />
+              </div>
             </Show>
             <Show when={s.side() === "bookmarks"}>
-              <div class="side-view"><BookmarksPanel /></div>
+              <div class="side-view">
+                <BookmarksPanel />
+              </div>
             </Show>
           </aside>
           {/* 分隔条：拖它改左右两栏宽度（双击回默认、←/→ 微调），宽度落在 settings.sideWidth */}
@@ -381,7 +511,13 @@ export default function App() {
             <CrumbBar />
             <Reader />
             <Show when={s.editorSessionAlive()}>
-              <Suspense fallback={<div style="display:grid;place-items:center;height:100%;opacity:.6;font-size:12px">{tr("app.loadingEditor")}</div>}>
+              <Suspense
+                fallback={
+                  <div style="display:grid;place-items:center;height:100%;opacity:.6;font-size:12px">
+                    {tr("app.loadingEditor")}
+                  </div>
+                }
+              >
                 <EditorPane />
               </Suspense>
             </Show>

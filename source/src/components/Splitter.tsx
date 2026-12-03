@@ -5,9 +5,9 @@
  *  2) 宽度约束全在 lib/layout.ts 的纯函数里（有单测），这里只负责交互；
  *  3) 窗口缩窄时主动重新夹紧并回写，避免 --w-side 停留在一个已经放不下的值上。 */
 import { createEffect, onCleanup, onMount } from "solid-js";
-import { useStore } from "../lib/store";
-import { applySide, clampSide, sideMax, SIDE_DEFAULT, SIDE_MIN, STEP } from "../lib/layout";
 import { t } from "../lib/i18n";
+import { applySide, clampSide, SIDE_DEFAULT, SIDE_MIN, STEP, sideMax } from "../lib/layout";
+import { useStore } from "../lib/store";
 
 export default function Splitter() {
   const s = useStore();
@@ -37,20 +37,24 @@ export default function Splitter() {
     let lastX = start;
     const move = (ev: PointerEvent) => {
       lastX = ev.clientX;
-      if (!moveRaf) moveRaf = requestAnimationFrame(() => {
-        moveRaf = 0;
-        if (dragging) applySide(at(lastX));
-      });
+      if (!moveRaf)
+        moveRaf = requestAnimationFrame(() => {
+          moveRaf = 0;
+          if (dragging) applySide(at(lastX));
+        });
     };
     const up = (ev: PointerEvent) => {
-      if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
+      if (moveRaf) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = 0;
+      }
       detach?.();
       detach = null;
       dragging = false;
       document.querySelector(".win")?.classList.remove("resizing");
       const px = at(ev.clientX);
       applySide(px);
-      persist(px);                       // 松手才写 settings
+      persist(px); // 松手才写 settings
       s.toast(t("layout.splitter.width", { width: px }));
     };
     window.addEventListener("pointermove", move);
@@ -86,13 +90,16 @@ export default function Splitter() {
 
   onMount(() => {
     const onResize = () => {
-      if (dragging) return;              // 拖动中由 pointermove 负责
+      if (dragging) return; // 拖动中由 pointermove 负责
       const px = clampSide(s.settings().sideWidth, innerWidth);
       applySide(px);
-      if (px !== s.settings().sideWidth) persist(px);   // 窗口缩窄后回写越界值
+      if (px !== s.settings().sideWidth) persist(px); // 窗口缩窄后回写越界值
     };
     window.addEventListener("resize", onResize);
-    onCleanup(() => { detach?.(); window.removeEventListener("resize", onResize); });
+    onCleanup(() => {
+      detach?.();
+      window.removeEventListener("resize", onResize);
+    });
   });
 
   const px = () => current();
@@ -108,7 +115,11 @@ export default function Splitter() {
       title={t("layout.splitter.hint")}
       onPointerDown={onDown}
       onKeyDown={onKey}
-      onDblClick={() => { applySide(SIDE_DEFAULT); persist(null); s.toast(t("layout.splitter.reset", { width: SIDE_DEFAULT })); }}
+      onDblClick={() => {
+        applySide(SIDE_DEFAULT);
+        persist(null);
+        s.toast(t("layout.splitter.reset", { width: SIDE_DEFAULT }));
+      }}
     >
       <span class="grip" />
     </div>

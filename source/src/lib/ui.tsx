@@ -1,11 +1,11 @@
 /* 弹层/搜索命中等瞬时 UI 态（不进 store——它们不是产品状态，是视图状态）。
  * 命中高亮与浮动条逻辑集中在这里：Reader 注册正文元素，palette 调用。 */
 import { createSignal } from "solid-js";
+import { type MessageKey, t } from "./i18n";
+import type { ApiError } from "./i18n/types.ts";
 import { escapeHtml } from "./md";
 import type { EditorCmd } from "./mdInsert";
 import type { DocMeta } from "./types";
-import { t, type MessageKey } from "./i18n";
-import type { ApiError } from "./i18n/types.ts";
 
 export const [menuOpen, setMenuOpen] = createSignal<string | null>(null);
 // 设置中心（右侧面板）：取代原 FontPopover 小浮层与挤在一起的 TypeDrawer
@@ -60,31 +60,52 @@ export const [themeSubOpen, setThemeSubOpen] = createSignal(false);
 let pickResolve: ((v: PickVal) => void) | null = null;
 let askResolve: ((v: boolean | string) => void) | null = null;
 export function pick(mode: PickMode): Promise<string[] | null> {
-  if (pickResolve) finishPick(null);   // 同 ask：覆盖前先把前一个按「取消」结算（UI-03）
-  return new Promise((res) => { pickResolve = res as (v: PickVal) => void; setPickReq({ mode }); });
+  if (pickResolve) finishPick(null); // 同 ask：覆盖前先把前一个按「取消」结算（UI-03）
+  return new Promise((res) => {
+    pickResolve = res as (v: PickVal) => void;
+    setPickReq({ mode });
+  });
 }
 /** 新建文档首次保存：对话框确认文件名+目录；resolve {path,name}，取消=null */
 export function runSaveAs(name: string, dir: string | null): Promise<{ path: string; name: string } | null> {
   if (pickResolve) finishPick(null);
-  return new Promise((res) => { pickResolve = res as (v: PickVal) => void; setPickReq({ mode: "save", name, dir }); });
+  return new Promise((res) => {
+    pickResolve = res as (v: PickVal) => void;
+    setPickReq({ mode: "save", name, dir });
+  });
 }
 export function finishPick(vals: PickVal) {
-  const r = pickResolve; pickResolve = null; setPickReq(null); r?.(vals);
+  const r = pickResolve;
+  pickResolve = null;
+  setPickReq(null);
+  r?.(vals);
 }
 /* 新建草稿路径登记（store.save 据此拦截首次保存走保存对话框；不落库、不进树直到保存确认） */
 const draftPaths = new Set<string>();
-export function markDraftPath(p: string) { draftPaths.add(p); }
-export function isDraftPath(p: string) { return draftPaths.has(p); }
-export function clearDraftPath(p: string) { draftPaths.delete(p); }
+export function markDraftPath(p: string) {
+  draftPaths.add(p);
+}
+export function isDraftPath(p: string) {
+  return draftPaths.has(p);
+}
+export function clearDraftPath(p: string) {
+  draftPaths.delete(p);
+}
 export function ask(spec: AskSpec): Promise<boolean | string> {
   // UI-03：同一时刻只允许一个询问框。后来者覆盖前必须先把前一个按「取消」结算，
   // 否则前一个 Promise 永远悬挂，等待它的流程（关页签/退出）会卡死。
   if (askResolve) finishAsk(false);
-  return new Promise((res) => { askResolve = res; setAskReq(spec); });
+  return new Promise((res) => {
+    askResolve = res;
+    setAskReq(spec);
+  });
 }
 /** resolve 值：boolean=两钮形态（true 主操作/false 取消），string=多钮形态的按钮 value */
 export function finishAsk(v: boolean | string) {
-  const r = askResolve; askResolve = null; setAskReq(null); r?.(v);
+  const r = askResolve;
+  askResolve = null;
+  setAskReq(null);
+  r?.(v);
 }
 export const [hitCount, setHitCount] = createSignal(0);
 export const [hitIdx, setHitIdx] = createSignal(0);
@@ -199,14 +220,15 @@ export function fmtErr(e: unknown): string {
     const err = e as ApiError;
     if (err.code === "invalid" && err.reason) {
       const rk = `error.invalid.${err.reason}` as MessageKey;
-      const rm = t(rk);                       // 已知子码（EMPTY/EXISTS/…）有专属文案
+      const rm = t(rk); // 已知子码（EMPTY/EXISTS/…）有专属文案
       return rm === rk ? t("error.invalid") : rm;
     }
     const ck = `error.${err.code}` as MessageKey;
     let cm = t(ck);
     if (cm === ck) {
-      if (typeof console !== "undefined") console.warn("[fmtErr] unknown error code:", err.code, err.reason ?? "", err.detail ?? "");
-      cm = t("error.unknown");   // 未知码：目录里没有这个 key → 通用兜底（detail 只进日志）
+      if (typeof console !== "undefined")
+        console.warn("[fmtErr] unknown error code:", err.code, err.reason ?? "", err.detail ?? "");
+      cm = t("error.unknown"); // 未知码：目录里没有这个 key → 通用兜底（detail 只进日志）
     }
     if (err.code === "not_found" && err.path) {
       const name = baseName(err.path);
@@ -220,7 +242,7 @@ export function fmtErr(e: unknown): string {
     const name = baseName(nf[1] || "");
     return name ? t("error.not_found.path", { name }) : t("error.not_found");
   }
-  const ia = /invalid argument: ([A-Z_]+)/.exec(s);   // 旧 Rust Invalid 串 → 子码文案（兼容分支）
+  const ia = /invalid argument: ([A-Z_]+)/.exec(s); // 旧 Rust Invalid 串 → 子码文案（兼容分支）
   if (ia) {
     const rk = `error.invalid.${ia[1]}` as MessageKey;
     const rm = t(rk);
@@ -232,7 +254,9 @@ export function fmtErr(e: unknown): string {
   return s.length > 80 ? s.slice(0, 80) + "…" : s;
 }
 
-export function getArticleHtml(): string { return articleEl ? articleEl.innerHTML : ""; }
+export function getArticleHtml(): string {
+  return articleEl ? articleEl.innerHTML : "";
+}
 
 let articleEl: HTMLElement | null = null;
 let marks: HTMLElement[] = [];
@@ -244,6 +268,9 @@ export function registerArticle(el: HTMLElement | null) {
 
 /* ── 导出 PDF（FR-13.2）：在途互斥标记（同时驱动中央浮层）与打印前的正文就绪检查 ── */
 export const [exportBusy, setExportBusy] = createSignal(false);
+/** 自动更新：发现的版本号与手动检查忙碌态（关于页读取） */
+export const [updateAvailable, setUpdateAvailable] = createSignal<string | null>(null);
+export const [updateBusy, setUpdateBusy] = createSignal(false);
 
 /* ── 打开文件夹扫描进行中浮层（需求方 2026-11-18 样例定稿「仅顶部小卡」）──
  * 值为正在扫描的目录路径；null=不在扫描。扫描走 Rust 后台线程，期间仅顶部小卡反馈，侧栏不动。 */
@@ -259,12 +286,11 @@ export function articlePendingFigures(): boolean {
 export function primeArticleImages(timeoutMs = 3000): Promise<void> {
   if (!articleEl) return Promise.resolve();
   const imgs = [...articleEl.querySelectorAll<HTMLImageElement>("img")];
-  imgs.forEach((i) => { if (i.loading === "lazy") i.loading = "eager"; });
+  imgs.forEach((i) => {
+    if (i.loading === "lazy") i.loading = "eager";
+  });
   const waits = imgs.map((i) => (i.decode ? i.decode().catch(() => undefined) : Promise.resolve()));
-  return Promise.race([
-    Promise.all(waits).then(() => undefined),
-    new Promise<void>((r) => setTimeout(r, timeoutMs)),
-  ]);
+  return Promise.race([Promise.all(waits).then(() => undefined), new Promise<void>((r) => setTimeout(r, timeoutMs))]);
 }
 
 /** 阅读窗底色 → `#RRGGBB`（导出 PDF 传给 Rust 当页边距衬底色；取不到按白纸）。 */
@@ -300,23 +326,67 @@ export function waitArticleStable(sampleMs = 350, need = 3, maxMs = 15000): Prom
 /* UI-01：设置窗/菜单/右键菜单也是「上层」——编辑态按 Esc 时只要有任何弹层压在上面，
  * 就绝不能走丢弃未保存内容的路径（此前漏了 settingsOpen 导致「按 Esc 想关设置，内容没了」） */
 export function anyOverlayOpen() {
-  return searchOpen() || keysOpen() || aboutOpen() || propsOpen() || imgSrc() != null
-    || pickReq() != null || askReq() != null || settingsOpen() || menuOpen() != null || ctxMenu() != null;
+  return (
+    searchOpen() ||
+    keysOpen() ||
+    aboutOpen() ||
+    propsOpen() ||
+    imgSrc() != null ||
+    pickReq() != null ||
+    askReq() != null ||
+    settingsOpen() ||
+    menuOpen() != null ||
+    ctxMenu() != null
+  );
 }
 
 export function closeTopOverlay(): boolean {
-  if (menuOpen()) { setMenuOpen(null); return true; }
-  if (ctxMenu()) { setCtxMenu(null); return true; }   // UI-07：Esc 收起右键菜单
-  if (settingsOpen()) { setSettingsOpen(false); return true; }
+  if (menuOpen()) {
+    setMenuOpen(null);
+    return true;
+  }
+  if (ctxMenu()) {
+    setCtxMenu(null);
+    return true;
+  } // UI-07：Esc 收起右键菜单
+  if (settingsOpen()) {
+    setSettingsOpen(false);
+    return true;
+  }
   // 询问框（Esc=取消，零副作用）→ 选择对话框（§11 裁决链 v1.1）
-  if (askReq()) { finishAsk(false); return true; }
-  if (pickReq()) { finishPick(null); return true; }
-  if (searchOpen()) { setSearchOpen(false); clearHits(); return true; }
-  if (propsOpen()) { setPropsOpen(false); return true; }
-  if (keysOpen()) { setKeysOpen(false); return true; }
-  if (aboutOpen()) { setAboutOpen(false); return true; }
-  if (imgSrc()) { setImgSrc(null); return true; }
-  if (hitNavVisible()) { clearHits(); return true; }
+  if (askReq()) {
+    finishAsk(false);
+    return true;
+  }
+  if (pickReq()) {
+    finishPick(null);
+    return true;
+  }
+  if (searchOpen()) {
+    setSearchOpen(false);
+    clearHits();
+    return true;
+  }
+  if (propsOpen()) {
+    setPropsOpen(false);
+    return true;
+  }
+  if (keysOpen()) {
+    setKeysOpen(false);
+    return true;
+  }
+  if (aboutOpen()) {
+    setAboutOpen(false);
+    return true;
+  }
+  if (imgSrc()) {
+    setImgSrc(null);
+    return true;
+  }
+  if (hitNavVisible()) {
+    clearHits();
+    return true;
+  }
   return false;
 }
 
@@ -336,8 +406,10 @@ export function highlightAll(q: string) {
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
   for (const n of nodes) {
-    const data = n.data, dl = data.toLowerCase();
-    let idx = dl.indexOf(query), pos = 0;
+    const data = n.data,
+      dl = data.toLowerCase();
+    let idx = dl.indexOf(query),
+      pos = 0;
     const frag = document.createDocumentFragment();
     while (idx >= 0) {
       if (idx > pos) frag.appendChild(document.createTextNode(data.slice(pos, idx)));
@@ -376,8 +448,12 @@ let sectionNav: { dir: (d: number) => void; toTop: () => void } | null = null;
 export function registerSectionNav(h: { dir: (d: number) => void; toTop: () => void } | null) {
   sectionNav = h;
 }
-export function navSection(d: number) { sectionNav?.dir(d); }
-export function navTop() { sectionNav?.toTop(); }
+export function navSection(d: number) {
+  sectionNav?.dir(d);
+}
+export function navTop() {
+  sectionNav?.toTop();
+}
 
 /* ── 阅读 ⇄ 编辑 滚动同步桥（v1.2：一把尺=小数源码行号 lineFloat；方案 §4.1(c)） ── */
 export interface ViewBridge {
@@ -421,15 +497,21 @@ export interface EditorBridge {
 }
 let viewBridge: ViewBridge | null = null;
 let editorBridge: EditorBridge | null = null;
-export function registerViewBridge(b: ViewBridge | null) { viewBridge = b; }
-export function getViewBridge() { return viewBridge; }
+export function registerViewBridge(b: ViewBridge | null) {
+  viewBridge = b;
+}
+export function getViewBridge() {
+  return viewBridge;
+}
 export function registerEditorBridge(b: EditorBridge | null) {
   editorBridge = b;
   // 撤销/重做可用性（方案 v1.0）：桥卸载（保存/放弃/切页签）即复位就绪与深度
   setEditorHistoryReady(!!b);
   if (!b) setEditorHistoryDepth(0, 0);
 }
-export function getEditorBridge() { return editorBridge; }
+export function getEditorBridge() {
+  return editorBridge;
+}
 
 /** 编辑器历史深度（瞬时视图状态，不进 store）：菜单「撤销/重做」的可用性来源 */
 export const [editorUndoDepth, setEditorUndoDepth] = createSignal(0);
@@ -441,8 +523,12 @@ export function setEditorHistoryDepth(undo: number, redo: number) {
   setEditorUndoDepth(undo);
   setEditorRedoDepth(redo);
 }
-export function editorCanUndo() { return editorHistoryEditable() && editorHistoryReady() && editorUndoDepth() > 0; }
-export function editorCanRedo() { return editorHistoryEditable() && editorHistoryReady() && editorRedoDepth() > 0; }
+export function editorCanUndo() {
+  return editorHistoryEditable() && editorHistoryReady() && editorUndoDepth() > 0;
+}
+export function editorCanRedo() {
+  return editorHistoryEditable() && editorHistoryReady() && editorRedoDepth() > 0;
+}
 
 /* 外部修改提示（2026-11-27 方案）：notify 事件 → 顶部操作卡；冲突弹窗由 store 决定。
  * 只放瞬时视图状态：文件名/stamp 来自事件与当前文档，脏标记由 store 现算。 */
@@ -457,18 +543,30 @@ export const [fileChange, setFileChange] = createSignal<FileChangeNotice | null>
 export const [fileConflict, setFileConflict] = createSignal(false);
 /** 进入编辑时暂存的"从阅读侧带来的行号"，EditorPane 挂载后消费 */
 let pendingEditorJump: number | null = null;
-export function setPendingEditorJump(line: number | null) { pendingEditorJump = line; }
+export function setPendingEditorJump(line: number | null) {
+  pendingEditorJump = line;
+}
 /** 编辑器挂载/跳转完成后的基线行（2026-11-24）：用来判断「用户是否在编辑里滚动过」。
  *  阅读⇄编辑未动时按像素还原阅读位置，避免 line↔px 往返的累计漂移。 */
 let editorBaselineLine: number | null = null;
-export function setEditorBaseline(line: number | null) { editorBaselineLine = line; }
-export function getEditorBaseline(): number | null { return editorBaselineLine; }
+export function setEditorBaseline(line: number | null) {
+  editorBaselineLine = line;
+}
+export function getEditorBaseline(): number | null {
+  return editorBaselineLine;
+}
 /** 编辑器是否被用户滚动过（程序跳转/挂载不算）：false 时切回阅读按像素原地还原 */
 let editorTouched = false;
-export function setEditorTouched(v: boolean) { editorTouched = v; }
-export function getEditorTouched(): boolean { return editorTouched; }
+export function setEditorTouched(v: boolean) {
+  editorTouched = v;
+}
+export function getEditorTouched(): boolean {
+  return editorTouched;
+}
 export function takePendingEditorJump(): number | null {
-  const v = pendingEditorJump; pendingEditorJump = null; return v;
+  const v = pendingEditorJump;
+  pendingEditorJump = null;
+  return v;
 }
 /** 阅读窗就地编辑的"光标落点行"（0 起）：视口照常按阅读顶行同步，挂载后把光标补到该行行首。
  *  off = 目标行在阅读视口内的像素偏移（顶部到行顶）：编辑器把该行摆到同一窗口高度（等高对齐）。 */
@@ -477,7 +575,9 @@ export function setPendingEditorCursor(line: number | null, off: number | null =
   pendingEditorCursor = line == null ? null : { line, off };
 }
 export function takePendingEditorCursor(): { line: number; off: number | null } | null {
-  const v = pendingEditorCursor; pendingEditorCursor = null; return v;
+  const v = pendingEditorCursor;
+  pendingEditorCursor = null;
+  return v;
 }
 
 /* 逐块锚点补偿与排版落定标记在 lib/nav.ts（渲染模块只依赖 nav，不经 ui.tsx——ui 含 solid 信号，
@@ -486,11 +586,11 @@ export function takePendingEditorCursor(): { line: number; off: number | null } 
 /** 导出清洗（方案 §4.5）：块锚/预估高度是阅读窗内部坐标，导出文件一律剥除。
  *  md.ts 产出的 min-height 恰为占位预估串，按同形状剥；data-sec/data-task 保留（PDF 书签/回写依赖）。 */
 export function cleanExportHtml(html: string): string {
-  return html
-    .replace(/ data-line-start="-?\d+" data-line-end="-?\d+"/g, "")
-    .replace(/ style="min-height:\d+px"/g, "");   // 仅 f-block 占位预估用此形状（md.ts 单点产出）
+  return html.replace(/ data-line-start="-?\d+" data-line-end="-?\d+"/g, "").replace(/ style="min-height:\d+px"/g, ""); // 仅 f-block 占位预估用此形状（md.ts 单点产出）
 }
-export function currentQuery() { return pendingQuery; }
+export function currentQuery() {
+  return pendingQuery;
+}
 
 export function showHitNav(startIdx: number) {
   setHitIdx(Math.max(0, Math.min(startIdx, Math.max(0, marks.length - 1))));
@@ -520,7 +620,10 @@ export function firstMarkOfSection(secAnchor: number | null, secText: string | n
 function focusMark(i: number) {
   marks.forEach((m) => m.classList.remove("cur"));
   const m = marks[i];
-  if (m) { m.classList.add("cur"); m.scrollIntoView({ behavior: "smooth", block: "center" }); }
+  if (m) {
+    m.classList.add("cur");
+    m.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 }
 
 export function stepHit(d: number) {
@@ -542,7 +645,9 @@ export function clearHits() {
   setHitNavVisible(false);
 }
 
-export function escapeAttr(s: string) { return escapeHtml(s); }
+export function escapeAttr(s: string) {
+  return escapeHtml(s);
+}
 
 /* ── 阅读标注书签（方案 2026-11-30）：Reader 解析后的视图供侧栏展示；侧栏点击经桥回跳 ── */
 export interface AnnoItem {

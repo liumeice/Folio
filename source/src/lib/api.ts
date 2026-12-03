@@ -1,16 +1,29 @@
 /* API 层：Tauri 存在时全部 invoke；纯浏览器打开（vite dev / file://）自动回退到
  * localStorage + 内置示例，保证 UI 可在无 Rust 工具链的环境开发验证。
  * 回退层不是产品特性 —— 正式版一切以 Rust 为准。 */
-import type {
-  BookmarkFile, DirListing, DocFull, DocMeta, FormatOptions, FormatResult, OpenRequest, Position,
-  RecentDoc, RecentReport, ScanReport, SearchHit, SearchQuery, Settings,
-} from "./types";
-import type { ApiError, Locale } from "./i18n/types.ts";
-import type { MessageKey } from "./i18n/index.ts";
-import { t, locale } from "./i18n/index.ts";
+
 import { DEFAULT_SETTINGS } from "./defaults";
-import { RANGE, clampNum } from "./typography";
+import type { MessageKey } from "./i18n/index.ts";
+import { locale, t } from "./i18n/index.ts";
+import type { ApiError, Locale } from "./i18n/types.ts";
 import { flipTaskInSrc, headingsOfSrc } from "./md";
+import type {
+  BookmarkFile,
+  DirListing,
+  DocFull,
+  DocMeta,
+  FormatOptions,
+  FormatResult,
+  OpenRequest,
+  Position,
+  RecentDoc,
+  RecentReport,
+  ScanReport,
+  SearchHit,
+  SearchQuery,
+  Settings,
+} from "./types";
+import { clampNum, type RANGE } from "./typography";
 import { countWords } from "./wordcount";
 
 /** 目录列举：应用内选择对话框的数据源（§8.6）。浏览器回退层没有磁盘树——
@@ -112,7 +125,10 @@ async function getConvert(): Promise<(p: string) => string> {
   const { convertFileSrc } = await import("@tauri-apps/api/core");
   return (p: string) => {
     let u = assetUrlCache.get(p);
-    if (!u) { u = convertFileSrc(p); assetUrlCache.set(p, u); }
+    if (!u) {
+      u = convertFileSrc(p);
+      assetUrlCache.set(p, u);
+    }
     return u;
   };
 }
@@ -123,7 +139,8 @@ async function toAssetSrc(localPath: string): Promise<string> {
 }
 /** 批量解析本地图片 URL（性能 P1-7 + P2-3）：单 IPC 返回 (绝对路径,宽,高)｜null，宽 0 = 尺寸未知 */
 async function apiResolveImages(
-  docPath: string, urls: string[],
+  docPath: string,
+  urls: string[],
 ): Promise<(readonly [string, number, number] | null)[]> {
   if (!isTauri || !urls.length) return urls.map(() => null);
   return invoke<(readonly [string, number, number] | null)[]>("resolve_images", { docPath, urls });
@@ -148,7 +165,8 @@ async function saveFileAs(defaultName: string, content: string): Promise<string 
   }
   const url = URL.createObjectURL(new Blob([content], { type: "text/html" }));
   const a = document.createElement("a");
-  a.href = url; a.download = defaultName;
+  a.href = url;
+  a.download = defaultName;
   a.click();
   URL.revokeObjectURL(url);
   return "downloaded";
@@ -171,9 +189,11 @@ async function apiPickSavePath(defaultName: string, kind: "pdf" | "html" = "pdf"
  * file=本地磁盘绝对路径（hydrate 留痕 data-folio-local），url=http(s) 直连下载（绕开
  * webview CSP——connect-src 只放行 IPC，前端 fetch 远程图必被拦；下载在 Rust reqwest 侧）。
  * name=null 表示该图落盘失败（前端保留原始 src 兜底展示）。浏览器回退层无磁盘目录概念，返回空表。 */
-export interface ImageRef { source: string; kind: "file" | "url" }
-async function apiExportImages(htmlPath: string, items: ImageRef[]):
-  Promise<Record<string, string | null>> {
+export interface ImageRef {
+  source: string;
+  kind: "file" | "url";
+}
+async function apiExportImages(htmlPath: string, items: ImageRef[]): Promise<Record<string, string | null>> {
   if (!isTauri || !items.length) return {};
   const rows = await invoke<{ source: string; name: string | null }[]>("export_images", { htmlPath, items });
   return Object.fromEntries(rows.map((r) => [r.source, r.name]));
@@ -182,7 +202,10 @@ async function apiExportImages(htmlPath: string, items: ImageRef[]):
  *  （generateDocumentOutline）；`bgColor`=#RRGGBB=阅读窗底色——导出期间临时成为 WebView2 页面
  *  衬底（页边距环带只认衬底，CSS 管不到，2026-11-17 二分实测）。浏览器回退层用 window.print() 近似。 */
 async function apiExportPdf(path: string, bgColor: string): Promise<void> {
-  if (isTauri) { await invoke("export_pdf", { path, bgColor }); return; }
+  if (isTauri) {
+    await invoke("export_pdf", { path, bgColor });
+    return;
+  }
   window.print();
 }
 
@@ -218,9 +241,16 @@ let lastBuiltinSync: Locale | null = null;
 async function apiSyncBuiltinDocs(loc: Locale, force = false): Promise<number> {
   if (!force && lastBuiltinSync === loc) return 0;
   lastBuiltinSync = loc;
-  if (!isTauri) { mock.docs(); return 0; }   // 浏览器回退：docs() 已按 locale 对调演示副本，无登记表可刷
-  try { return await invoke<number>("sync_builtin_docs", { locale: loc }); }
-  catch (e) { lastBuiltinSync = null; throw e; }   // 失败复位，允许语言切换或下次启动重试
+  if (!isTauri) {
+    mock.docs();
+    return 0;
+  } // 浏览器回退：docs() 已按 locale 对调演示副本，无登记表可刷
+  try {
+    return await invoke<number>("sync_builtin_docs", { locale: loc });
+  } catch (e) {
+    lastBuiltinSync = null;
+    throw e;
+  } // 失败复位，允许语言切换或下次启动重试
 }
 /* 导入/导出配置：把整份 Settings 序列化为 settings.json 落盘 / 从盘读回。
  * 导出用 save 对话框定路径 + write_file；导入用 open 对话框定路径 + read_file。
@@ -239,16 +269,14 @@ async function apiExportSettings(settings: Settings): Promise<string | null> {
   }
   const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
   const a = document.createElement("a");
-  a.href = url; a.download = "folio-settings.json";
+  a.href = url;
+  a.download = "folio-settings.json";
   a.click();
   URL.revokeObjectURL(url);
   return "folio-settings.json";
 }
 /* 导入配置三态化（UI-12）：取消 / 无效文件 / 成功 不再共用一个提示。 */
-export type ImportResult =
-  | { kind: "ok"; settings: Settings }
-  | { kind: "cancel" }
-  | { kind: "invalid"; why: string };
+export type ImportResult = { kind: "ok"; settings: Settings } | { kind: "cancel" } | { kind: "invalid"; why: string };
 
 /* CON-06：导入的 JSON 是外部输入，必须过校验才能进 Settings——
  * 枚举白名单、数值按 RANGE 夹紧、布尔强类型、未知字段忽略、scanLimit 限定整数区间。
@@ -266,7 +294,8 @@ function sanitizeSettings(raw: unknown): Settings | null {
     typeof v === "number" && Number.isFinite(v) ? Math.max(1, Math.min(Math.floor(v), 1_000_000)) : null;
   return {
     theme: en(o.theme, ["dark", "light", "sepia"] as const, D.theme),
-    accent: typeof o.accent === "string" && (o.accent === "" || /^#[0-9a-fA-F]{6}$/.test(o.accent)) ? o.accent : D.accent,
+    accent:
+      typeof o.accent === "string" && (o.accent === "" || /^#[0-9a-fA-F]{6}$/.test(o.accent)) ? o.accent : D.accent,
     serif: typeof o.serif === "boolean" ? o.serif : D.serif,
     fsSerif: num(o.fsSerif, "fsSerif", D.fsSerif),
     fsSans: num(o.fsSans, "fsSans", D.fsSans),
@@ -274,8 +303,10 @@ function sanitizeSettings(raw: unknown): Settings | null {
     lh: num(o.lh, "lh", D.lh),
     libraryRoot: typeof o.libraryRoot === "string" ? o.libraryRoot : null,
     scanLimit: posInt(o.scanLimit),
-    sideWidth: typeof o.sideWidth === "number" && Number.isFinite(o.sideWidth)
-      ? Math.round(clampNum("sideWidth", o.sideWidth)) : null,
+    sideWidth:
+      typeof o.sideWidth === "number" && Number.isFinite(o.sideWidth)
+        ? Math.round(clampNum("sideWidth", o.sideWidth))
+        : null,
     letterSpacing: num(o.letterSpacing, "letterSpacing", D.letterSpacing),
     paraSpacing: num(o.paraSpacing, "paraSpacing", D.paraSpacing),
     align: en(o.align, ["left", "justify"] as const, D.align),
@@ -295,13 +326,24 @@ async function apiImportSettings(): Promise<ImportResult> {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
     if (typeof path !== "string") return { kind: "cancel" };
-    try { text = await invoke<string>("read_file", { path }); }
-    catch (e) { return { kind: "invalid", why: t("api.readFailed") + String(e) }; }
+    try {
+      text = await invoke<string>("read_file", { path });
+    } catch (e) {
+      return { kind: "invalid", why: t("api.readFailed") + String(e) };
+    }
   } else {
     text = await new Promise<string | null>((res) => {
       const el = document.createElement("input");
-      el.type = "file"; el.accept = ".json,application/json";
-      el.onchange = () => { const f = el.files?.[0]; if (!f) return res(null); f.text().then((t) => res(t), () => res(null)); };
+      el.type = "file";
+      el.accept = ".json,application/json";
+      el.onchange = () => {
+        const f = el.files?.[0];
+        if (!f) return res(null);
+        f.text().then(
+          (t) => res(t),
+          () => res(null),
+        );
+      };
       el.oncancel = () => res(null);
       el.click();
     });
@@ -432,7 +474,9 @@ async function apiDbInfo(): Promise<DbInfo> {
       if (k.startsWith(LS_KEY) || keys.includes(k)) n += (localStorage.getItem(k)?.length ?? 0) * 2;
     }
     docs = (JSON.parse(localStorage.getItem(LS_KEY) || "[]") as unknown[]).length;
-  } catch { /* 隐私模式：按 0 计 */ }
+  } catch {
+    /* 隐私模式：按 0 计 */
+  }
   return { path: "localStorage://folio-browser-mock", size: n, docs };
 }
 
@@ -447,7 +491,9 @@ async function apiResetDatabase(): Promise<number> {
     for (const k of Object.keys(localStorage)) {
       if (k.startsWith(LS_KEY) || k === "folio:localePref" || k === "folio:localeResolved") localStorage.removeItem(k);
     }
-  } catch { /* 隐私模式：忽略 */ }
+  } catch {
+    /* 隐私模式：忽略 */
+  }
   return n;
 }
 
@@ -455,31 +501,41 @@ async function apiNewDocDraft(): Promise<string> {
   // 默认名与正文标题按当前 UI 语言生成（设计 §4.6.7；写入后不回改）
   const base = t("file.untitled");
   if (isTauri) return invoke<string>("new_doc_draft", { base });
-  let i = 0, name = `${base}.md`;
-  while (mock.docs().some((d) => d.fileName === name)) { i++; name = `${base} ${i}.md`; }
+  let i = 0,
+    name = `${base}.md`;
+  while (mock.docs().some((d) => d.fileName === name)) {
+    i++;
+    name = `${base} ${i}.md`;
+  }
   mock.put("browser://drafts/" + name, name, `# ${base}\n\n`);
   return "browser://drafts/" + name;
 }
 /** 清理草稿临时文件（后端校验必须在 appdata/drafts 下；浏览器回退层顺手移出 mock） */
 async function apiDeleteScratch(path: string): Promise<void> {
-  if (isTauri) { await invoke("delete_scratch", { path }); return; }
+  if (isTauri) {
+    await invoke("delete_scratch", { path });
+    return;
+  }
   mock.persist(mock.docs().filter((d) => d.path !== path));
 }
 /** 通用写文本（保存对话框确认后落盘；FR-13.1 同款 write_file）。
  *  encoding 缺省 utf-8；另存为 GBK 文档时必须回传来源编码，否则新文件被静默转码毁掉原码页。 */
 async function apiWriteFile(path: string, content: string, encoding?: string): Promise<void> {
-  if (isTauri) { await invoke("write_file", { path, content, encoding }); return; }
+  if (isTauri) {
+    await invoke("write_file", { path, content, encoding });
+    return;
+  }
   mock.put(path, path.split(/[\\/]/).pop() || path, content);
 }
 
+import guideEnMd from "../assets/guide.en-US.md?raw";
+import guideZhMd from "../assets/guide.zh-CN.md?raw";
+import rustMd from "../assets/rust-notes.md?raw";
+import welcomeEnMd from "../assets/welcome.en-US.md?raw";
 /* ── 浏览器 mock ── */
 /* i18n P5：内置演示文档中英双份（与 Rust 模板同源），mock 按当前 locale 选择。
  * rust-notes 是纯 mock 演示文档（正式版不内置），英文版只写在这里，不落 assets。 */
 import welcomeZhMd from "../assets/welcome.zh-CN.md?raw";
-import welcomeEnMd from "../assets/welcome.en-US.md?raw";
-import guideZhMd from "../assets/guide.zh-CN.md?raw";
-import guideEnMd from "../assets/guide.en-US.md?raw";
-import rustMd from "../assets/rust-notes.md?raw";
 
 /* mock 演示文件名（check-i18n 允许集：api mock 草稿名/正文）——只留这一处字面量，其余引用常量 */
 const RUST_MOCK_NAME_ZH = "Rust 学习笔记.md"; /* i18n-allow: mock 演示文件名 */
@@ -559,7 +615,7 @@ function toFull(d: MockDoc): DocFull {
     },
     src: d.src,
     outline: headingsOf(d.src),
-    encoding: "utf-8",   // 浏览器回退层无编码检测：一律 utf-8
+    encoding: "utf-8", // 浏览器回退层无编码检测：一律 utf-8
   };
 }
 
@@ -569,10 +625,18 @@ const LS_ROOTS = LS_KEY + ":roots";
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
 function recentsMap(): Record<number, number> {
-  try { return JSON.parse(localStorage.getItem(LS_RECENTS) || "{}"); } catch { return {}; }
+  try {
+    return JSON.parse(localStorage.getItem(LS_RECENTS) || "{}");
+  } catch {
+    return {};
+  }
 }
 function persistRecents(m: Record<number, number>) {
-  try { localStorage.setItem(LS_RECENTS, JSON.stringify(m)); } catch { /* 配额满：历史不落盘 */ }
+  try {
+    localStorage.setItem(LS_RECENTS, JSON.stringify(m));
+  } catch {
+    /* 配额满：历史不落盘 */
+  }
 }
 
 /** 目录归属判定：与 folio-db::schema::path_under 同口径（小写 + 统一分隔符 + 分隔符边界） */
@@ -589,7 +653,9 @@ function mockMembership(d: MockDoc): boolean {
   try {
     const roots: string[] = JSON.parse(localStorage.getItem(LS_ROOTS) || "[]");
     if (roots.some((r) => underRoot(d.path, r))) return true;
-  } catch { /* 无根 */ }
+  } catch {
+    /* 无根 */
+  }
   return d.path.startsWith("demo/");
 }
 
@@ -599,10 +665,13 @@ function swapBuiltinMockDocs(docs: MockDoc[]): boolean {
   const en = locale() === "en-US";
   let changed = false;
   for (const d of docs) {
-    const pair =
-      d.path.endsWith("welcome.md") ? [welcomeZhMd, welcomeEnMd] as const :
-      d.path.endsWith("guide.md") ? [guideZhMd, guideEnMd] as const :
-      d.path.endsWith("rust-notes.md") ? [rustMd, rustEnMd] as const : null;
+    const pair = d.path.endsWith("welcome.md")
+      ? ([welcomeZhMd, welcomeEnMd] as const)
+      : d.path.endsWith("guide.md")
+        ? ([guideZhMd, guideEnMd] as const)
+        : d.path.endsWith("rust-notes.md")
+          ? ([rustMd, rustEnMd] as const)
+          : null;
     if (!pair) continue;
     const target = en ? pair[1] : pair[0];
     if (d.src !== target && (d.src === pair[0] || d.src === pair[1])) {
@@ -624,15 +693,33 @@ const mock = {
     }
     const en = locale() === "en-US";
     if (!docs.some((d) => d.path.endsWith("welcome.md"))) {
-      docs.unshift({ id: 3, path: "demo/welcome.md", fileName: "welcome.md", src: en ? welcomeEnMd : welcomeZhMd, mtime: Date.now() / 1000 - 60 });
+      docs.unshift({
+        id: 3,
+        path: "demo/welcome.md",
+        fileName: "welcome.md",
+        src: en ? welcomeEnMd : welcomeZhMd,
+        mtime: Date.now() / 1000 - 60,
+      });
     }
     if (!docs.some((d) => d.path.endsWith("guide.md"))) {
-      docs.unshift({ id: 1, path: "demo/guide.md", fileName: "guide.md", src: en ? guideEnMd : guideZhMd, mtime: Date.now() / 1000 });
+      docs.unshift({
+        id: 1,
+        path: "demo/guide.md",
+        fileName: "guide.md",
+        src: en ? guideEnMd : guideZhMd,
+        mtime: Date.now() / 1000,
+      });
     }
     if (!docs.some((d) => d.path.endsWith("rust-notes.md"))) {
-      docs.push({ id: 2, path: "demo/rust-notes.md", fileName: rustMockName(en), src: en ? rustEnMd : rustMd, mtime: Date.now() / 1000 - 86400 });
+      docs.push({
+        id: 2,
+        path: "demo/rust-notes.md",
+        fileName: rustMockName(en),
+        src: en ? rustEnMd : rustMd,
+        mtime: Date.now() / 1000 - 86400,
+      });
     }
-    if (swapBuiltinMockDocs(docs)) this.persist(docs);   // 语言切换后的未修改副本对调（仅演示层）
+    if (swapBuiltinMockDocs(docs)) this.persist(docs); // 语言切换后的未修改副本对调（仅演示层）
     return docs;
   },
   persist(docs: MockDoc[]) {
@@ -643,7 +730,10 @@ const mock = {
     }
   },
   async listDocs(): Promise<DocMeta[]> {
-    return this.docs().map(toFull).map((f) => f.meta).sort((a, b) => b.mtime - a.mtime);
+    return this.docs()
+      .map(toFull)
+      .map((f) => f.meta)
+      .sort((a, b) => b.mtime - a.mtime);
   },
   async openPath(p: string): Promise<DocFull> {
     const d = this.docs().find((x) => x.path === p);
@@ -697,7 +787,8 @@ const mock = {
     if (cut <= 0) throw { code: "invalid", reason: "NO_DIR", detail: "mock: no parent dir" } satisfies ApiError;
     const newDir = oldDir.slice(0, cut + 1) + newName.trim();
     const swap = (s: string): string | null => {
-      const sl = s.toLowerCase(), od = oldDir.toLowerCase();
+      const sl = s.toLowerCase(),
+        od = oldDir.toLowerCase();
       if (sl === od) return newDir + s.slice(od.length);
       if (sl.startsWith(od) && (s[od.length] === "/" || s[od.length] === "\\")) return newDir + s.slice(od.length);
       return null;
@@ -714,7 +805,9 @@ const mock = {
     try {
       const rs = this.listRoots().map((r) => swap(r) ?? r);
       localStorage.setItem(LS_ROOTS, JSON.stringify(rs));
-    } catch { /* 配额 */ }
+    } catch {
+      /* 配额 */
+    }
     return newDir;
   },
   async toggleTask(p: string, nth: number): Promise<DocFull> {
@@ -732,24 +825,42 @@ const mock = {
   async scan(root: string): Promise<ScanReport> {
     const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "");
     const prev = this.listRoots().find((r) => norm(r) !== norm(root)) ?? null;
-    try { localStorage.setItem(LS_ROOTS, JSON.stringify([root])); } catch { /* ignore */ }
+    try {
+      localStorage.setItem(LS_ROOTS, JSON.stringify([root]));
+    } catch {
+      /* ignore */
+    }
     const docs = this.docs();
     let prevDemoted = 0;
     for (const d of docs) {
       // 只回收"用户显式改过入库、又不在新根之下"的条目；演示条目按推导继续留在库里
-      if (d.inLibrary === true && !underRoot(d.path, root)) { d.inLibrary = false; prevDemoted++; }
+      if (d.inLibrary === true && !underRoot(d.path, root)) {
+        d.inLibrary = false;
+        prevDemoted++;
+      }
     }
     this.persist(docs);
     const all = this.docs();
     return {
-      root, total: all.length, inserted: 0, updated: all.length, removed: 0, skipped: 0,
-      unchanged: 0, prevRoot: prev, prevDemoted, truncated: 0,
+      root,
+      total: all.length,
+      inserted: 0,
+      updated: all.length,
+      removed: 0,
+      skipped: 0,
+      unchanged: 0,
+      prevRoot: prev,
+      prevDemoted,
+      truncated: 0,
     };
   },
   setPinned(id: number, on: boolean) {
     const docs = this.docs();
     const d = docs.find((x) => x.id === id);
-    if (d) { d.pinned = on; this.persist(docs); }
+    if (d) {
+      d.pinned = on;
+      this.persist(docs);
+    }
   },
   /** 记一次打开：只刷新时间，不产生第二条历史（同 Rust 规则） */
   recordRecent(id: number) {
@@ -794,11 +905,19 @@ const mock = {
     return { cleared, pruned };
   },
   listRoots(): string[] {
-    try { return JSON.parse(localStorage.getItem(LS_ROOTS) || "[]"); } catch { return []; }
+    try {
+      return JSON.parse(localStorage.getItem(LS_ROOTS) || "[]");
+    } catch {
+      return [];
+    }
   },
   removeRoot(path: string): number {
     const rest = this.listRoots().filter((r) => r !== path);
-    try { localStorage.setItem(LS_ROOTS, JSON.stringify(rest)); } catch { /* ignore */ }
+    try {
+      localStorage.setItem(LS_ROOTS, JSON.stringify(rest));
+    } catch {
+      /* ignore */
+    }
     // 对齐 db.remove_root：只被这个根覆盖的条目出库（磁盘与进度本来就不归浏览器 mock 管）
     const docs = this.docs();
     let demoted = 0;
@@ -837,12 +956,30 @@ const mock = {
         if (!s.isStart) {
           const [snip, c] = snipOf(s.title, ql);
           if (c) {
-            hits.push({ docId: d.id, docPath: d.path, docTitle: full.meta.title, sec: s.title, secAnchor: s.anchor, snippet: snip, count: c, isHeading: true });
+            hits.push({
+              docId: d.id,
+              docPath: d.path,
+              docTitle: full.meta.title,
+              sec: s.title,
+              secAnchor: s.anchor,
+              snippet: snip,
+              count: c,
+              isHeading: true,
+            });
           }
         }
         const [snip, c] = snipOf(s.body, ql);
         if (c) {
-          hits.push({ docId: d.id, docPath: d.path, docTitle: full.meta.title, sec: s.isStart ? "" : s.title, secAnchor: s.anchor, snippet: snip, count: c, isHeading: false });
+          hits.push({
+            docId: d.id,
+            docPath: d.path,
+            docTitle: full.meta.title,
+            sec: s.isStart ? "" : s.title,
+            secAnchor: s.anchor,
+            snippet: snip,
+            count: c,
+            isHeading: false,
+          });
         }
       }
       if (hits.length >= limit) break;
@@ -922,7 +1059,10 @@ function snipOf(text: string, ql: string): [string, number] {
   // SEC-01：mock 与 Rust 同契约——片段是**原始文本** + « » 标记，转义统一由 md.ts::renderSnippet 负责。
   // （此前 mock 在这里先 escText 一次，正式版 Rust 不转义，前端直接 innerHTML——浏览器里"看着安全"
   //  恰好掩盖了 Rust 路径的注入面，这是本报告 SEC-01 能存在的根因之一。）
-  s += chars.slice(start, end).join("").replace(new RegExp(escapeReJs(ql), "gi"), (m) => `«${m}»`);
+  s += chars
+    .slice(start, end)
+    .join("")
+    .replace(new RegExp(escapeReJs(ql), "gi"), (m) => `«${m}»`);
   s += end < chars.length ? "…" : "";
   return [s, count];
 }
@@ -1086,7 +1226,7 @@ export async function loadBookmarks(path: string): Promise<BookmarkFile | null> 
     throw new Error("BMK_INVALID: json");
   }
   const o = v as Partial<BookmarkFile> | null;
-  if (!o || o.format !== "folio-bmk") throw new Error("BMK_INVALID: format");
+  if (o?.format !== "folio-bmk") throw new Error("BMK_INVALID: format");
   if (typeof o.version === "number" && o.version > 1) throw new Error("BMK_VERSION: " + o.version);
   return o as BookmarkFile;
 }
@@ -1100,7 +1240,7 @@ export async function saveBookmarks(path: string, data: BookmarkFile): Promise<v
     localStorage.removeItem(bmkKey(path));
     return;
   }
-  const name = path.split(/[\/]/).pop() ?? path;
+  const name = path.split(/[/]/).pop() ?? path;
   const out = { ...data, format: "folio-bmk", version: 1, doc: name };
   localStorage.setItem(bmkKey(path), JSON.stringify(out, null, 2) + "\n");
 }
@@ -1122,7 +1262,7 @@ export async function renameBookmarks(oldPath: string, newPath: string): Promise
   if (raw == null) return;
   if (localStorage.getItem(bmkKey(newPath)) != null) throw new Error("BMK_CONFLICT: target exists");
   localStorage.removeItem(bmkKey(oldPath));
-  const name = newPath.split(/[\/]/).pop() ?? newPath;
+  const name = newPath.split(/[/]/).pop() ?? newPath;
   try {
     const v = JSON.parse(raw);
     v.doc = name;

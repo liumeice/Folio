@@ -1,8 +1,9 @@
 /* htmlsan 的单元契约：行内单标签净化、URL scheme 白名单、无 DOM 保守回退、
  * 块级树清洗（未知标签拆壳、危险子树整枝删除、SVG 子树黑名单）。
  * 与 tests/unit/html.test.ts、svg.test.ts 的功能面用例互补，这里直测净化器本身。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { installDom } from "../helpers/dom.ts";
 
 installDom();
@@ -17,7 +18,7 @@ test("isAllowedTag：ASCII 大小写不敏感；svg/math 不在通用白名单",
 });
 
 test("sanitizeInlineTag：白名单标签归一化大小写、丢弃 XHTML 自闭合斜杠", () => {
-  assert.equal(sanitizeInlineTag("<KBD CLASS=\"x\">"), '<kbd class="x">');
+  assert.equal(sanitizeInlineTag('<KBD CLASS="x">'), '<kbd class="x">');
   assert.equal(sanitizeInlineTag("</KBD>"), "</kbd>");
   assert.equal(sanitizeInlineTag("<br/>"), "<br>");
   assert.equal(sanitizeInlineTag("<div class=x id=y>"), '<div class="x" id="y">');
@@ -27,7 +28,7 @@ test("sanitizeInlineTag：未知/危险标签与半截标签返回 null（调用
   assert.equal(sanitizeInlineTag("<script>"), null);
   assert.equal(sanitizeInlineTag("<svg>"), null);
   assert.equal(sanitizeInlineTag("<unknown>"), null);
-  assert.equal(sanitizeInlineTag("<a href=\"x\""), null);
+  assert.equal(sanitizeInlineTag('<a href="x"'), null);
   assert.equal(sanitizeInlineTag("plain text"), null);
 });
 
@@ -47,25 +48,22 @@ test("sanitizeHtml 无 DOM：整体转义，绝不裸注入", () => {
   const saved = g.DOMParser;
   delete g.DOMParser;
   try {
-    assert.equal(
-      sanitizeHtml('<b title="x">a&b</b>'),
-      "&lt;b title=&quot;x&quot;&gt;a&amp;b&lt;/b&gt;",
-    );
+    assert.equal(sanitizeHtml('<b title="x">a&b</b>'), "&lt;b title=&quot;x&quot;&gt;a&amp;b&lt;/b&gt;");
   } finally {
     g.DOMParser = saved;
   }
 });
 
 test("sanitizeHtml 块级：未知标签拆壳保文本、危险子树整枝删除", () => {
-  const out = sanitizeHtml('<b onclick=x>ok</b><unknown>u</unknown><script>bad</script>');
+  const out = sanitizeHtml("<b onclick=x>ok</b><unknown>u</unknown><script>bad</script>");
   assert.equal(out, "<b>ok</b>u");
 });
 
 test("sanitizeHtml 块级：SVG 保留几何/style，删 script 与事件属性，危险 href 剥除", () => {
   const out = sanitizeHtml(
     '<svg><circle style="fill:red" onload="x"/>' +
-    '<image href="javascript:alert(1)" xlink:href="http://ok.example/a.png"/>' +
-    '<script>bad</script></svg>',
+      '<image href="javascript:alert(1)" xlink:href="http://ok.example/a.png"/>' +
+      "<script>bad</script></svg>",
   );
   assert.ok(out.includes('<circle style="fill:red">'), out);
   assert.ok(!out.includes("onload"), out);

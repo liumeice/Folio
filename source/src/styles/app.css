@@ -29,7 +29,7 @@ html[lang="en-US"]{--font-ui:"Inter","Segoe UI Variable Text","Segoe UI","Micros
   --bg-hover:#18243D; --bg-active:#1E2E4C;
   --line:#1C2941; --line-hi:#2A3B58;
   --text:#E7EEF9; --text-2:#A3B2CB; --text-3:#7A8AA8;
-  --accent:#2DD4BF; --accent-dim:#14B8A6; --accent-ink:#052B26; --accent-bg:rgba(45,212,191,.12); --mark-bg:rgba(250,204,21,.30);
+  --accent:#2DD4BF; --accent-dim:#14B8A6; --accent-ink:#052B26; --accent-bg:rgba(45,212,191,.12); --accent-row-bg:color-mix(in srgb,var(--accent) 14%,var(--bg-view)); --mark-bg:rgba(250,204,21,.30);
   --warn:#FB923C; --ok:#34D399; --s-bullet:#FB923C;
   --shadow-pop:0 18px 50px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03);
   --shadow-win:0 30px 90px rgba(0,0,0,.62),0 2px 8px rgba(0,0,0,.5);
@@ -42,7 +42,7 @@ html[lang="en-US"]{--font-ui:"Inter","Segoe UI Variable Text","Segoe UI","Micros
   --bg-hover:#DFE5F0; --bg-active:#D3DCEB;
   --line:#C2CBDA; --line-hi:#ACB9CC;
   --text:#18212F; --text-2:#46536A; --text-3:#5B6881;
-  --accent:#0D9488; --accent-dim:#0B6156; --accent-ink:#FFFFFF; --accent-bg:rgba(13,148,136,.10); --mark-bg:#FEF08A;
+  --accent:#0D9488; --accent-dim:#0B6156; --accent-ink:#FFFFFF; --accent-bg:rgba(13,148,136,.10); --accent-row-bg:color-mix(in srgb,var(--accent) 14%,var(--bg-view)); --mark-bg:#FEF08A;
   --warn:#EA580C; --ok:#16A34A; --s-bullet:#EA580C;
   --shadow-pop:0 16px 40px rgba(19,29,45,.16),0 0 0 1px rgba(19,29,45,.06);
   --shadow-win:0 24px 60px rgba(19,29,45,.22),0 2px 6px rgba(19,29,45,.10);
@@ -56,7 +56,7 @@ html[lang="en-US"]{--font-ui:"Inter","Segoe UI Variable Text","Segoe UI","Micros
   --bg-hover:#EADFC2; --bg-active:#E1D4B2;
   --line:#D6C6A0; --line-hi:#C3B186;
   --text:#3A3220; --text-2:#5A4E33; --text-3:#6E6042;
-  --accent:#A0562A; --accent-dim:#7C3F1E; --accent-ink:#FFF7EA; --accent-bg:rgba(160,86,42,.13); --mark-bg:#F1E3A8;
+  --accent:#A0562A; --accent-dim:#7C3F1E; --accent-ink:#FFF7EA; --accent-bg:rgba(160,86,42,.13); --accent-row-bg:color-mix(in srgb,var(--accent) 14%,var(--bg-view)); --mark-bg:#F1E3A8;
   --warn:#B45309; --ok:#3F7D5A; --s-bullet:#B45309;
   --shadow-pop:0 16px 40px rgba(80,60,30,.18),0 0 0 1px rgba(80,60,30,.06);
   --shadow-win:0 24px 60px rgba(80,60,30,.24),0 2px 6px rgba(80,60,30,.12);
@@ -655,9 +655,10 @@ svg{display:block}
  * 绝对定位条贯穿预览窗左右；多行选区按垂直区间合并，段落间距也被填满，不留上下空白。 */
 .preview-line-layer{position:absolute;left:0;right:0;top:0;pointer-events:none;z-index:0}
 .preview-line-band{position:absolute;left:0;right:0;background:var(--accent-bg)}
-/* 表格行：单元格自带底纹会挡住外层色条，直接给整行单元格上色 */
+/* 表格行：外层色条会从半透明单元格背后透出来，形成“两层叠加”而偏深。
+ * 单元格改用与「色条压在同底色上」等值的**不透明**合成色——内外看起来是同一层。 */
 .preview-pane .prose tr.preview-line-row > th,
-.preview-pane .prose tr.preview-line-row > td{background:var(--accent-bg)}
+.preview-pane .prose tr.preview-line-row > td{background:var(--accent-row-bg)}
 /* 代码块内的高亮：外层色条被 <pre> 底纹挡住，用 pre 内负 z-index 伪元素垫在代码文字下面 */
 .preview-pane pre.preview-line-code{position:relative;z-index:0}
 .preview-pane pre.preview-line-code::before{content:"";position:absolute;left:0;right:0;

@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# 百度网盘推送（需求方规则 2026-11-19）：GitHub release 发布完成后，
-# 把 v<四位号> 的五件套推到百度网盘 /Folio/<四位号>/，并建永久分享链接。
-#   ①Folio-Portable.exe（本地构建产物，与 release 资产同源）
-#   ②③GitHub release 的两个安装包（Folio_<四位号>_x64-setup.exe / _zh-CN.msi）
-#   ④⑤GitHub tag 归档的两个源代码包（zip / tar.gz）
-# 幂等：网盘已存在的同名同大小文件会跳过，可安全重跑。
-# 用法：./netdisk-release.sh [版本号]   缺省读 .build-version
+# 百度网盘镜像（可选步骤，2026-12-03 解绑）：
+#   GitHub release 发布后，把安装包/便携版/源码包推到 /Folio/<版本号>/。
+#   缺 token、缺 python、缺文件时明确跳过，不阻塞 GitHub 发布。
+# 用法：./netdisk-release.sh 1.0.0
+# 依赖：BAIDU_NETDISK_ACCESS_TOKEN、NETDISK_MCP_PY（MCP venv 的 python.exe）、NETDISK_MCP_DIR。
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VER="${1:-$(cat .build-version)}"
+VER="${1:-}"
+if [ -z "$VER" ]; then
+  echo "用法: ./netdisk-release.sh <版本号>（例：1.0.0）" >&2
+  exit 2
+fi
+
 if [ -z "${BAIDU_NETDISK_ACCESS_TOKEN:-}" ]; then
-  echo "请先设置 BAIDU_NETDISK_ACCESS_TOKEN（百度网盘 OAuth token，约每月到期需重新授权）" >&2
-  exit 1
+  echo "跳过网盘镜像：未设置 BAIDU_NETDISK_ACCESS_TOKEN（约每月到期，需重新 OAuth）"
+  exit 0
+fi
+if [ -z "${NETDISK_MCP_PY:-}" ] || [ ! -f "${NETDISK_MCP_PY}" ]; then
+  echo "跳过网盘镜像：未设置有效的 NETDISK_MCP_PY（MCP venv 的 python.exe）"
+  exit 0
 fi
 
 REPO=liumeice/Folio
@@ -21,31 +28,67 @@ trap 'rm -rf "$STAGE"' EXIT
 EXTRA=()   # 调试老版本时可用 NETDISK_NO_SHARE=1 只验证上传幂等、不新建分享
 [ "${NETDISK_NO_SHARE:-0}" = "1" ] && EXTRA=(--no-share)
 
-gh_get() {  # GitHub 直连失败时走 7078 代理回落（配方同推仓流程）
-  local url="$1" out="$2" err
-  err=$(mktemp)
-  curl -fsSL --retry 2 --max-time 550 -o "$out" "$url" 2>"$err" \
-    || curl -fsSL --retry 2 --max-time 550 -x http://127.0.0.1:7078 -o "$out" "$url" 2>>"$err" \
-    || { echo "!! 下载失败: $url"; sed 's/^/   /' "$err"; rm -f "$err"; exit 1; }
-  rm -f "$err"
-  echo "  got $(basename "$out") ($(stat -c%s "$out") bytes)"
+cg() {
+  local url="$1" out="$2"
+  if curl -fsSL --retry 2 --max-time 550 -o "$out" "$url"; then
+    echo "  got $(basename "$out") ($(stat -c%s "$out") bytes)"
+    return 0
+  fi
+  echo "  !! 下载失败（可选）：$url"
+  return 1
 }
 
-echo "== 从 GitHub v${VER} 拉四件套 =="
-gh_get "https://github.com/${REPO}/releases/download/v${VER}/Folio_${VER}_x64-setup.exe" "$STAGE/Folio_${VER}_x64-setup.exe"
-gh_get "https://github.com/${REPO}/releases/download/v${VER}/Folio_${VER}_zh-CN.msi" "$STAGE/Folio_${VER}_zh-CN.msi"
-gh_get "https://github.com/${REPO}/archive/refs/tags/v${VER}.zip" "$STAGE/Folio_v${VER}_source.zip"
-gh_get "https://github.com/${REPO}/archive/refs/tags/v${VER}.tar.gz" "$STAGE/Folio_v${VER}_source.tar.gz"
-cp -f target/release/Folio-Portable.exe "$STAGE/"
+# 1) 安装包/便携版：优先本地产物，缺失再从 GitHub release 拉。
+NSIS="Folio_${VER}_x64-setup.exe"
+MSI=""
+for cand in "Folio_${VER}_x64_en-US.msi" "Folio_${VER}_zh-CN.msi"; do
+  if [ -f "target/release/bundle/msi/$cand" ]; then MSI="$cand"; break; fi
+done
 
-# 原生 Windows python 认不了 msys 的 /tmp 路径，转成 Windows 形式传参
-STAGE_WIN="$(cygpath -w "$STAGE")"
-MCP_PY="${NETDISK_MCP_PY:-D:\\AIProject\\mcp-servers\\baidu-netdisk-mcp\\src\\baidu-netdisk\\.venv\\Scripts\\python.exe}"
+if [ -f "target/release/bundle/nsis/$NSIS" ]; then
+  cp -f "target/release/bundle/nsis/$NSIS" "$STAGE/"
+else
+  cg "https://github.com/${REPO}/releases/download/v${VER}/${NSIS}" "$STAGE/${NSIS}" || true
+fi
 
-echo "== 推送百度网盘 /Folio/${VER}/ =="
-"$MCP_PY" -I scripts/netdisk_push.py "${EXTRA[@]}" "$VER" \
-  "${STAGE_WIN}\\Folio-Portable.exe" \
-  "${STAGE_WIN}\\Folio_${VER}_x64-setup.exe" \
-  "${STAGE_WIN}\\Folio_${VER}_zh-CN.msi" \
-  "${STAGE_WIN}\\Folio_v${VER}_source.zip" \
-  "${STAGE_WIN}\\Folio_v${VER}_source.tar.gz"
+if [ -n "$MSI" ] && [ -f "target/release/bundle/msi/$MSI" ]; then
+  cp -f "target/release/bundle/msi/$MSI" "$STAGE/"
+else
+  for cand in "Folio_${VER}_x64_en-US.msi" "Folio_${VER}_zh-CN.msi"; do
+    if cg "https://github.com/${REPO}/releases/download/v${VER}/${cand}" "$STAGE/${cand}"; then
+      MSI="$cand"
+      break
+    fi
+  done
+fi
+
+if [ -f "target/release/folio-app.exe" ]; then
+  cp -f target/release/folio-app.exe "$STAGE/Folio-Portable.exe"
+elif [ -f "target/release/Folio-Portable.exe" ]; then
+  cp -f target/release/Folio-Portable.exe "$STAGE/"
+else
+  echo "  !! 缺少便携版 exe（target/release/folio-app.exe 或 Folio-Portable.exe）"
+fi
+
+# 2) 源码包：tag 必须已推到 GitHub；失败则跳过（不挡二进制上传）。
+cg "https://github.com/${REPO}/archive/refs/tags/v${VER}.zip" "$STAGE/Folio_v${VER}_source.zip" || true
+cg "https://github.com/${REPO}/archive/refs/tags/v${VER}.tar.gz" "$STAGE/Folio_v${VER}_source.tar.gz" || true
+
+FILES=()
+for f in "$STAGE"/*; do [ -f "$f" ] && FILES+=("$f"); done
+if [ "${#FILES[@]}" -eq 0 ]; then
+  echo "跳过网盘镜像：没有可上传的文件"
+  exit 0
+fi
+
+if command -v cygpath >/dev/null 2>&1; then
+  STAGE_WIN="$(cygpath -w "$STAGE")"
+else
+  STAGE_WIN="$STAGE"
+fi
+
+ARGS=()
+for f in "${FILES[@]}"; do ARGS+=("${STAGE_WIN}\\$(basename "$f")"); done
+
+echo "== 推送百度网盘 /Folio/${VER}/（${#FILES[@]} 个文件）=="
+"$NETDISK_MCP_PY" -I scripts/netdisk_push.py "${EXTRA[@]}" "$VER" "${ARGS[@]}"

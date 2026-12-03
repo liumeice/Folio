@@ -1,13 +1,24 @@
 /* md 内联解析回归断言（递归引擎版）：
  * 链接包图 / 参考式 / 自动链接 / 转义 / title 语法 / 代码段保护 / 强调 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
-import { mdToHtml, renderSnippet, headingMatch, flipTaskInSrc, headingsOfSrc, lineKinds, setSoftBreakBr } from "../../src/lib/md.ts";
+import { test } from "node:test";
+import {
+  flipTaskInSrc,
+  headingMatch,
+  headingsOfSrc,
+  lineKinds,
+  mdToHtml,
+  renderSnippet,
+  setSoftBreakBr,
+} from "../../src/lib/md.ts";
 
 const imgAttrs = (html: string) => /<img([^>]*)>/.exec(html)?.[1] ?? "";
 
-test("链接包图片：[![alt](img \"t\")](url) 完整嵌套（远程图自动加载口径，需求方 2026-11-16 定夺）", () => {
-  const h = mdToHtml('[![新墨西哥州的船岩](https://example.com/shiprock.jpg "Shiprock, New Mexico")](https://www.flickr.com/photos/example)');
+test('链接包图片：[![alt](img "t")](url) 完整嵌套（远程图自动加载口径，需求方 2026-11-16 定夺）', () => {
+  const h = mdToHtml(
+    '[![新墨西哥州的船岩](https://example.com/shiprock.jpg "Shiprock, New Mexico")](https://www.flickr.com/photos/example)',
+  );
   assert.ok(h.includes('<a href="https://www.flickr.com/photos/example"'), "外层是链接");
   assert.ok(h.includes('src="https://example.com/shiprock.jpg"'), "内层 img src 干净");
   assert.ok(h.includes('title="Shiprock, New Mexico"'), "img title 归位");
@@ -16,14 +27,16 @@ test("链接包图片：[![alt](img \"t\")](url) 完整嵌套（远程图自动�
 });
 
 test("参考式链接：[text][1] + 定义行，标题从定义取", () => {
-  const h = mdToHtml('霍比特人住在洞穴里 [hobbit-hole][1]。\n\n[1]: https://en.wikipedia.org/wiki/Hobbit#Lifestyle "Hobbit lifestyles"');
+  const h = mdToHtml(
+    '霍比特人住在洞穴里 [hobbit-hole][1]。\n\n[1]: https://en.wikipedia.org/wiki/Hobbit#Lifestyle "Hobbit lifestyles"',
+  );
   assert.ok(h.includes('href="https://en.wikipedia.org/wiki/Hobbit#Lifestyle"'), h);
   assert.ok(h.includes("hobbit-hole</a>") || h.includes("hobbit-hole"), "label 渲染");
   assert.ok(!h.includes("[1]:"), "定义行被消费");
 });
 
 test("collapsed/shortcut 参考：[] [1] 与裸 [1]", () => {
-  const src = '[ref][] 和 [1] 都可用\n\n[ref]: https://a.cn\n[1]: https://b.cn';
+  const src = "[ref][] 和 [1] 都可用\n\n[ref]: https://a.cn\n[1]: https://b.cn";
   const h = mdToHtml(src);
   assert.ok(h.includes('href="https://a.cn"'), h);
   assert.ok(h.includes('href="https://b.cn"'), h);
@@ -91,7 +104,7 @@ test("表格/标题/任务清单块层不回归", () => {
 test("~~~ 当围栏 + 变长配对（第二档，与 folio-core 镜像）", () => {
   const h = mdToHtml("~~~\n# 假标题(围栏内)\n~~~\n\n# 真标题");
   assert.ok(h.includes("<pre"), "~~~ 块渲染为代码： " + h);
-  assert.ok(!h.includes("data-sec-text=\"假标题(围栏内)\""), "~~~ 内标题不参与编号");
+  assert.ok(!h.includes('data-sec-text="假标题(围栏内)"'), "~~~ 内标题不参与编号");
   assert.ok(h.includes('data-sec="1"') && h.includes("真标题"), "闭栏后恢复大纲");
   const t = mdToHtml("````md\n``` js\n# 内层是内容\n```\n````\n# 出栏\n");
   assert.ok(!t.includes('data-sec-text="内层是内容"'), "四反引号内三反引号是内容（短闭无效）");
@@ -120,7 +133,10 @@ test("第二档·Setext 标题：=→h1、-→h2；锚点行号记段落首行�
 test("第二档·缩进代码与懒延续（Rust line_kinds 三分流镜像）", () => {
   const h = mdToHtml("# 前\n\n      # 缩进代码\n");
   assert.equal((h.match(/data-sec=/g) ?? []).length, 1, "非列表语境深缩进 # = 缩进代码不计");
-  assert.ok(h.includes('<code class="language-text">  # 缩进代码</code>'), "6 列只剥 4 列，余 2 列保留在代码内：" + h.slice(-220));
+  assert.ok(
+    h.includes('<code class="language-text">  # 缩进代码</code>'),
+    "6 列只剥 4 列，余 2 列保留在代码内：" + h.slice(-220),
+  );
   const lazy = mdToHtml("段落文字\n    # 懒延续\n");
   assert.equal((lazy.match(/data-sec=/g) ?? []).length, 0, "贴段落的 ≥4 列 = 懒延续正文");
   assert.ok(lazy.includes("# 懒延续"), "正文仍可见");
@@ -135,7 +151,8 @@ test("第二档·缩进代码与懒延续（Rust line_kinds 三分流镜像）",
 });
 
 test("第二档·任务坐标：围栏/缩进代码/懒延续假任务全出局（Rust second_batch_task_coordinate 镜像）", () => {
-  const src = "~~~\n- [ ] 围栏内假\n~~~\n\n```js\n- [ ] 反引号内假\n```\n\n# 标题\n\n    - [ ] 缩进代码假\n\ntext\n    - [ ] 懒延续假\n\n- [ ] 真一\n";
+  const src =
+    "~~~\n- [ ] 围栏内假\n~~~\n\n```js\n- [ ] 反引号内假\n```\n\n# 标题\n\n    - [ ] 缩进代码假\n\ntext\n    - [ ] 懒延续假\n\n- [ ] 真一\n";
   const out = flipTaskInSrc(src, 0);
   assert.ok(out!.includes("- [x] 真一"), "有且仅有一个真任务：" + out);
   assert.equal(flipTaskInSrc(out!, 1), null, "假任务全部出局");
@@ -146,7 +163,7 @@ test("P2·输入预处理：裸 CR 分行、NUL→U+FFFD（↔ Rust p2_batch_inp
   assert.equal((h.match(/data-sec=/g) ?? []).length, 2, "裸 CR 分行、分行后 4 列=懒延续：" + h.slice(0, 200));
   assert.ok(h.includes('data-sec-text="标题二"'), "第二行标题按行界识别");
   const nul = mdToHtml("# 标题" + String.fromCharCode(0) + "甲\n");
-  assert.ok(nul.includes("标题" + String.fromCharCode(0xFFFD) + "甲"), "NUL 以 U+FFFD 显示");
+  assert.ok(nul.includes("标题" + String.fromCharCode(0xfffd) + "甲"), "NUL 以 U+FFFD 显示");
   assert.ok(!nul.includes(String.fromCharCode(0)), "输出不含裸 NUL");
   assert.equal(flipTaskInSrc("- [ ] a\r- [ ] b\n", 1), "- [ ] a\r- [x] b\n", "混合行尾逐字节保留（↔ Rust toggle）");
   assert.equal(flipTaskInSrc("  1. [ ] x\n", 0), "  1. [x] x\n");
@@ -156,7 +173,10 @@ test("P2·邮箱自动链接收紧（cmark-gfm localpart）与标签名 999 上�
   assert.ok(!mdToHtml("x a.@b.com y").includes("mailto:"), "localpart 尾点不自动链接");
   assert.ok(!mdToHtml("x a..b@c.io y").includes("mailto:"), "连续特殊符不自动链接");
   assert.ok(!mdToHtml("x +tag@y.com y").includes("mailto:"), "起始特殊符不自动链接");
-  assert.ok(mdToHtml("联络 foo.bar+b@sub.example.com 谢谢").includes('href="mailto:foo.bar+b@sub.example.com"'), "合法形态照常链接");
+  assert.ok(
+    mdToHtml("联络 foo.bar+b@sub.example.com 谢谢").includes('href="mailto:foo.bar+b@sub.example.com"'),
+    "合法形态照常链接",
+  );
   const long = mdToHtml("甲 <" + "b".repeat(1000) + ">x");
   assert.ok(long.includes("&lt;"), "标签名 >999 字符不成标签（转义可见）：" + long.slice(0, 60));
   assert.ok(mdToHtml("甲 <kbd>K</kbd> 尾").includes("<kbd>K</kbd>"), "正常标签不受影响");
@@ -195,7 +215,11 @@ test("GitHub 扩展·YAML front matter：元数据卡直出，区内不产标题
   const h = mdToHtml(src);
   assert.ok(h.includes('class="frontmatter"') && h.includes('<span class="fmk">title</span>'), h.slice(0, 140));
   assert.equal((h.match(/data-sec=/g) ?? []).length, 1, "收口 --- 不再变 Setext h2");
-  assert.deepEqual(headingsOfSrc(src).map((x) => [x.sec, x.level, x.line]), [[1, 1, 5]], "行号按绝对行计（0 起，含头部区与空行）");
+  assert.deepEqual(
+    headingsOfSrc(src).map((x) => [x.sec, x.level, x.line]),
+    [[1, 1, 5]],
+    "行号按绝对行计（0 起，含头部区与空行）",
+  );
   assert.equal((mdToHtml("---\nt: x\n...\n\n# A\n").match(/data-sec=/g) ?? []).length, 1, "... 收口同样认");
   assert.equal((mdToHtml("---\n# 不是头部\n").match(/data-sec=/g) ?? []).length, 1, "无收口→普通 hr+ATX");
   assert.ok(flipTaskInSrc("---\n- [ ] yaml假任务\n---\n\n- [ ] 真\n", 0)!.includes("[x] 真"), "头部假任务出局");
@@ -211,9 +235,14 @@ test("GitHub 扩展·YAML front matter：元数据卡直出，区内不产标题
 });
 
 test("GitHub 扩展·脚注：首引编号/定义内嵌 Markdown/未定义回落/任务坐标占位（↔ 样例 8.5）", () => {
-  const src = "A[^b] 与 B[^a]，C[^b] 再来，X[^没] 未定义。\n\n- [ ] 真任务\n\n[^a]: 先定义\n  但**不先**被引用。\n[^b]: 后定义\n";
+  const src =
+    "A[^b] 与 B[^a]，C[^b] 再来，X[^没] 未定义。\n\n- [ ] 真任务\n\n[^a]: 先定义\n  但**不先**被引用。\n[^b]: 后定义\n";
   const h = mdToHtml(src);
-  assert.deepEqual([...h.matchAll(/href="#fn-(\d)"/g)].map((m) => m[1]), ["1", "2", "1"], "编号按引用首次出现（b=1 a=2）：" + h.slice(0, 150));
+  assert.deepEqual(
+    [...h.matchAll(/href="#fn-(\d)"/g)].map((m) => m[1]),
+    ["1", "2", "1"],
+    "编号按引用首次出现（b=1 a=2）：" + h.slice(0, 150),
+  );
   assert.equal((h.match(/id="fnref-1"/g) ?? []).length, 1, "回跳锚只给首个引用");
   assert.ok(h.includes("<strong>不先</strong>"), "定义内 Markdown 生效");
   assert.ok(h.includes("[^没]"), "无定义标签回落字面文本");
@@ -283,7 +312,13 @@ test("第二档·P1 内联收尾：全空格代码段、标题转义引号、嵌
 });
 
 test("GFM Callout：五类类型 → 图标+色类+默认标题", () => {
-  for (const [type, label] of [["NOTE", "说明"], ["TIP", "提示"], ["IMPORTANT", "重要"], ["WARNING", "警告"], ["CAUTION", "危险"]] as const) {
+  for (const [type, label] of [
+    ["NOTE", "说明"],
+    ["TIP", "提示"],
+    ["IMPORTANT", "重要"],
+    ["WARNING", "警告"],
+    ["CAUTION", "危险"],
+  ] as const) {
     const h = mdToHtml(`> [!${type}]\n> 内容文字`);
     assert.ok(h.includes(`class="callout co-${type.toLowerCase()}"`), h.slice(0, 80));
     assert.ok(h.includes(`i-co-${type.toLowerCase()}`), "图标");
@@ -293,18 +328,20 @@ test("GFM Callout：五类类型 → 图标+色类+默认标题", () => {
 });
 
 test("Callout：自定义标题 / 折叠变体 / 未知类型回落引用块", () => {
-  const c = mdToHtml('> [!WARNING] 上线前必读\n\n> 小心');
+  const c = mdToHtml("> [!WARNING] 上线前必读\n\n> 小心");
   assert.ok(c.includes("<span>上线前必读</span>"), c);
   const f = mdToHtml("> [!CAUTION]-\n> 藏起来");
-  assert.ok(f.includes('folded') && f.includes('data-fold="1"') && f.includes('aria-expanded="false"'), f);
+  assert.ok(f.includes("folded") && f.includes('data-fold="1"') && f.includes('aria-expanded="false"'), f);
   const p = mdToHtml("> [!NOTE]+\n> 展开");
-  assert.ok(p.includes('data-fold="1"') && !p.includes("folded\""), p);
+  assert.ok(p.includes('data-fold="1"') && !p.includes('folded"'), p);
   const bad = mdToHtml("> [!SOMETHING]\n> 普通引用");
   assert.ok(bad.startsWith("<blockquote") && bad.includes("[!SOMETHING]"), bad.slice(0, 80));
 });
 
 test("表格：代码段内的 | 不分列（用户样例）", () => {
-  const h = mdToHtml('| Command | Description |\n| - | - |\n| `cat file | claude -p "query"` | 处理管道内容 | `cat logs.txt | claude -p "explain"` |');
+  const h = mdToHtml(
+    '| Command | Description |\n| - | - |\n| `cat file | claude -p "query"` | 处理管道内容 | `cat logs.txt | claude -p "explain"` |',
+  );
   assert.ok(h.includes("<table>"), "仍是表格");
   const rows = h.match(/<tr[^>]*>.*?<\/tr>/gs) ?? [];
   assert.equal(rows.length, 2, "表头 1 行 + 数据 1 行");
@@ -320,7 +357,10 @@ test("表格对齐：分隔行冒号标记落到 th/td 的 inline text-align（2
   assert.ok(h.includes('<th style="text-align:center">中</th>'), "表头居中：" + h.slice(0, 160));
   assert.ok(h.includes('<th style="text-align:right">右</th>'), "表头右");
   assert.ok(h.includes("<th>默认</th>"), "默认列不带样式");
-  assert.ok(h.includes('<td style="text-align:center">a</td>') && h.includes('<td style="text-align:center">e</td>'), "数据行居中（两行都生效）");
+  assert.ok(
+    h.includes('<td style="text-align:center">a</td>') && h.includes('<td style="text-align:center">e</td>'),
+    "数据行居中（两行都生效）",
+  );
   assert.ok(h.includes('<td style="text-align:right">b</td>'), "数据行右");
   assert.ok(h.includes("<td>d</td>"), "数据行默认列无样式");
   // 行溢出列数（GFM 4.10）：数据行比表头多出的单元截断丢弃
@@ -332,7 +372,9 @@ test("表格对齐：分隔行冒号标记落到 th/td 的 inline text-align（2
 });
 
 test("表格单元格：<br> 系换行 + 行内 HTML 白名单口径（2026-11-21 P0）", () => {
-  const h = mdToHtml("| 表头一<br>二 | 甲 | 乙 | 丙 |\n| - | - | - | - |\n| a<br>b | c<BR/>d | e<br />f | <b>粗</b> <script>x</script> |");
+  const h = mdToHtml(
+    "| 表头一<br>二 | 甲 | 乙 | 丙 |\n| - | - | - | - |\n| a<br>b | c<BR/>d | e<br />f | <b>粗</b> <script>x</script> |",
+  );
   // 表头与正文单元放行四种写法：<br> <BR/> <br />（大小写/自闭合归一）
   assert.ok(h.includes("<th>表头一<br>二</th>"), "表头 <br>：" + h.slice(0, 160));
   assert.ok(h.includes("<td>a<br>b</td>"), "正文 <br>");
@@ -353,7 +395,7 @@ test("表格：转义 \\| 作为字面量不分列", () => {
   const body = h.slice(h.indexOf("<tbody>"));
   assert.equal((body.match(/<td>/g) ?? []).length, 2, "应恰好 2 列：" + body);
   assert.ok(body.includes("x | y"), "转义还原为字面 |：" + body);
-})
+});
 
 test("GFM emoji：点名符号与别名替换", () => {
   const h = mdToHtml(":rocket: :thumbsup: :star: :warning: :white_check_mark: :+1: :-1: :bug:");
@@ -432,7 +474,7 @@ test("CON-01：引用块/提示块内任务不生成 data-task（勾选坐标系
   assert.equal((topOnly.match(/data-task/g) ?? []).length, 2, "引用内任务不占序号：" + topOnly);
 });
 
-test("CON-01 边界：\"- [ ]x\"（]) 后无空格）也算任务——Rust task_parts 不要求 ] 后空白", () => {
+test('CON-01 边界："- [ ]x"（]) 后无空格）也算任务——Rust task_parts 不要求 ] 后空白', () => {
   const h = mdToHtml("- [ ]x\n\n- [ ] y");
   assert.equal((h.match(/data-task/g) ?? []).length, 2, h);
 });
@@ -441,9 +483,15 @@ test("CON-02：引用块/提示块标题不占 data-sec、id 不重复；≥4 �
   const h = mdToHtml("# Top\n\n> # Quoted\n\n## Sub\n\n> [!NOTE]\n> # InCallout\n\n    # Indented\n\n#\n");
   assert.equal((h.match(/id="sec-1"/g) ?? []).length, 1, "不得有重复 id");
   assert.equal((h.match(/data-sec=/g) ?? []).length, 3, "Top/Sub/裸# 三个锚点——Indented 变缩进代码：" + h);
-  assert.ok(h.includes('<code class="language-text"># Indented</code>'), "4 列缩进 ATX=缩进代码（Rust line_kinds 记 Code，Quote 行在前）");
+  assert.ok(
+    h.includes('<code class="language-text"># Indented</code>'),
+    "4 列缩进 ATX=缩进代码（Rust line_kinds 记 Code，Quote 行在前）",
+  );
   assert.ok(h.includes('data-sec="3"'), "裸 # 仍占号（与 headings() 一致）");
-  assert.ok(h.includes('<h1 data-line-start="2" data-line-end="2">Quoted</h1>'), "引用块标题渲染但无锚点（行锚按 baseLine 记绝对行）");
+  assert.ok(
+    h.includes('<h1 data-line-start="2" data-line-end="2">Quoted</h1>'),
+    "引用块标题渲染但无锚点（行锚按 baseLine 记绝对行）",
+  );
   assert.ok(h.includes('<h1 data-line-start="7" data-line-end="7">InCallout</h1>'), "提示块标题同理");
   // 2 列缩进（<4 列）仍是标题——Rust headings_accept_indent_and_bare_hash_reject_quote_prefix 镜像
   const two = mdToHtml("# Top\n\n  # Indented2\n\n#\n");
@@ -453,13 +501,18 @@ test("CON-02：引用块/提示块标题不占 data-sec、id 不重复；≥4 �
 /* ══════ 滚动同步 v1.2：块锚 data-line-start/end 记账回归 ══════ */
 
 test("块锚：标题行号与源行一致；段/围栏/表格/列表各记起止", () => {
-  const h = mdToHtml("# A\n\n正文一段\n第二行\n\n```js\nconst x=1;\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n- 甲\n- 乙");
+  const h = mdToHtml(
+    "# A\n\n正文一段\n第二行\n\n```js\nconst x=1;\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n- 甲\n- 乙",
+  );
   assert.ok(h.includes('<h1 id="sec-1" data-sec="1" data-sec-text="A" data-line-start="0" data-line-end="0">'), h);
   assert.ok(h.includes('<p data-line-start="2" data-line-end="3">'), "段落记首末行");
   assert.ok(h.includes('<div class="codeblock" data-line-start="5" data-line-end="7">'), "围栏整体含界行");
   assert.ok(h.includes('<pre data-line-start="6" data-line-end="6">'), "pre 子锚只含内容行");
   assert.ok(h.includes('<div class="tw-tbl" data-line-start="9" data-line-end="11">'), "表格起止");
-  assert.ok(/<li data-line-start="13" data-line-end="13">甲<\/li>/.test(h), "li 逐项行锚（第三档起容器内连续拼接，行锚属性不依赖换行）");
+  assert.ok(
+    /<li data-line-start="13" data-line-end="13">甲<\/li>/.test(h),
+    "li 逐项行锚（第三档起容器内连续拼接，行锚属性不依赖换行）",
+  );
   assert.ok(/<ul data-line-start="13" data-line-end="14">/.test(h), "ul 容器回填起止");
 });
 
@@ -480,8 +533,13 @@ test("块锚：引用/Callout 内子块经 baseLine 记绝对行；嵌套不占 
 });
 
 test("块锚：$$ 块内被吞的标题/任务照常占号；rawblk 包裹层记范围", () => {
-  const h = mdToHtml("$$\n# 被吞标题\n$$\n\n<p align=\"center\">徽章</p>\n\n正文");
-  assert.ok(h.includes('<div class="f-block" data-math="block" data-lang="tex" data-code="# 被吞标题" data-line-start="0" data-line-end="2"'), h);
+  const h = mdToHtml('$$\n# 被吞标题\n$$\n\n<p align="center">徽章</p>\n\n正文');
+  assert.ok(
+    h.includes(
+      '<div class="f-block" data-math="block" data-lang="tex" data-code="# 被吞标题" data-line-start="0" data-line-end="2"',
+    ),
+    h,
+  );
   assert.ok(h.includes('<div class="rawblk" data-line-start="4" data-line-end="4">'), h);
   assert.ok(h.includes('<p data-line-start="6" data-line-end="6">正文</p>'), h);
   assert.ok(!h.includes('data-sec="1"'), "被吞标题不产锚点（占号但无 DOM 锚，与 CON-02 口径一致）");
@@ -567,8 +625,11 @@ test("层级编号（需求 2026-11-22）：嵌套有序列表子级继承父级
   const h = mdToHtml("1. 第一步\n2. 第二步\n   1. 大是大非\n   2. 阿迪斯发\n3. 第三步\n");
   assert.ok(h.includes(`style="--mnr:'2.1. '"`), "二级第1项显示 2.1：" + h.slice(0, 300));
   assert.ok(h.includes(`style="--mnr:'2.2. '"`), "二级第2项显示 2.2");
-  const tags = (h.match(/<li[^>]*>/g) ?? []);
-  assert.ok(!tags[0]!.includes("--mnr") && !tags[1]!.includes("--mnr") && !tags[4]!.includes("--mnr"), "顶层项不带 --mnr（原生标记零回归）");
+  const tags = h.match(/<li[^>]*>/g) ?? [];
+  assert.ok(
+    !tags[0]!.includes("--mnr") && !tags[1]!.includes("--mnr") && !tags[4]!.includes("--mnr"),
+    "顶层项不带 --mnr（原生标记零回归）",
+  );
   // 三层：1 → 1.1 → 1.1.1
   const d = mdToHtml("1. 一级\n   1. 二级\n      1. 三级\n");
   assert.ok(d.includes(`style="--mnr:'1.1. '"`) && d.includes(`style="--mnr:'1.1.1. '"`), "深层依此类推");
@@ -583,7 +644,10 @@ test("层级编号（需求 2026-11-22）：嵌套有序列表子级继承父级
   assert.ok(t.includes(`style="--mnr:'1.1. '"`), "任务父项续链");
   // 脚注汇总 ol 不受波及（无 --mnr 属性）
   const f = mdToHtml("引用[^1]\n\n[^1]: 注内容\n");
-  assert.ok(f.includes("<ol") && !f.includes("--mnr"), "脚注编号保持原生：" + f.slice(f.indexOf("<ol"), f.indexOf("<ol") + 120));
+  assert.ok(
+    f.includes("<ol") && !f.includes("--mnr"),
+    "脚注编号保持原生：" + f.slice(f.indexOf("<ol"), f.indexOf("<ol") + 120),
+  );
 });
 
 test("段落后缩进代码块（2026-11-23 规范修正）：空行结束段落，4 列缩进回归代码块", () => {
@@ -616,7 +680,8 @@ test("软换行设置（2026-11-30 默认开）：默认逐行 <br>，关闭后�
 });
 
 test("徽章行不受软换行开关影响（需求 2026-11-23 定夺：无论开关都横排）", () => {
-  const src = "[![A](https://a.example/a.svg)](https://a.example)\n[![B](https://b.example/b.svg)](https://b.example)\n";
+  const src =
+    "[![A](https://a.example/a.svg)](https://a.example)\n[![B](https://b.example/b.svg)](https://b.example)\n";
   const def = mdToHtml(src);
   assert.ok(def.includes('class="imgrow"'), "默认走徽章横排行（README 惯用）");
   assert.ok(!def.includes("<br>"), "默认无 <br>");
@@ -632,6 +697,9 @@ test("徽章行不受软换行开关影响（需求 2026-11-23 定夺：无论�
 
 test("脚注回跳 ↩ 与正文同行（需求 2026-11-23）", () => {
   const h = mdToHtml("正文引用[^1]。\n\n[^1]: 这是脚注的内容。\n");
-  assert.ok(h.includes('这是脚注的内容。<a class="fnback"') && h.includes("↩</a></p>"), "回跳在段内、末段 </p> 之前：" + h.slice(h.indexOf("<li id=\"fn-1\""), h.indexOf("<li id=\"fn-1\"") + 160));
+  assert.ok(
+    h.includes('这是脚注的内容。<a class="fnback"') && h.includes("↩</a></p>"),
+    "回跳在段内、末段 </p> 之前：" + h.slice(h.indexOf('<li id="fn-1"'), h.indexOf('<li id="fn-1"') + 160),
+  );
   assert.ok(!/<\/p>\s*<a class="fnback"/.test(h), "不得排在段落之后（会换行）");
 });

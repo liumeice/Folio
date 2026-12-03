@@ -1,0 +1,80 @@
+# 发布流水线：推 v* tag → 校验版本 → Windows 构建 → draft release → 人工 Publish。
+name: Release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: write }
+concurrency: { group: release-${{ github.ref }}, cancel-in-progress: false }
+env:
+  CARGO_INCREMENTAL: "0"
+  FOLIO_COMMIT: ${{ github.sha }}
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .node-version }
+      - name: tag 必须等于 tauri.conf.json 版本
+        run: |
+          CONF=$(node -p "require('./source/src-tauri/tauri.conf.json').version")
+          [ "v${CONF}" = "${GITHUB_REF_NAME}" ] || { echo "::error::tag=${GITHUB_REF_NAME} conf=${CONF}"; exit 1; }
+      - run: node source/scripts/check-versions.mjs --tag "${GITHUB_REF_NAME}"
+
+  build-windows:
+    needs: gate
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: release
+    defaults: { run: { shell: bash, working-directory: source } }
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+      - run: npm ci
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: source }
+
+      - name: 确认锁文件与工具链
+        run: |
+          node scripts/check-versions.mjs
+          cargo metadata --format-version 1 --locked > /dev/null
+
+      - uses: tauri-apps/tauri-action@v0
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        with:
+          projectPath: source
+          tagName: ${{ github.ref_name }}
+          releaseName: "Folio ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: false
+          generateReleaseNotes: true
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: "--bundles nsis,msi"
+
+      - name: Smoke（刚构建的 exe）
+        run: node scripts/smoke-window.mjs --exe target/release/folio-app.exe
+
+      - name: SHA256SUMS + pdb
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.exe','.msi' }
+          $files | Get-FileHash -Algorithm SHA256 | ForEach-Object {
+            "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf)
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+          if (Test-Path target/release/folio_app.pdb) {
+            Compress-Archive -Path target/release/folio_app.pdb -DestinationPath folio-app.pdb.zip -Force
+          }
+          gh release upload "${env:GITHUB_REF_NAME}" SHA256SUMS.txt --clobber
+          if (Test-Path folio-app.pdb.zip) {
+            gh release upload "${env:GITHUB_REF_NAME}" folio-app.pdb.zip --clobber
+          }
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

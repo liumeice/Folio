@@ -1,7 +1,8 @@
 /* Pandoc 上下标扩展（2026-11-24 需求）：^…^ → <sup>、~…~ → <sub>；
  * 双标记 ~~ 仍是删除线，代码内不生效，含空白不成立。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { mdToHtml } from "../../src/lib/md.ts";
 
 test("上标：E=mc^2^ → <sup>2</sup>", () => {

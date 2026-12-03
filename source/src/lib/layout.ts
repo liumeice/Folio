@@ -6,10 +6,10 @@
  * 所以 side 的上限 = min(560, 窗口宽 - 680)，并且永远 ≥ 下限 210。 */
 
 export const SIDE_MIN = 210;
-export const SIDE_DEFAULT = 266;      // 与 app.css 的 --w-side 初值一致，改一处必须改两处
+export const SIDE_DEFAULT = 266; // 与 app.css 的 --w-side 初值一致，改一处必须改两处
 export const SIDE_MAX_STATIC = 560;
 export const CENTER_MIN = 680;
-export const STEP = 16;               // 键盘方向键步长
+export const STEP = 16; // 键盘方向键步长
 
 /** 当前窗口宽度下，左侧面板允许的最大宽度 */
 export function sideMax(innerWidth: number): number {

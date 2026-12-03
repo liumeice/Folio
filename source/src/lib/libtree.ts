@@ -7,8 +7,8 @@
  * 路径比对一律归一（小写 + 反斜杠转斜杠 + 去尾分隔符），但显示名从原始串切，
  * 否则 Windows 上的英文目录会被压成小写。与 folio-db::schema::path_under 同口径。 */
 
-import type { DocMeta } from "./types";
 import { locale, t } from "./i18n/index.ts";
+import type { DocMeta } from "./types";
 
 export interface DirNode {
   /** 归一后的绝对目录路径：展开状态与列表 key 都用它 */
@@ -24,9 +24,7 @@ export interface DirNode {
 }
 
 /** 侧栏渲染用的扁平行序列（树先摊平，避免递归组件） */
-export type TreeRow =
-  | { kind: "dir"; node: DirNode }
-  | { kind: "file"; doc: DocMeta; depth: number };
+export type TreeRow = { kind: "dir"; node: DirNode } | { kind: "file"; doc: DocMeta; depth: number };
 
 export const normSlashes = (p: string) => p.replace(/\\/g, "/");
 export const normKey = (p: string) => normSlashes(p).toLowerCase().replace(/\/+$/, "");
@@ -54,8 +52,14 @@ export function rootOf(dir: string, roots: string[]): { key: string; raw: string
   return best;
 }
 
-const mkDir = (key: string, name: string, depth: number): DirNode =>
-  ({ key, name, depth, dirs: [], files: [], count: 0 });
+const mkDir = (key: string, name: string, depth: number): DirNode => ({
+  key,
+  name,
+  depth,
+  dirs: [],
+  files: [],
+  count: 0,
+});
 
 /** 目录=名称自然序（中文拼音、数字按数值）；文件=文件名自然序升序（2026-11-16 需求：不再按 mtime 倒序）。
  *  P4b（设计 §4.8.3）：排序跟随当前 UI 语言——Collator 按 locale 缓存；树构建（SidePanels 的 memo）
@@ -91,7 +95,10 @@ export function buildLibTree(roots: string[], libDocs: DocMeta[]): DirNode[] {
   const childIndex = new WeakMap<DirNode, Map<string, DirNode>>();
   const childOf = (node: DirNode, key: string, name: string, depth: number): DirNode => {
     let idx = childIndex.get(node);
-    if (!idx) { idx = new Map(); childIndex.set(node, idx); }
+    if (!idx) {
+      idx = new Map();
+      childIndex.set(node, idx);
+    }
     let child = idx.get(key);
     if (!child) {
       child = mkDir(key, name, depth);
@@ -103,10 +110,16 @@ export function buildLibTree(roots: string[], libDocs: DocMeta[]): DirNode[] {
   const loose = mkDir("*", t("side.tree.otherFolders"), 0);
   for (const d of libDocs) {
     const r = rootOf(d.dir, roots);
-    if (!r) { loose.files.push(d); continue; }
+    if (!r) {
+      loose.files.push(d);
+      continue;
+    }
     const hadRoot = tops.get(r.key);
     let node: DirNode = hadRoot ?? mkDir(r.key, leafName(r.raw), 0);
-    if (!hadRoot) { tops.set(r.key, node); rawByKey.set(r.key, r.raw); }
+    if (!hadRoot) {
+      tops.set(r.key, node);
+      rawByKey.set(r.key, r.raw);
+    }
     // 相对路径用原始串切，显示名才不丢大小写
     const rel = normSlashes(d.dir.slice(r.raw.length)).replace(/^\/+/, "");
     for (const seg of rel ? rel.split("/") : []) {
@@ -136,9 +149,8 @@ export function buildLibTree(roots: string[], libDocs: DocMeta[]): DirNode[] {
  *  没点过的默认**只展开库根本身**（depth 0）——刚打开一个目录时看到的是它的第一层子目录列表，
  *  而不是层层铺开的深树。reveal 里的键（当前文档所在的祖先链）在没有显式记录时也算展开，
  *  免得正在读的文档被收起的目录藏起来。 */
-export const isDirOpen = (
-  n: DirNode, overrides: ReadonlyMap<string, boolean>, reveal?: ReadonlySet<string>,
-) => overrides.get(n.key) ?? (n.depth <= 0 || (reveal?.has(n.key) ?? false));
+export const isDirOpen = (n: DirNode, overrides: ReadonlyMap<string, boolean>, reveal?: ReadonlySet<string>) =>
+  overrides.get(n.key) ?? (n.depth <= 0 || (reveal?.has(n.key) ?? false));
 
 /** 当前文档的祖先目录键链（含它自己所在目录），用于自动 reveal */
 export function revealKeys(dirPath: string | null | undefined, roots: string[]): Set<string> {
@@ -158,14 +170,19 @@ export function revealKeys(dirPath: string | null | undefined, roots: string[]):
 
 /** 树里所有目录键（"全部展开/全部收起"整批写 overrides 用） */
 export function allDirKeys(nodes: DirNode[], out: string[] = []): string[] {
-  for (const n of nodes) { out.push(n.key); allDirKeys(n.dirs, out); }
+  for (const n of nodes) {
+    out.push(n.key);
+    allDirKeys(n.dirs, out);
+  }
   return out;
 }
 
 /** 树 → 扁平行序列：收起的目录只出行本身，不带孩子 */
 export function flattenTree(
-  node: DirNode, overrides: ReadonlyMap<string, boolean>,
-  out: TreeRow[] = [], reveal?: ReadonlySet<string>,
+  node: DirNode,
+  overrides: ReadonlyMap<string, boolean>,
+  out: TreeRow[] = [],
+  reveal?: ReadonlySet<string>,
 ): TreeRow[] {
   out.push({ kind: "dir", node });
   if (!isDirOpen(node, overrides, reveal)) return out;
@@ -175,7 +192,9 @@ export function flattenTree(
 }
 
 export function flattenAll(
-  tops: DirNode[], overrides: ReadonlyMap<string, boolean>, reveal?: ReadonlySet<string>,
+  tops: DirNode[],
+  overrides: ReadonlyMap<string, boolean>,
+  reveal?: ReadonlySet<string>,
 ): TreeRow[] {
   const out: TreeRow[] = [];
   for (const t of tops) flattenTree(t, overrides, out, reveal);

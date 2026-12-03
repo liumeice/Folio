@@ -1,6 +1,6 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 
 const root = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(root, "..");
@@ -32,7 +32,7 @@ const meta = JSON.parse(
   ),
 );
 const cargoRows = meta.packages
-  .filter((p) => !p.source || !p.source.startsWith("path+")) // 排除 workspace 自身
+  .filter((p) => !p.source?.startsWith("path+")) // 排除 workspace 自身
   .map((p) => ({ name: p.name, version: p.version, license: p.license ?? "UNKNOWN" }));
 
 const rows = [...npmRows, ...cargoRows].sort((a, b) => a.name.localeCompare(b.name));

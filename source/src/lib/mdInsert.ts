@@ -84,13 +84,18 @@ function lineRange(src: string, from: number, to: number): { a: LineSpan; b: Lin
   return { a, b };
 }
 
-const leadingWs = (s: string) => (s.match(/^\s*/)?.[0] ?? "");
+const leadingWs = (s: string) => s.match(/^\s*/)?.[0] ?? "";
 
 /** 块级模板：独占一行；非空行/行中位置自动补前后空行（文档首尾不补多余空行）。
  *  caretOffset / selFrom / selTo 相对 block 首字符。 */
 export function insertBlock(
-  src: string, from: number, to: number, block: string,
-  caretOffset: number, selFrom?: number, selTo?: number,
+  src: string,
+  from: number,
+  to: number,
+  block: string,
+  caretOffset: number,
+  selFrom?: number,
+  selTo?: number,
 ): EditOp {
   const pos = Math.max(from, to);
   const line = lineAt(src, pos);
@@ -115,7 +120,14 @@ export function insertBlock(
 }
 
 /** 表格：rows 含表头行；输出 M-1 行数据行。光标进第一格。 */
-export function tableOp(src: string, from: number, to: number, cols: number, rows: number, labels: InsertLabels = DEFAULT_INSERT_LABELS): EditOp {
+export function tableOp(
+  src: string,
+  from: number,
+  to: number,
+  cols: number,
+  rows: number,
+  labels: InsertLabels = DEFAULT_INSERT_LABELS,
+): EditOp {
   const c = Math.max(1, Math.min(8, Math.floor(cols)));
   const r = Math.max(2, Math.min(6, Math.floor(rows)));
   const head = "| " + Array.from({ length: c }, (_, i) => labels.column(i + 1)).join(" | ") + " |";
@@ -142,7 +154,9 @@ export function calloutOp(src: string, from: number, to: number, kind: CalloutKi
   const head = `> [!${kind}]\n`;
   if (from !== to) {
     const { a, b } = lineRange(src, from, to);
-    const body = src.slice(a.start, b.end).split("\n")
+    const body = src
+      .slice(a.start, b.end)
+      .split("\n")
       .map((l) => {
         const ws = leadingWs(l);
         return ws + "> " + l.slice(ws.length).replace(/^>[ \t]?/, "");
@@ -191,9 +205,7 @@ export function yamlOp(src: string): EditOp | null {
 }
 
 /** 行前缀：标题替换原有级别前缀；引用去掉已有 > 后重加。选区逐行处理。 */
-export function prefixLinesOp(
-  src: string, from: number, to: number, kind: "heading" | "quote", level = 1,
-): EditOp {
+export function prefixLinesOp(src: string, from: number, to: number, kind: "heading" | "quote", level = 1): EditOp {
   const { a, b } = lineRange(src, from, to);
   const lines = src.slice(a.start, b.end).split("\n");
   let firstPrefix = "";
@@ -219,13 +231,11 @@ export function wrapOp(src: string, from: number, to: number, style: WrapKind): 
   const sel = src.slice(from, to);
   if (style === "link") {
     const insert = `[${sel}](url)`;
-    const caret = from + sel.length + 3;   // "](“ 之后
+    const caret = from + sel.length + 3; // "](“ 之后
     return { from, to, insert, selFrom: caret, selTo: caret };
   }
-  const [l, r] = style === "bold" ? ["**", "**"]
-    : style === "italic" ? ["*", "*"]
-    : style === "code" ? ["`", "`"]
-    : ["~~", "~~"];
+  const [l, r] =
+    style === "bold" ? ["**", "**"] : style === "italic" ? ["*", "*"] : style === "code" ? ["`", "`"] : ["~~", "~~"];
   const insert = l + sel + r;
   return { from, to, insert, selFrom: from + l.length, selTo: from + l.length + sel.length };
 }
@@ -239,12 +249,11 @@ function parseList(line: string): { indent: string; kind: ListKind; num: number;
   if (!m) return null;
   const token = m[2];
   const kind: ListKind = /^- \[/.test(token) ? "task" : /^\d/.test(token) ? "ol" : "ul";
-  const num = kind === "ol" ? (parseInt(token, 10) || 1) : 0;
+  const num = kind === "ol" ? parseInt(token, 10) || 1 : 0;
   return { indent: m[1], kind, num, rest: m[3] };
 }
 
-const marker = (kind: ListKind, n: number) =>
-  kind === "ul" ? "- " : kind === "ol" ? `${n}. ` : "- [ ] ";
+const marker = (kind: ListKind, n: number) => (kind === "ul" ? "- " : kind === "ol" ? `${n}. ` : "- [ ] ");
 
 /** 当前行之前、最近的同缩进有序项编号（允许中间空行；遇到其它非空行即停） */
 function prevOrdered(src: string, beforeStart: number, indent: string): number {
@@ -293,13 +302,31 @@ export function listOp(src: string, from: number, to: number, kind: ListKind): E
   if (p) {
     // 异类列表：原地换标记，保留内容
     const insert = indent + m + p.rest;
-    return { from: line.start, to: line.end, insert, selFrom: line.start + indent.length + m.length, selTo: line.start + indent.length + m.length };
+    return {
+      from: line.start,
+      to: line.end,
+      insert,
+      selFrom: line.start + indent.length + m.length,
+      selTo: line.start + indent.length + m.length,
+    };
   }
   if (line.text.trim() === "") {
     const insert = indent + m;
-    return { from: line.start, to: line.end, insert, selFrom: line.start + insert.length, selTo: line.start + insert.length };
+    return {
+      from: line.start,
+      to: line.end,
+      insert,
+      selFrom: line.start + insert.length,
+      selTo: line.start + insert.length,
+    };
   }
   // 普通行：转成列表项，光标停在标记之后
   const insert = indent + m + line.text.slice(indent.length);
-  return { from: line.start, to: line.end, insert, selFrom: line.start + indent.length + m.length, selTo: line.start + indent.length + m.length };
+  return {
+    from: line.start,
+    to: line.end,
+    insert,
+    selFrom: line.start + indent.length + m.length,
+    selTo: line.start + indent.length + m.length,
+  };
 }

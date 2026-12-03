@@ -1,6 +1,7 @@
 // FR-13.2 导出 PDF 文件名净化（纯函数）。跑法：node --experimental-strip-types --test tests/unit/pdfname.test.ts
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { pdfExportName } from "../../src/lib/pdfname.ts";
 
 test("常规文档名：换后缀为 .pdf", () => {
@@ -23,7 +24,7 @@ test("控制字符剔除", () => {
 });
 
 test("结尾的点与空格会被 Windows 静默剥离 → 提前去掉", () => {
-  assert.equal(pdfExportName("test...md"), "test.pdf");   // .md 被剥后剩 "test..."
+  assert.equal(pdfExportName("test...md"), "test.pdf"); // .md 被剥后剩 "test..."
   assert.equal(pdfExportName("trail  .md"), "trail.pdf");
 });
 

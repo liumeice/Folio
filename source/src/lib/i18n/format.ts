@@ -9,18 +9,27 @@ const relCache = new Map<string, Intl.RelativeTimeFormat>();
 function num(l: string, opts?: Intl.NumberFormatOptions): Intl.NumberFormat {
   const key = l + "|" + JSON.stringify(opts ?? {});
   let f = numCache.get(key);
-  if (!f) { f = new Intl.NumberFormat(l, opts); numCache.set(key, f); }
+  if (!f) {
+    f = new Intl.NumberFormat(l, opts);
+    numCache.set(key, f);
+  }
   return f;
 }
 function dateFmt(l: string, opts?: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const key = l + "|" + JSON.stringify(opts ?? {});
   let f = dateCache.get(key);
-  if (!f) { f = new Intl.DateTimeFormat(l, opts); dateCache.set(key, f); }
+  if (!f) {
+    f = new Intl.DateTimeFormat(l, opts);
+    dateCache.set(key, f);
+  }
   return f;
 }
 function relFmt(l: string): Intl.RelativeTimeFormat {
   let f = relCache.get(l);
-  if (!f) { f = new Intl.RelativeTimeFormat(l, { numeric: "auto" }); relCache.set(l, f); }
+  if (!f) {
+    f = new Intl.RelativeTimeFormat(l, { numeric: "auto" });
+    relCache.set(l, f);
+  }
   return f;
 }
 
@@ -37,7 +46,13 @@ export function formatTime(ts: number): string {
   return dateFmt(locale(), { hour: "2-digit", minute: "2-digit" }).format(ts);
 }
 export function formatDateTime(ts: number): string {
-  return dateFmt(locale(), { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ts);
+  return dateFmt(locale(), {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(ts);
 }
 
 /** 文件大小：KB/MB 固定两位有效小数；单位本身不翻译 */
@@ -54,8 +69,10 @@ export type DayKind = "today" | "yesterday" | "date";
 
 /** 本地零点差判定（侧栏与阅读器共用的唯一口径） */
 export function dayKind(ts: number, now = Date.now()): DayKind {
-  const a = new Date(ts); a.setHours(0, 0, 0, 0);
-  const b = new Date(now); b.setHours(0, 0, 0, 0);
+  const a = new Date(ts);
+  a.setHours(0, 0, 0, 0);
+  const b = new Date(now);
+  b.setHours(0, 0, 0, 0);
   const diff = Math.round((b.getTime() - a.getTime()) / 86_400_000);
   if (diff === 0) return "today";
   if (diff === 1) return "yesterday";
@@ -69,7 +86,8 @@ export function formatRelativeDay(ts: number): string {
   if (kind === "yesterday") return relFmt(locale()).format(-1, "day");
   const now = new Date();
   const sameYear = new Date(ts).getFullYear() === now.getFullYear();
-  return formatDate(ts, sameYear
-    ? { month: "2-digit", day: "2-digit" }
-    : { year: "numeric", month: "2-digit", day: "2-digit" });
+  return formatDate(
+    ts,
+    sameYear ? { month: "2-digit", day: "2-digit" } : { year: "numeric", month: "2-digit", day: "2-digit" },
+  );
 }

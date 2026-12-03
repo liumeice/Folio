@@ -41,7 +41,7 @@ export function splitListLine(line: string): ListLineParts | null {
 export function indentWidth(ws: string): number {
   let col = 0;
   for (const c of ws) {
-    if (c === " " ) col += 1;
+    if (c === " ") col += 1;
     else if (c === "\t") col += 4 - (col % 4);
     else break;
   }
@@ -63,8 +63,8 @@ export function indentBlockLines(lines: string[], touched: Set<number>, unit: st
 
 /** 列表行在 cmark 列模型里的标记列/内容列（见 md.ts 同一口径） */
 function listCols(p: ListLineParts): { markerCol: number; contentCol: number } {
-  const markerCol = indentWidth(p.indent);                 // 标记起始列
-  const mEnd = markerCol + p.marker.length;                // 标记全 ASCII，字符数=列宽
+  const markerCol = indentWidth(p.indent); // 标记起始列
+  const mEnd = markerCol + p.marker.length; // 标记全 ASCII，字符数=列宽
   const gapCols = indentWidth(p.gap);
   const contentCol = p.text === "" || gapCols >= 5 ? mEnd + 1 : mEnd + gapCols;
   return { markerCol, contentCol };
@@ -81,13 +81,19 @@ export function renumberOrderedBlock(lines: string[], moved: Set<number>): strin
   const parent = new Array<number>(lines.length).fill(-1);
   for (let i = 0; i < lines.length; i++) {
     const ci = cols[i];
-    if (!ci) { parent[i] = -1; continue; }
+    if (!ci) {
+      parent[i] = -1;
+      continue;
+    }
     let p = -1;
     for (let j = i - 1; j >= 0; j--) {
       if (lines[j].trim() === "") continue;
       const cj = cols[j];
       if (!cj) break;
-      if (cj.markerCol < ci.markerCol && cj.contentCol <= ci.markerCol) { p = j; break; }
+      if (cj.markerCol < ci.markerCol && cj.contentCol <= ci.markerCol) {
+        p = j;
+        break;
+      }
     }
     parent[i] = p;
   }
@@ -95,7 +101,7 @@ export function renumberOrderedBlock(lines: string[], moved: Set<number>): strin
   const groups = new Map<string, number[]>();
   for (let i = 0; i < lines.length; i++) {
     const p = parts[i];
-    if (!p || !p.ordered) continue;
+    if (!p?.ordered) continue;
     // 同一父项 + 同分隔符 = 同一个有序列表容器（缩进列可因 Tab/空格略有差异）
     const key = `${parent[i]}|${p.delim}`;
     const list = groups.get(key);

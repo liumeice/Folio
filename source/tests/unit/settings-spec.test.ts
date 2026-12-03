@@ -1,18 +1,23 @@
 /* 设置中心声明层的机械核对（视图不做判断，所以判断都能在这里测）。
  * 运行：node --experimental-strip-types --test tests/unit/settings-spec.test.ts */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
-import { GROUPS, ITEMS, activeDomain, bump, resetPatch } from "../../src/lib/settings-spec.ts";
-import { DEFAULTS, RANGE, STEP, clampNum } from "../../src/lib/typography.ts";
+import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/lib/defaults.ts";
+import { activeDomain, bump, GROUPS, ITEMS, resetPatch } from "../../src/lib/settings-spec.ts";
 import type { Settings } from "../../src/lib/types.ts";
+import { DEFAULTS, RANGE, STEP } from "../../src/lib/typography.ts";
 
 const S = (over: Partial<Settings> = {}): Settings => ({ ...DEFAULT_SETTINGS, ...over });
 const numeric = ITEMS.filter((i) => typeof i.get(S()) === "number");
 const segs = ITEMS.filter((i) => i.control.kind === "segment");
 
 test("分组自洽：每组有行、每行归到存在的组", () => {
-  for (const g of GROUPS) assert.ok(ITEMS.some((i) => i.group === g.id), `${g.titleKey} 是空组`);
+  for (const g of GROUPS)
+    assert.ok(
+      ITEMS.some((i) => i.group === g.id),
+      `${g.titleKey} 是空组`,
+    );
   const ids = new Set(GROUPS.map((g) => g.id));
   for (const i of ITEMS) assert.ok(ids.has(i.group), `${i.labelKey} 归到不存在的组`);
 });
@@ -22,12 +27,20 @@ test("每个数值行：set→get 落在域内，且域与 typography 单一来�
     const d = activeDomain(i, S())!;
     for (const raw of [-9999, 0, d.min, d.max, 99999, d.min + (d.max - d.min) / 2]) {
       const back = i.get(S(i.set(S(), raw)));
-      assert.ok(typeof back === "number" && back >= d.min - 1e-9 && back <= d.max + 1e-9,
-        `${i.labelKey}: 写入 ${raw} 读回 ${back} 越界 [${d.min},${d.max}]`);
+      assert.ok(
+        typeof back === "number" && back >= d.min - 1e-9 && back <= d.max + 1e-9,
+        `${i.labelKey}: 写入 ${raw} 读回 ${back} 越界 [${d.min},${d.max}]`,
+      );
     }
   }
   // 域来自 RANGE/STEP（sideWidth 除外，它另有硬边界）
-  const mapBy = { lh: "lh", letterSpacing: "letterSpacing", paraSpacing: "paraSpacing", width: "width", codeFs: "codeFs" } as const;
+  const mapBy = {
+    lh: "lh",
+    letterSpacing: "letterSpacing",
+    paraSpacing: "paraSpacing",
+    width: "width",
+    codeFs: "codeFs",
+  } as const;
   for (const [label, rk] of Object.entries(mapBy)) {
     const item = ITEMS.find((i) => i.key === label)!;
     const d = item.domain!;
@@ -38,8 +51,16 @@ test("每个数值行：set→get 落在域内，且域与 typography 单一来�
 
 test("正文字号那一行按字体族换域，两端不越界", () => {
   const fs = ITEMS.find((i) => i.key === "fs")!;
-  assert.deepEqual(activeDomain(fs, S({ serif: true })), { min: RANGE.fsSerif[0], max: RANGE.fsSerif[1], step: STEP.fsSerif });
-  assert.deepEqual(activeDomain(fs, S({ serif: false })), { min: RANGE.fsSans[0], max: RANGE.fsSans[1], step: STEP.fsSans });
+  assert.deepEqual(activeDomain(fs, S({ serif: true })), {
+    min: RANGE.fsSerif[0],
+    max: RANGE.fsSerif[1],
+    step: STEP.fsSerif,
+  });
+  assert.deepEqual(activeDomain(fs, S({ serif: false })), {
+    min: RANGE.fsSans[0],
+    max: RANGE.fsSans[1],
+    step: STEP.fsSans,
+  });
   // 从衬线高字号切到无衬线：get 取的是 fsSans，不该报衬线的值
   assert.equal(fs.get(S({ serif: true, fsSerif: 19, fsSans: 13 })), 19);
   assert.equal(fs.get(S({ serif: false, fsSerif: 19, fsSans: 13 })), 13);
@@ -77,7 +98,12 @@ test("强调色色板：get 落在 ACCENTS 内，逐色读写一致", async () =
   const accent = ITEMS.find((i) => i.control.kind === "swatch")!;
   const hexes = ACCENTS.map((a) => a.id.toLowerCase());
   assert.ok(hexes.includes(String(accent.get(S())).toLowerCase()), `默认强调色 ${accent.get(S())} 不在色板`);
-  for (const a of ACCENTS) assert.equal(String(accent.get(S(accent.set(S(), a.id)))).toLowerCase(), a.id.toLowerCase(), `色 ${a.id} 读写不一致`);
+  for (const a of ACCENTS)
+    assert.equal(
+      String(accent.get(S(accent.set(S(), a.id)))).toLowerCase(),
+      a.id.toLowerCase(),
+      `色 ${a.id} 读写不一致`,
+    );
 });
 
 test("恢复默认只动排版，且值就是 DEFAULTS；不碰主题/强调色/侧栏/库根", () => {
@@ -130,5 +156,8 @@ test("开关行与首启默认（需求方 2026-11-18：浅色主题 + 石青强
   assert.equal(sw.get(S(sw.set(S(), "true" as unknown as boolean))), false, "非 true 一律按关——只认布尔真");
   assert.equal(DEFAULT_SETTINGS.theme, "light", "首启默认主题=浅色");
   assert.equal(DEFAULT_SETTINGS.accent, "#1B6372", "首启默认强调色=石青浅档");
-  assert.ok(ACCENTS.some((a) => a.id === "#1B6372" && a.nameKey === "accent.azurite"), "默认强调色必须是色板内的石青");
+  assert.ok(
+    ACCENTS.some((a) => a.id === "#1B6372" && a.nameKey === "accent.azurite"),
+    "默认强调色必须是色板内的石青",
+  );
 });

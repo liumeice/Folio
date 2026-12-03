@@ -982,6 +982,8 @@ pub fn run() {
 
     let mut builder = tauri::Builder::default()
         .plugin(log_plugin)
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // deep-link 插件必须在 setup 之前注册：setup 里 app.deep_link() 取其托管状态，

@@ -15,25 +15,24 @@ import { tags as t } from "@lezer/highlight";
 
 /** 类名前缀 cmx- 以免与 CodeMirror 生成的类名相撞 */
 export const MD_CLASS = {
-  head: "cmx-head",        // 标题文字
-  mark: "cmx-mark",        // # > [ ] ( ) ``` ~ ** 等标记符
+  head: "cmx-head", // 标题文字
+  mark: "cmx-mark", // # > [ ] ( ) ``` ~ ** 等标记符
   strong: "cmx-strong",
   em: "cmx-em",
   del: "cmx-del",
-  code: "cmx-code",        // 行内代码（围栏内由 .cm-fence-line 改写）
-  info: "cmx-info",        // ``` 后的语言名
+  code: "cmx-code", // 行内代码（围栏内由 .cm-fence-line 改写）
+  info: "cmx-info", // ``` 后的语言名
   quote: "cmx-quote",
   link: "cmx-link",
   url: "cmx-url",
   rule: "cmx-rule",
   task: "cmx-task",
-  title: "cmx-title",      // 链接 title
+  title: "cmx-title", // 链接 title
   esc: "cmx-esc",
-  plain: "cmx-plain",      // 显式"不上色"，见下
+  plain: "cmx-plain", // 显式"不上色"，见下
 } as const;
 
 export const MD_SPEC = [
-
   // 标题文字：原型 hl-head = accent + 650（**不加下划线**，默认样式那条下划线就是不一致的来源）
   { tag: [t.heading1, t.heading2, t.heading3, t.heading4, t.heading5, t.heading6], class: MD_CLASS.head },
   // 标记符统一 text-3：原型的 hl-hash / hl-lkb / hl-pipe / hl-fence 标记全是 text-3
@@ -42,13 +41,13 @@ export const MD_SPEC = [
   { tag: t.emphasis, class: MD_CLASS.em },
   { tag: t.strikethrough, class: MD_CLASS.del },
   { tag: t.monospace, class: MD_CLASS.code },
-  { tag: t.labelName, class: MD_CLASS.info },           // CodeInfo（语言名）、LinkLabel
+  { tag: t.labelName, class: MD_CLASS.info }, // CodeInfo（语言名）、LinkLabel
   { tag: t.quote, class: MD_CLASS.quote },
-  { tag: t.link, class: MD_CLASS.link },                 // 链接/图片的文字部分
+  { tag: t.link, class: MD_CLASS.link }, // 链接/图片的文字部分
   { tag: t.url, class: MD_CLASS.url },
   { tag: t.contentSeparator, class: MD_CLASS.rule },
-  { tag: t.atom, class: MD_CLASS.task },                 // GFM 任务标记 [ ] / [x]
-  { tag: t.string, class: MD_CLASS.title },              // 链接 title
+  { tag: t.atom, class: MD_CLASS.task }, // GFM 任务标记 [ ] / [x]
+  { tag: t.string, class: MD_CLASS.title }, // 链接 title
   { tag: [t.escape, t.character, t.comment], class: MD_CLASS.esc },
   // 只中性化 t.heading：defaultHighlightStyle（basicSetup 的 fallback）会给它 bold + 下划线，
   // GFM 表头正是 t.heading，不压住就会在库里冒出一条原型没有的下划线。

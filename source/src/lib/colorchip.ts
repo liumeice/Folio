@@ -20,22 +20,25 @@ export function colorToken(tok: string): string | null {
   }
   const m = tok.match(/^(rgba?|hsla?)\(([^()]*)\)$/i);
   if (!m) return null;
-  const parts = m[2].split(/[,/]/).map((x) => x.trim()).filter((x) => x !== "");
+  const parts = m[2]
+    .split(/[,/]/)
+    .map((x) => x.trim())
+    .filter((x) => x !== "");
   if (parts.length < 3 || parts.length > 4) return null;
   if (!parts.every((x) => /^\.?\d+(\.\d+)?%?$/.test(x))) return null;
-  const val = (x: string, scale: number) =>
-    x.endsWith("%") ? (parseFloat(x) / 100) * scale : parseFloat(x);
+  const val = (x: string, scale: number) => (x.endsWith("%") ? (parseFloat(x) / 100) * scale : parseFloat(x));
   if (/^rgb/i.test(m[1])) {
     const v = parts.slice(0, 3).map((x) => val(x, 255));
-    if (v.some((x) => !isFinite(x) || x < 0 || x > 255)) return null;
+    if (v.some((x) => !Number.isFinite(x) || x < 0 || x > 255)) return null;
   } else {
-    const s = val(parts[1], 100), l = val(parts[2], 100);
-    if (!isFinite(s) || !isFinite(l) || s < 0 || s > 100 || l < 0 || l > 100) return null;
-    if (!isFinite(parseFloat(parts[0]))) return null;
+    const s = val(parts[1], 100),
+      l = val(parts[2], 100);
+    if (!Number.isFinite(s) || !Number.isFinite(l) || s < 0 || s > 100 || l < 0 || l > 100) return null;
+    if (!Number.isFinite(parseFloat(parts[0]))) return null;
   }
   if (parts.length === 4) {
     const a = parts[3].endsWith("%") ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]);
-    if (!isFinite(a) || a < 0 || a > 1) return null;
+    if (!Number.isFinite(a) || a < 0 || a > 1) return null;
   }
   return tok;
 }
@@ -48,7 +51,8 @@ export function applyColorChips(root: HTMLElement): void {
       const p = t.parentElement;
       if (!p || p.closest("a,pre,button,svg,mjx-container,.cchip")) return NodeFilter.FILTER_REJECT;
       return t.data.indexOf("#") >= 0 || /rgba?\s*\(|hsla?\s*\(/i.test(t.data)
-        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP;
     },
   });
   const nodes: Text[] = [];
@@ -56,11 +60,12 @@ export function applyColorChips(root: HTMLElement): void {
   for (const t of nodes) {
     const data = t.data;
     MASTER.lastIndex = 0;
-    let m: RegExpExecArray | null, last = 0;
+    let m: RegExpExecArray | null,
+      last = 0;
     let frag: DocumentFragment | null = null;
     while ((m = MASTER.exec(data))) {
       const prev = m.index > 0 ? data[m.index - 1] : "";
-      if (/[0-9A-Za-z_-]/.test(prev)) continue;          // div#123 / xrgba(...) 类标识符不碰
+      if (/[0-9A-Za-z_-]/.test(prev)) continue; // div#123 / xrgba(...) 类标识符不碰
       const col = colorToken(m[0]);
       if (!col) continue;
       frag ??= document.createDocumentFragment();
@@ -70,7 +75,7 @@ export function applyColorChips(root: HTMLElement): void {
       const dot = document.createElement("i");
       dot.setAttribute("style", "background:" + col);
       chip.appendChild(dot);
-      chip.appendChild(document.createTextNode(m[0]));    // token 保持单一文本节点（搜索命中用）
+      chip.appendChild(document.createTextNode(m[0])); // token 保持单一文本节点（搜索命中用）
       frag.appendChild(chip);
       last = m.index + m[0].length;
     }

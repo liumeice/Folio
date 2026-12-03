@@ -12,7 +12,7 @@ export function pdfExportName(fileName: string): string {
   let base = fileName.replace(/\.(md|markdown|txt)$/i, "");
   base = base.replace(/[\x00-\x1f]/g, "").replace(ILLEGAL, "·");
   base = base.replace(/[. ]+$/, "").trim();
-  if (!base || /^·+$/.test(base)) base = t("pdf.fallbackName");   // 全非法 → 净化后只剩一串「·」也算空
+  if (!base || /^·+$/.test(base)) base = t("pdf.fallbackName"); // 全非法 → 净化后只剩一串「·」也算空
   if (RESERVED.test(base)) base = "_" + base;
   return base + ".pdf";
 }

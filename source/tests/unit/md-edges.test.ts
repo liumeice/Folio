@@ -1,8 +1,9 @@
 /* Markdown 解析的边缘分支（从 md.test.ts 的大回归面中独立出来）：
  * 列表项内缩进代码、实体 alt、跨行引用定义、列表打断段落规则、脚注续行、
  * 表格内未闭合反引号、任务序号 DOM 查询。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { installDom } from "../helpers/dom.ts";
 
 const dom = installDom();
@@ -12,7 +13,7 @@ test("列表项内再深 4 列的段落 → 项内缩进代码块", () => {
   const h = mdToHtml("- item\n\n      code line\n");
   assert.ok(h.includes('<div class="codeblock"'), h);
   assert.ok(h.includes("code line"), h);
-  assert.ok(h.includes("data-line-start=\"2\""), "代码块锚到源行号");
+  assert.ok(h.includes('data-line-start="2"'), "代码块锚到源行号");
 });
 
 test("图片 alt 的实体只透传不二次转义", () => {

@@ -12,10 +12,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-# release.sh 注入 FOLIO_VERSION 时由 build.rs 原地改 tauri 的 resource.rc 再 rc.exe 重编
-# （winres 直挂会与之资源重复→LNK1123，故只借 cc 的 VS 探测找 rc.exe）
-[target.'cfg(windows)'.build-dependencies]
-cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
@@ -23,6 +19,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-log = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
+tauri-plugin-process = "2"
 log = "0.4"
 serde.workspace = true
 serde_json.workspace = true

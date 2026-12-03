@@ -1,0 +1,13 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/main.tsx", "vite.config.ts", "scripts/*.mjs", "tests/**/*.test.ts"],
+  "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts", "scripts/**/*.mjs", "vite.config.ts"],
+  "ignore": ["dist/**", "src/assets/**", "public/**"],
+  "ignoreDependencies": [
+    "@biomejs/biome",
+    "@tauri-apps/cli",
+    "@types/jsdom",
+    "@types/node",
+    "knip"
+  ]
+}

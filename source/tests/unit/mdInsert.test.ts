@@ -1,17 +1,28 @@
 /* mdInsert：编辑窗右键插入模板的纯函数断言（方案 N-CTX-01 §3/§4） */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import {
-  calloutOp, codeBlockOp, emojiOp, hrOp, imageOp, insertBlock, linkOp, listOp, prefixLinesOp, tableOp, wrapOp, yamlOp,
+  calloutOp,
+  codeBlockOp,
   type EditOp,
+  emojiOp,
+  hrOp,
+  imageOp,
+  insertBlock,
+  linkOp,
+  listOp,
+  prefixLinesOp,
+  tableOp,
+  wrapOp,
+  yamlOp,
 } from "../../src/lib/mdInsert.ts";
 
 const apply = (src: string, op: EditOp) => src.slice(0, op.from) + op.insert + src.slice(op.to);
 
 test("表格 3×3：表头 + 分隔行 + 2 数据行，光标进第一格", () => {
   const op = tableOp("", 0, 0, 3, 3);
-  assert.equal(apply("", op),
-    "| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |");
+  assert.equal(apply("", op), "| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |");
   assert.deepEqual([op.selFrom, op.selTo], [2, 2]);
 });
 
@@ -154,7 +165,7 @@ test("标注块：非空行后整块插入并按 §3.1 补空行", () => {
   const src = "hello\nworld";
   const op = calloutOp(src, 2, 2, "NOTE");
   assert.equal(apply(src, op), "hello\n\n> [!NOTE]\n> \n\nworld");
-  assert.equal(op.selFrom, 19);   // 5(hello\n) + 2(\n\n) + 12("> [!NOTE]\n> ")
+  assert.equal(op.selFrom, 19); // 5(hello\n) + 2(\n\n) + 12("> [!NOTE]\n> ")
 });
 
 test("标注块：选区各行转引用并加类型行，选区盖住正文", () => {
@@ -179,7 +190,7 @@ test("Emoji：光标处插短代码，光标停文本之后", () => {
 });
 
 test("Emoji：代理对按 UTF-16 码元计位（与 CM6 位置同系），选区被替换", () => {
-  const src = "x😀y";           // 😀 占码元 1–2
+  const src = "x😀y"; // 😀 占码元 1–2
   const op = emojiOp(src, 1, 3, "🎉");
   assert.equal(apply(src, op), "x🎉y");
   assert.deepEqual([op.selFrom, op.selTo], [3, 3]);

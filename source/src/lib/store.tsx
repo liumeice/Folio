@@ -3,18 +3,27 @@
  *  - N1 toast 队列化，关键通知不被后续 toast 吞掉；
  *  - N4 位置防抖只是省写入，任何导航/关闭前必须 flush；
  *  - 编辑/阅读共享同一份草稿（draftSrc），复选框与编辑器不竞写。 */
-import {
-  createContext, useContext, createSignal, createEffect, onMount, type JSX, type ParentProps,
-} from "solid-js";
+import { createContext, createEffect, createSignal, type JSX, onMount, type ParentProps, useContext } from "solid-js";
 import { api, type FileChangedEvent } from "./api";
-import { swapPathPrefix } from "./filename";
 import { DEFAULT_SETTINGS } from "./defaults";
-import { t, resolveLocale } from "./i18n/index.ts";
-import type { Bookmark, BookmarkFile, DocFull, DocMeta, FormatResult, HistEntry, Position, RecentDoc, Settings } from "./types";
-
-import { isTypesetSettled, lineForSec, navForHistEntrySameDoc, navForRestorePos, type NavRequest } from "./nav";
-import { ancestorChain, buildOutlineTree } from "./oltree";
+import { swapPathPrefix } from "./filename";
+import { resolveLocale, t } from "./i18n/index.ts";
 import { headingsOfSrc } from "./md";
+import { isTypesetSettled, lineForSec, type NavRequest, navForHistEntrySameDoc, navForRestorePos } from "./nav";
+import { ancestorChain, buildOutlineTree } from "./oltree";
+import type {
+  Bookmark,
+  BookmarkFile,
+  DocFull,
+  DocMeta,
+  FormatResult,
+  HistEntry,
+  Position,
+  RecentDoc,
+  Settings,
+} from "./types";
+import { checkForUpdate, shouldCheck, UPDATE_LAST_CHECK_KEY } from "./updater";
+import { IS_DEV } from "./version";
 
 /** 行锚主链所需：文档行数（\r\n 归一后按 \n 计，与 md.ts / folio-core 同口径） */
 function srcLines(src: string): number {
@@ -26,18 +35,34 @@ function srcLines(src: string): number {
 function outlineSig(outline: readonly { sec: number; line: number; text: string }[]): string {
   return outline.map((o) => `${o.sec}:${o.line}:${o.text}`).join("\u0001");
 }
+
 import { quitApp } from "./actions";
+import { bootNavType, dismissSplash, shouldRestoreOnBoot } from "./boot";
 import * as ui from "./ui";
-import { dismissSplash, bootNavType, shouldRestoreOnBoot } from "./boot";
 
 /* ── 草稿持久化（FR-7.7，异常退出找回）：按文档路径存 localStorage ── */
 const DRAFT_PREFIX = "folio:draft:";
 function persistDraft(path: string, text: string) {
-  try { localStorage.setItem(DRAFT_PREFIX + path, JSON.stringify({ text, at: Date.now() })); } catch { /* 配额 */ }
+  try {
+    localStorage.setItem(DRAFT_PREFIX + path, JSON.stringify({ text, at: Date.now() }));
+  } catch {
+    /* 配额 */
+  }
 }
-function clearDraft(path: string) { try { localStorage.removeItem(DRAFT_PREFIX + path); } catch { /* ignore */ } }
+function clearDraft(path: string) {
+  try {
+    localStorage.removeItem(DRAFT_PREFIX + path);
+  } catch {
+    /* ignore */
+  }
+}
 function getDraft(path: string): { text: string; at: number } | null {
-  try { const r = localStorage.getItem(DRAFT_PREFIX + path); return r ? JSON.parse(r) : null; } catch { return null; }
+  try {
+    const r = localStorage.getItem(DRAFT_PREFIX + path);
+    return r ? JSON.parse(r) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 侧边面板三态：大纲 / 文档库（目录树）/ 最近打开（历史）。库与历史是两套独立清单。 */
@@ -160,7 +185,11 @@ export function useStore(): Store {
 }
 
 /** 打开页签（v1.2：多文档并行；只存标识，切换时重取文档保证与磁盘一致） */
-export interface Tab { docId: number; path: string; fileName: string }
+export interface Tab {
+  docId: number;
+  path: string;
+  fileName: string;
+}
 
 let toastSeq = 0;
 const HIST_MAX = 80;
@@ -178,16 +207,31 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   const LS_TABS_EMPTY = "folio:tabsEmpty";
   const LS_SESSION = "folio:sessionTabs";
   function markTabsState(count: number) {
-    try { if (count === 0) localStorage.setItem(LS_TABS_EMPTY, "1"); else localStorage.removeItem(LS_TABS_EMPTY); } catch { /* 隐私模式 */ }
+    try {
+      if (count === 0) localStorage.setItem(LS_TABS_EMPTY, "1");
+      else localStorage.removeItem(LS_TABS_EMPTY);
+    } catch {
+      /* 隐私模式 */
+    }
   }
   function tabsEmptyAtQuit(): boolean {
-    try { return localStorage.getItem(LS_TABS_EMPTY) === "1"; } catch { return false; }
+    try {
+      return localStorage.getItem(LS_TABS_EMPTY) === "1";
+    } catch {
+      return false;
+    }
   }
   function readSession(): { paths: string[]; active: string | null } | null {
     try {
       const s = JSON.parse(localStorage.getItem(LS_SESSION) || "null");
-      if (s && Array.isArray(s.paths)) return { paths: s.paths.filter((p: unknown) => typeof p === "string"), active: typeof s.active === "string" ? s.active : null };
-    } catch { /* ignore */ }
+      if (s && Array.isArray(s.paths))
+        return {
+          paths: s.paths.filter((p: unknown) => typeof p === "string"),
+          active: typeof s.active === "string" ? s.active : null,
+        };
+    } catch {
+      /* ignore */
+    }
     return null;
   }
   const [positionsMap, setPositionsMap] = createSignal<Record<number, Position>>({});
@@ -203,7 +247,9 @@ export function StoreProvider(props: ParentProps): JSX.Element {
    * 阅读窗显示 previewDoc（由草稿派生）而非磁盘旧文；仅「保存并返回阅读」才落盘并结束会话。 */
   const [editorSessionAlive, setEditorSessionAlive] = createSignal(false);
   const [previewDoc, setPreviewDoc] = createSignal<DocFull | null>(null);
-  function displayDoc(): DocFull | null { return previewDoc() ?? current(); }
+  function displayDoc(): DocFull | null {
+    return previewDoc() ?? current();
+  }
   /** 由草稿文本派生预览文档：重算 outline 与小节数，meta 其余字段沿用磁盘版本 */
   function buildPreviewDoc(base: DocFull, text: string): DocFull {
     const outline = headingsOfSrc(text);
@@ -229,7 +275,9 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     try {
       const active = list.find((x) => x.docId === aid)?.path ?? list[list.length - 1]?.path ?? null;
       localStorage.setItem(LS_SESSION, JSON.stringify({ paths: list.map((x) => x.path), active }));
-    } catch { /* 隐私模式 */ }
+    } catch {
+      /* 隐私模式 */
+    }
   });
   const [histIdx, setHistIdx] = createSignal(-1);
   let history: HistEntry[] = [];
@@ -239,12 +287,20 @@ export function StoreProvider(props: ParentProps): JSX.Element {
    * diskMap 仅在「读盘打开/写盘成功」两类链路刷新（switchTo / 启动恢复 / save / saveAs 覆盖分支）；
    * 打勾等内存改写走 applySaved，不动 diskMap ⇒ 脏标记立住，由「保存」统一落盘。 */
   const [diskMap, setDiskMap] = createSignal<Record<number, string>>({});
-  function setDisk(id: number, src: string) { setDiskMap((m) => ({ ...m, [id]: src })); }
+  function setDisk(id: number, src: string) {
+    setDiskMap((m) => ({ ...m, [id]: src }));
+  }
   function recomputeDirty() {
     const c = current();
-    if (!c) { setDirty(false); return; }
+    if (!c) {
+      setDirty(false);
+      return;
+    }
     const disk = diskMap()[c.meta.id];
-    if (disk === undefined) { setDirty(false); return; } // 未经读盘链路的文档（如空草稿）按干净处理
+    if (disk === undefined) {
+      setDirty(false);
+      return;
+    } // 未经读盘链路的文档（如空草稿）按干净处理
     // v1.1：预览态按「预览文本」与磁盘比较，保证页签脏点不丢；否则按编辑缓冲/阅读正文
     const working = previewDoc()?.src ?? (mode() === "edit" ? draftSrc() : c.src);
     setDirty(working !== disk);
@@ -267,6 +323,27 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     if (toasts().some((t) => t.text === text) || queue.some((q) => q.text === text)) return;
     queue.push({ text, ms });
     pump();
+  }
+
+  /* 自动更新：启动 30s 后静默检查，24h 节流；失败不打扰用户（日志/关于页可手动重试）。 */
+  function scheduleUpdateCheck() {
+    if (!api.isTauriRuntime() || IS_DEV) return;
+    const raw = localStorage.getItem(UPDATE_LAST_CHECK_KEY);
+    const last = raw ? Number(raw) : null;
+    if (!shouldCheck(Number.isFinite(last) ? last : null, Date.now())) return;
+    window.setTimeout(() => {
+      void checkForUpdate()
+        .then((version) => {
+          localStorage.setItem(UPDATE_LAST_CHECK_KEY, String(Date.now()));
+          if (version) {
+            ui.setUpdateAvailable(version);
+            toast(t("toast.update.available", { version }));
+          }
+        })
+        .catch(() => {
+          /* 启动路径不因网络失败打扰用户 */
+        });
+    }, 30_000);
   }
 
   /* ── 位置（N4） ── */
@@ -304,7 +381,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       h.ratio = p.ratio;
       h.sec = p.sec;
       h.secText = p.secText;
-      h.lineFloat = p.srcLine ?? null;   // 同文档历史绝对位置主坐标（布局无关）
+      h.lineFloat = p.srcLine ?? null; // 同文档历史绝对位置主坐标（布局无关）
     }
     try {
       await api.savePosition(cur.meta.id, p);
@@ -324,13 +401,14 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   }
 
   function setDoc(doc: DocFull) {
-    cancelDraftTimers();   // 切文档：上一文档的防抖快照不得落到新文档状态上
+    cancelDraftTimers(); // 切文档：上一文档的防抖快照不得落到新文档状态上
     const prev = current();
     // 大纲折叠状态（2026-11-18）：只在大纲真的变化时清空。sec 按顺序编号，
     // 增删标题后旧键会错位；勾选任务等「正文变、大纲不变」的更新保留用户的树。
     if (
-      !prev || prev.meta.id !== doc.meta.id
-      || (prev.outline !== doc.outline && outlineSig(prev.outline) !== outlineSig(doc.outline))
+      !prev ||
+      prev.meta.id !== doc.meta.id ||
+      (prev.outline !== doc.outline && outlineSig(prev.outline) !== outlineSig(doc.outline))
     ) {
       ui.resetOutlineFold();
     }
@@ -356,7 +434,8 @@ export function StoreProvider(props: ParentProps): JSX.Element {
         // 「放弃保存」不写盘直接关；「保存并关闭」（主按钮）先落盘再关。Esc/✕/遮罩=取消。
         // 脏检查与模式无关（阅读态打勾也拦得住）。
         const r = await ui.ask({
-          icon: "i-info", title: t("store.closeTab.title"),
+          icon: "i-info",
+          title: t("store.closeTab.title"),
           note: t("store.closeTab.note"),
           notePlain: true,
           buttons: [
@@ -384,8 +463,11 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       setActiveTabId(null);
       markTabsState(list.length);
       if (list.length === 0) {
-        setCurrent(null); setDraftSrc(""); setActiveSec(null); setNavRequest(null);
-        return;   // 空态：历史栈保留，后退自然重新开签
+        setCurrent(null);
+        setDraftSrc("");
+        setActiveSec(null);
+        setNavRequest(null);
+        return; // 空态：历史栈保留，后退自然重新开签
       }
       const neighbor = list[Math.max(0, Math.min(idx - 1, list.length - 1))] ?? list[0];
       await switchTo(await api.openDoc(neighbor.path), { record: true });
@@ -417,7 +499,10 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     ]);
   }
 
-  async function switchTo(doc: DocFull, opts?: { secText?: string | null; record?: boolean; quiet?: boolean; boot?: boolean }) {
+  async function switchTo(
+    doc: DocFull,
+    opts?: { secText?: string | null; record?: boolean; quiet?: boolean; boot?: boolean },
+  ) {
     // 落盘「离开处」的位置（N4）。审查 v3.0 P0-3：不 await——flushPosition 的同步前缀
     // （读 current()/posSource、更新 positionsMap/history）在 await 之前就已完成，后面只剩
     // 一次 savePosition IPC；写锁忙时（扫描/optimize/VACUUM）它会把切页签整个卡住。
@@ -438,7 +523,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const first = !current();
     setDisk(doc.meta.id, doc.src); // switchTo 收到的 doc 一律来自读盘（或刚落盘）链路
     setDoc(doc);
-    markTabsState(1);  // 有文档打开：清除"空页签不得恢复"标记
+    markTabsState(1); // 有文档打开：清除"空页签不得恢复"标记
     const secText = opts?.secText ?? null;
     if (secText) {
       setNavRequest({ kind: "restore", sec: null, secText, ratio: 0 });
@@ -448,8 +533,15 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       const pos = positionOf(doc);
       if (pos) {
         // v1.2 主链：章节行偏移（抗标题上方增删）；无锚旧行退回 secOff/ratio 老链（方案 §4.3）
-        setNavRequest(navForRestorePos(pos, doc.outline, srcLines(doc.src))
-          ?? { kind: "restore", sec: pos.sec, secText: pos.secText, ratio: pos.ratio, secOff: pos.secOff });
+        setNavRequest(
+          navForRestorePos(pos, doc.outline, srcLines(doc.src)) ?? {
+            kind: "restore",
+            sec: pos.sec,
+            secText: pos.secText,
+            ratio: pos.ratio,
+            secOff: pos.secOff,
+          },
+        );
         // 位置恢复同属「主动跳转」：旧库可能只有 secText，按文本兜一层
         revealOutline(pos.sec ?? doc.outline.find((o) => o.text === pos.secText)?.sec);
         // 2026-12-01 需求：不再提示「已恢复上次阅读位置」（过于频繁）
@@ -474,14 +566,19 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     if (!opts?.boot) {
       const dr = getDraft(doc.meta.path);
       if (dr && dr.at > doc.meta.mtime * 1000 + 1500 && dr.text !== doc.src) {
-        const yes = (await ui.ask({
-          icon: "i-info", title: t("store.draftFound.title"),
-          sub: t("store.draftFound.sub", { name: doc.meta.fileName }),
-          note: t("store.draftFound.note"),
-          ok: t("store.draftFound.ok"),
-        })) === true;
-        if (yes) { setDraftSrc(dr.text); setDirty(true); toast(t("store.draftRestored")); }
-        else clearDraft(doc.meta.path);
+        const yes =
+          (await ui.ask({
+            icon: "i-info",
+            title: t("store.draftFound.title"),
+            sub: t("store.draftFound.sub", { name: doc.meta.fileName }),
+            note: t("store.draftFound.note"),
+            ok: t("store.draftFound.ok"),
+          })) === true;
+        if (yes) {
+          setDraftSrc(dr.text);
+          setDirty(true);
+          toast(t("store.draftRestored"));
+        } else clearDraft(doc.meta.path);
       }
     }
   }
@@ -493,7 +590,9 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     try {
       await api.removeRecent(docId);
       void refreshDocs();
-    } catch { /* 清除失败不再叠加提示：上一次「打开失败」toast 已说明问题 */ }
+    } catch {
+      /* 清除失败不再叠加提示：上一次「打开失败」toast 已说明问题 */
+    }
   }
   async function openMeta(meta: DocMeta): Promise<boolean> {
     if (current()?.meta.id === meta.id) return true;
@@ -620,8 +719,8 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     lastReadY = ui.getViewBridge()?.scrollTop() ?? null;
     lastReadText = displayDoc()?.src ?? current()!.src;
     ui.setPendingEditorJump(targetLine ?? lastReadLine);
-    setDraftSrc(displayDoc()?.src ?? current()!.src);   // 预览态进编辑：以草稿为准
-    setPreviewDoc(null);                                // 编辑器成为唯一事实来源
+    setDraftSrc(displayDoc()?.src ?? current()!.src); // 预览态进编辑：以草稿为准
+    setPreviewDoc(null); // 编辑器成为唯一事实来源
     setEditorSessionAlive(true);
     setMode("edit");
     // 不能清脏：进编辑前可能已有打勾待存（缓冲此刻即 cur.src，recompute 结果不变）
@@ -638,14 +737,16 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const cur = current();
     if (!cur) return;
     const target = Math.max(0, Math.floor(line));
-    const off = typeof offsetPx === "number" && isFinite(offsetPx) ? offsetPx : null;
+    const off = typeof offsetPx === "number" && Number.isFinite(offsetPx) ? offsetPx : null;
     if (mode() === "edit") {
       ui.getEditorBridge()?.jumpToLineStart(target);
     } else if (editorSessionAlive()) {
       resumeEdit();
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        ui.getEditorBridge()?.focusLineStart(target, off);
-      }));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          ui.getEditorBridge()?.focusLineStart(target, off);
+        }),
+      );
     } else {
       ui.setPendingEditorCursor(target, off);
       enterEdit();
@@ -656,12 +757,15 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   function previewEdit() {
     const b = ui.getEditorBridge();
     const cur = current();
-    if (!b || !cur) { endEdit(); return; }   // 兜底：无桥按原链路退出
+    if (!b || !cur) {
+      endEdit();
+      return;
+    } // 兜底：无桥按原链路退出
     const text = b.docText();
     const line = b.topLine();
-    previewLine = line;   // resume 时用来判断阅读位置是否被用户移动过
+    previewLine = line; // resume 时用来判断阅读位置是否被用户移动过
     cancelDraftTimers();
-    setDraftSrc(text);                        // 防抖快照以最新编辑器文本为准
+    setDraftSrc(text); // 防抖快照以最新编辑器文本为准
     /* 内容没变就复用当前显示的文档对象（2026-11-24）：此前每次都 buildPreviewDoc 生成新对象，
      * Reader 见对象变化整篇重渲染，图片元素被重建、重新加载，切回阅读因此闪跳。 */
     const shown = displayDoc();
@@ -669,11 +773,10 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setMode("read");
     /* 内容未改、编辑器顶行与进编辑前一致 → 阅读位置没动过：直接还原精确 scrollTop，
      * 不做行号换算（反复切换不漂移）；否则按小数行号定位。 */
-    const untouched = lastReadText != null && text === lastReadText && lastReadY != null
-      && !ui.getEditorTouched();
+    const untouched = lastReadText != null && text === lastReadText && lastReadY != null && !ui.getEditorTouched();
     if (untouched) setNavRequest({ kind: "pixel", y: lastReadY! });
     else if (line != null) setNavRequest({ kind: "line", line });
-    recomputeDirty();                         // 脏标记 = 预览文本 vs 磁盘
+    recomputeDirty(); // 脏标记 = 预览文本 vs 磁盘
   }
   /** 进入预览时记录编辑器顶行——resume 时只有阅读位置相对它移动过才同步，
    *  避免每次切换都做一次 line↔px 往返导致累计漂移（2026-11-24）。 */
@@ -682,13 +785,19 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   /** 从预览返回编辑：恢复同一编辑器（历史/选区保留）；阅读位置移动过才跟随。
    *  修复：此前沿用编辑器旧滚动——预览里滚到别处再切回编辑还停在旧位置。 */
   function resumeEdit() {
-    if (!editorSessionAlive()) { enterEdit(); return; }
+    if (!editorSessionAlive()) {
+      enterEdit();
+      return;
+    }
     // 先取阅读态顶行（bridge 在 mode==="edit" 时会返回 null，必须在 setMode 之前读）
     const line = ui.getViewBridge()?.topLine() ?? null;
     const y = ui.getViewBridge()?.scrollTop() ?? null;
     const moved = line != null && (previewLine == null || Math.abs(line - previewLine) > 0.75);
     // 记录最新阅读现场（无论是否移动）：随后切回阅读按该像素原位还原
-    if (y != null) { lastReadY = y; lastReadLine = line; }
+    if (y != null) {
+      lastReadY = y;
+      lastReadLine = line;
+    }
     previewLine = null;
     setPreviewDoc(null);
     setMode("edit");
@@ -698,13 +807,17 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     ui.setEditorTouched(false);
     if (moved && line != null) {
       // 编辑器从隐藏转可见要等一次布局/measure；双 rAF 后再跳，避免量到 0 高度导致落到顶/底
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        b?.jumpToLine(line);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          ui.setEditorBaseline(b?.topLine() ?? null);
-          ui.setEditorTouched(false);   // 程序跳转不算用户滚动
-        }));
-      }));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          b?.jumpToLine(line);
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              ui.setEditorBaseline(b?.topLine() ?? null);
+              ui.setEditorTouched(false); // 程序跳转不算用户滚动
+            }),
+          );
+        }),
+      );
     }
   }
   /** 仅退回阅读态：不保存、不丢弃、不动脏标记。
@@ -725,8 +838,14 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   let draftTimer: number | undefined;
   let draftSyncTimer: number | undefined;
   function cancelDraftTimers() {
-    if (draftTimer !== undefined) { window.clearTimeout(draftTimer); draftTimer = undefined; }
-    if (draftSyncTimer !== undefined) { window.clearTimeout(draftSyncTimer); draftSyncTimer = undefined; }
+    if (draftTimer !== undefined) {
+      window.clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    if (draftSyncTimer !== undefined) {
+      window.clearTimeout(draftSyncTimer);
+      draftSyncTimer = undefined;
+    }
   }
   /** 当前编辑正文：保存/另存为必须取编辑器实时文本，不能等防抖快照（否则 Ctrl+S 会写旧文） */
   function editText(): string {
@@ -741,7 +860,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setDraftSrc(v);
     const cur = current();
     const changed = v !== (cur?.src ?? "");
-    recomputeDirty();   // 脏=缓冲 vs 落盘现状（打勾挂脏时打字再回删，脏仍真，§6.4）
+    recomputeDirty(); // 脏=缓冲 vs 落盘现状（打勾挂脏时打字再回删，脏仍真，§6.4）
     if (cur && changed) {
       window.clearTimeout(draftTimer);
       draftTimer = window.setTimeout(() => persistDraft(cur.meta.path, v), 400);
@@ -781,7 +900,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   let lastBmkPath: string | null = null;
   function bookmarkFile(): BookmarkFile | null {
     const cur = current();
-    return cur ? bmkFiles()[bmkKeyOf(cur.meta.path)] ?? null : null;
+    return cur ? (bmkFiles()[bmkKeyOf(cur.meta.path)] ?? null) : null;
   }
   function bookmarks(): Bookmark[] {
     return bookmarkFile()?.bookmarks ?? [];
@@ -899,13 +1018,22 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     if (ui.isDraftPath(cur.meta.path)) {
       const path = await api.pickSaveDoc(cur.meta.fileName, roots()[0] ?? null);
       if (!path) return false;
-      const res = { path, name: path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path };
-      const draftId = cur.meta.id, draftPath = cur.meta.path;
+      const res = {
+        path,
+        name:
+          path
+            .replace(/[\\/]+$/, "")
+            .split(/[\\/]/)
+            .pop() || path,
+      };
+      const draftId = cur.meta.id,
+        draftPath = cur.meta.path;
       try {
         await api.writeFile(res.path, editText());
         const next = await api.openDoc(res.path);
         cancelDraftTimers();
-        clearDraft(draftPath); ui.clearDraftPath(draftPath);
+        clearDraft(draftPath);
+        ui.clearDraftPath(draftPath);
         // CON-04：草稿已写入目标 ⇒ 先清脏标记再切换。此前 dirty 仍为 true，
         // switchTo 的"切前自动保存"会对草稿路径二次写盘 + 重登 documents 行，
         // 于是留下指向已删临时文件的死历史条目。
@@ -924,8 +1052,8 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     }
     try {
       const next = await api.saveDoc(cur.meta.path, editText(), force, cur.encoding);
-      cancelDraftTimers();               // 防抖快照/草稿写入不得在保存后再把旧文本写回 localStorage
-      setDisk(next.meta.id, next.src);   // 写盘成功 ⇒ 磁盘现状前移，脏自然归零
+      cancelDraftTimers(); // 防抖快照/草稿写入不得在保存后再把旧文本写回 localStorage
+      setDisk(next.meta.id, next.src); // 写盘成功 ⇒ 磁盘现状前移，脏自然归零
       if (mode() === "edit") {
         // 编辑态保存（2026-11-24 需求方定夺）：只写盘、清脏，**留在编辑**继续写；
         // 回阅读请用「保存并返回阅读」按钮或退出编辑。
@@ -942,7 +1070,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
         setDirty(false);
         if (prevY != null) setNavRequest({ kind: "pixel", y: prevY });
       } else {
-        applySaved(next);                // 阅读态（打勾待存被「保存」）：原位重渲染不跳顶
+        applySaved(next); // 阅读态（打勾待存被「保存」）：原位重渲染不跳顶
       }
       clearDraft(cur.meta.path);
       // 保存即覆盖磁盘：尚未处理的外部修改提示作废，watcher 回声按新 stamp 过滤
@@ -956,14 +1084,20 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       if (ui.apiErrorCode(e) === "conflict" && !force) {
         // FR-7.5：外部并发编辑 → 重新加载 / 覆盖 二选一；取消/Esc/✕/遮罩 = 零副作用（§8.6）
         const pick = await ui.ask({
-          icon: "i-info", title: t("store.conflict.title"),
+          icon: "i-info",
+          title: t("store.conflict.title"),
           note: t("store.conflict.note"),
           buttons: [
             { label: t("store.conflict.reload"), value: "reload", primary: true },
             { label: t("store.conflict.overwrite"), value: "overwrite" },
           ],
         });
-        if (pick === "reload") { setDraftSrc(cur.src); setDirty(false); await openPath(cur.meta.path); return true; }
+        if (pick === "reload") {
+          setDraftSrc(cur.src);
+          setDirty(false);
+          await openPath(cur.meta.path);
+          return true;
+        }
         if (pick === "overwrite") return await saveInner(customMsg, true);
         return false;
       }
@@ -974,12 +1108,12 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   function discard() {
     const cur = current();
     if (!cur) return;
-    cancelDraftTimers();   // 丢弃后待触发的快照/草稿写入必须一起作废
+    cancelDraftTimers(); // 丢弃后待触发的快照/草稿写入必须一起作废
     // v1.1：从磁盘基线恢复（预览期间 cur 仍是磁盘版本；diskMap 为权威兜底）
     setDraftSrc(diskMap()[cur.meta.id] ?? cur.src);
     endEdit();
     clearDraft(cur.meta.path);
-    recomputeDirty();  // Esc 只弃编辑缓冲；阅读态挂账的打勾不属于"编辑修改"，保留待存
+    recomputeDirty(); // Esc 只弃编辑缓冲；阅读态挂账的打勾不属于"编辑修改"，保留待存
     toast(dirty() ? t("store.discardedTasks") : t("store.discarded"));
   }
   /* ── 外部修改刷新（2026-11-27 方案）────────────────────────
@@ -1008,8 +1142,14 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const cur = current();
     if (!cur) return;
     const fc = ui.fileChange();
-    if (fc && !fc.exists) { toast(t("external.deleted.reloadHint")); return; }
-    if (dirty()) { ui.setFileConflict(true); return; }
+    if (fc && !fc.exists) {
+      toast(t("external.deleted.reloadHint"));
+      return;
+    }
+    if (dirty()) {
+      ui.setFileConflict(true);
+      return;
+    }
     await applyExternalReload();
   }
 
@@ -1020,7 +1160,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const bridge = ui.getEditorBridge();
     const line = bridge ? bridge.cursorLine() : 1;
     const sec = activeSec();
-    const secText = sec != null ? displayDoc()?.outline[sec - 1]?.text ?? null : null;
+    const secText = sec != null ? (displayDoc()?.outline[sec - 1]?.text ?? null) : null;
     const ratio = ui.readPct() / 100;
     let doc = pre;
     if (!doc) {
@@ -1057,7 +1197,10 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   async function manualReload(): Promise<void> {
     const cur = current();
     if (!cur) return;
-    if (ui.fileChange()) { await reloadExternal(); return; }
+    if (ui.fileChange()) {
+      await reloadExternal();
+      return;
+    }
     let doc: DocFull;
     try {
       doc = await api.openDoc(cur.meta.path);
@@ -1069,8 +1212,17 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       toast(t("external.upToDate"));
       return;
     }
-    ui.setFileChange({ path: doc.meta.path, name: doc.meta.fileName, exists: true, mtime: doc.meta.mtime, size: doc.meta.size });
-    if (dirty()) { ui.setFileConflict(true); return; }
+    ui.setFileChange({
+      path: doc.meta.path,
+      name: doc.meta.fileName,
+      exists: true,
+      mtime: doc.meta.mtime,
+      size: doc.meta.size,
+    });
+    if (dirty()) {
+      ui.setFileConflict(true);
+      return;
+    }
     await applyExternalReload(doc);
   }
 
@@ -1120,20 +1272,22 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const cur = current();
     if (!cur) return false;
     if (ui.isDraftPath(cur.meta.path)) return await save(); // 草稿的另存为=首次保存（既有链路）
-    const content = (mode() === "edit" || editorSessionAlive()) ? editText() : cur.src;
+    const content = mode() === "edit" || editorSessionAlive() ? editText() : cur.src;
     const dir = cur.meta.path.replace(/[\\/][^\\/]*$/, "");
     const path = await api.pickSaveDoc(cur.meta.fileName, dir || (roots()[0] ?? null));
     if (!path) return false;
-    const line = mode() === "edit"
-      ? (ui.getEditorBridge()?.topLine() ?? null)
-      : (ui.getViewBridge()?.topLine() ?? null);
+    const line =
+      mode() === "edit" ? (ui.getEditorBridge()?.topLine() ?? null) : (ui.getViewBridge()?.topLine() ?? null);
     try {
       const norm = (p: string) => p.replace(/[\\/]+/g, "/").toLowerCase();
       if (norm(path) === norm(cur.meta.path)) {
         // 选回原路径＝就地覆盖：写盘即磁盘现状前移，不切页签（编码随来源，GBK 文档不被转码）
         await api.writeFile(path, content, cur.encoding);
         setDisk(cur.meta.id, content);
-        if (mode() === "edit") { setDraftSrc(content); endEdit(); } else recomputeDirty();
+        if (mode() === "edit") {
+          setDraftSrc(content);
+          endEdit();
+        } else recomputeDirty();
         toast(t("store.savedAs", { name: cur.meta.fileName }));
         return true;
       }
@@ -1145,7 +1299,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
         void (async () => {
           try {
             const f = oldF ?? (await api.loadBookmarks(oldPath));
-            if (!f || !f.bookmarks.length) return;
+            if (!f?.bookmarks.length) return;
             const name = path.split(/[\\/]/).pop() ?? cur.meta.fileName;
             const copy: BookmarkFile = {
               ...f,
@@ -1163,7 +1317,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       const next = await api.openDoc(path);
       const oldId = cur.meta.id;
       if (mode() === "edit") endEdit();
-      else setDirty(false);            // 必须先归零再 switchTo：防其脏自动保存把副本又写回原文件
+      else setDirty(false); // 必须先归零再 switchTo：防其脏自动保存把副本又写回原文件
       await switchTo(next);
       retargetTab(oldId, next.meta.id);
       if (line != null) setNavRequest({ kind: "line", line });
@@ -1171,7 +1325,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       return true;
     } catch (e) {
       toast(t("store.saveAsFailed") + ui.fmtErr(e));
-      recomputeDirty();                // 半途失败（如 openDoc 出错）：挂账的打勾/编辑仍须可见
+      recomputeDirty(); // 半途失败（如 openDoc 出错）：挂账的打勾/编辑仍须可见
       return false;
     }
   }
@@ -1180,7 +1334,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   async function applySaved(next: DocFull) {
     const p = posSource ? posSource() : null;
     setDoc(next);
-    recomputeDirty();  // 本函数语义=「内存已改、磁盘未动」：脏必须如实挂起（打勾手动保存链路）
+    recomputeDirty(); // 本函数语义=「内存已改、磁盘未动」：脏必须如实挂起（打勾手动保存链路）
     if (!p) return;
     // 本函数全部调用方都是「版式不变」的内存更新（勾选翻转）：用采集瞬间的原始 scrollTop 复位。
     // line↔px 换算互非逆（pxFromLine 以块自身 bottom 插值、lineFromAnchors 以 next.top 采样），
@@ -1201,7 +1355,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   function applyFormatted(r: FormatResult) {
     const cur = current();
     if (!cur) return;
-    cancelDraftTimers();   // 格式化前的防抖快照不得把旧文本写回草稿
+    cancelDraftTimers(); // 格式化前的防抖快照不得把旧文本写回草稿
     // 格式化可能增删空行 → sec/行号整体平移：大纲真变了才清空折叠状态
     if (outlineSig(cur.outline) !== outlineSig(r.outline)) ui.resetOutlineFold();
     const meta: DocMeta = {
@@ -1209,7 +1363,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       wordCount: r.wordCount,
       headCount: r.headCount,
       secCount: r.secCount,
-      title: r.title ?? cur.meta.title,   // 首行由 "#标题" 变 "# 标题" 时标题即刻跟上
+      title: r.title ?? cur.meta.title, // 首行由 "#标题" 变 "# 标题" 时标题即刻跟上
     };
     setCurrent({ ...cur, meta, src: r.text, outline: r.outline });
     setDocs((ds) => ds.map((d) => (d.id === meta.id ? meta : d)));
@@ -1237,7 +1391,9 @@ export function StoreProvider(props: ParentProps): JSX.Element {
         localStorage.setItem(DRAFT_PREFIX + next.path, raw);
         localStorage.removeItem(DRAFT_PREFIX + oldPath);
       }
-    } catch { /* 配额：草稿搬家失败不拦重命名本身 */ }
+    } catch {
+      /* 配额：草稿搬家失败不拦重命名本身 */
+    }
     // 书签文件随文档改名（方案 §7.2）：先搬内存缓存防载入竞态，再冲刷旧键→改名→补载新文件
     {
       const oldKey = bmkKeyOf(oldPath);
@@ -1276,19 +1432,28 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       const path = swapPathPrefix(d.path, oldDir, newDir);
       if (!path) return d;
       const sep = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
-      return { ...d, path, dir: sep > 0 ? path.slice(0, sep) : d.dir, fileName: sep >= 0 ? path.slice(sep + 1) : d.fileName };
+      return {
+        ...d,
+        path,
+        dir: sep > 0 ? path.slice(0, sep) : d.dir,
+        fileName: sep >= 0 ? path.slice(sep + 1) : d.fileName,
+      };
     };
     setDocs((ds) => ds.map(remap));
-    setRecents((rs) => rs.map((ent) => {
-      const m = remap(ent.meta);
-      return m === ent.meta ? ent : { ...ent, meta: m };
-    }));
-    setTabs((ts) => ts.map((t) => {
-      const path = swapPathPrefix(t.path, oldDir, newDir);
-      if (!path) return t;
-      const sep = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
-      return { ...t, path, fileName: sep >= 0 ? path.slice(sep + 1) : t.fileName };
-    }));
+    setRecents((rs) =>
+      rs.map((ent) => {
+        const m = remap(ent.meta);
+        return m === ent.meta ? ent : { ...ent, meta: m };
+      }),
+    );
+    setTabs((ts) =>
+      ts.map((t) => {
+        const path = swapPathPrefix(t.path, oldDir, newDir);
+        if (!path) return t;
+        const sep = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+        return { ...t, path, fileName: sep >= 0 ? path.slice(sep + 1) : t.fileName };
+      }),
+    );
     const cur = current();
     if (cur) {
       const meta = remap(cur.meta);
@@ -1302,7 +1467,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     try {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const key = localStorage.key(i);
-        if (!key || !key.startsWith(DRAFT_PREFIX)) continue;
+        if (!key?.startsWith(DRAFT_PREFIX)) continue;
         const np = swapPathPrefix(key.slice(DRAFT_PREFIX.length), oldDir, newDir);
         if (np && np !== key.slice(DRAFT_PREFIX.length)) {
           const raw = localStorage.getItem(key);
@@ -1312,7 +1477,9 @@ export function StoreProvider(props: ParentProps): JSX.Element {
           }
         }
       }
-    } catch { /* 配额：同 applyRenamed 口径 */ }
+    } catch {
+      /* 配额：同 applyRenamed 口径 */
+    }
   }
 
   /* ── 设置写入（P1-6）：拖动滑杆时内存/CSS 立即变，SQLite 写入合并 250ms ──
@@ -1323,13 +1490,14 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   let pendingSettings: Settings | null = null;
   let settingsWrite: Promise<void> = Promise.resolve();
   function flushSettings(): Promise<void> {
-    if (settingsTimer !== undefined) { window.clearTimeout(settingsTimer); settingsTimer = undefined; }
+    if (settingsTimer !== undefined) {
+      window.clearTimeout(settingsTimer);
+      settingsTimer = undefined;
+    }
     const next = pendingSettings;
     pendingSettings = null;
     if (!next) return settingsWrite;
-    settingsWrite = settingsWrite
-      .then(() => api.setSettings(next))
-      .catch(() => undefined);
+    settingsWrite = settingsWrite.then(() => api.setSettings(next)).catch(() => undefined);
     return settingsWrite;
   }
   function saveSettings(patch: Partial<Settings>) {
@@ -1384,10 +1552,12 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     // 真发生了模板替换（返回数 >0）时列表里的内置行（标题/统计）已过时，重取一次再落信号
     let docsList = list;
     try {
-      if (await api.syncBuiltinDocs(resolveLocale(st?.language), true) > 0) {
+      if ((await api.syncBuiltinDocs(resolveLocale(st?.language), true)) > 0) {
         docsList = await api.listDocs().catch(() => list);
       }
-    } catch { /* 兜底：setup 已按持久化设置初同步 */ }
+    } catch {
+      /* 兜底：setup 已按持久化设置初同步 */
+    }
     if (posList) setPositionsMap(Object.fromEntries(posList));
     setDocs(docsList);
     setRecents(rc);
@@ -1404,12 +1574,20 @@ export function StoreProvider(props: ParentProps): JSX.Element {
      * 无会话（旧版本升级）才回落到"最近打开一篇"的旧链路。 */
     const sess = readSession();
     const allowRestore = !tabsEmptyAtQuit() && shouldRestoreOnBoot(settings().restoreOnLaunch, bootNavType());
-    if (allowRestore && sess && sess.paths.length) {
+    if (allowRestore && sess?.paths.length) {
       for (const p of sess.paths) {
-        try { await switchTo(await api.openDoc(p), { quiet: true, boot: true }); } catch { /* 缺失/不可读：跳过 */ }
+        try {
+          await switchTo(await api.openDoc(p), { quiet: true, boot: true });
+        } catch {
+          /* 缺失/不可读：跳过 */
+        }
       }
       if (sess.active && tabs().some((tab) => tab.path === sess.active)) {
-        try { await switchTo(await api.openDoc(sess.active), { boot: true }); } catch { /* ignore */ }
+        try {
+          await switchTo(await api.openDoc(sess.active), { boot: true });
+        } catch {
+          /* ignore */
+        }
       }
       setBooted(true);
     } else if (allowRestore && restore) {
@@ -1450,7 +1628,11 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       /* ignore */
     }
     void listenTauriOpen();
-    window.addEventListener("beforeunload", () => { void flushPosition(); flushSettings(); });
+    scheduleUpdateCheck();
+    window.addEventListener("beforeunload", () => {
+      void flushPosition();
+      flushSettings();
+    });
     // 调试通道（FR-8.3 对应物）：#doc=<slug>[&sec=<标题>] 实时定位（正式版生产用 folio://）
     window.addEventListener("hashchange", () => {
       const raw = location.hash.replace(/^#/, "");
@@ -1471,20 +1653,82 @@ export function StoreProvider(props: ParentProps): JSX.Element {
       });
       // UI-02：Alt+F4/任务栏关闭被 Rust 拦成事件打回前端——走与标题栏 ✕ 完全相同的
       // 「落盘位置 → 脏检查 → 确认 → destroy」流程；用户在确认框点取消则窗口保持打开。
-      onCloseRequest(() => { void quitApp(store); });
+      onCloseRequest(() => {
+        void quitApp(store);
+      });
     });
   }
 
   const store: Store = {
-    docs, recents, roots, current, displayDoc, editorSessionAlive, settings, positionsMap,
-    mode, dirty, saving, side, focusMode, activeSec, toasts, navRequest, histIdx, histLen: () => history.length, draftSrc,
-    tabs, activeTabId, closeTab,
-    refreshDocs, openMeta, openPath, openSlug, requestAnchor, revealOutline,
-    enterEdit, enterEditAt, toggleEdit, cancelEdit, pushHist, setDraft, markDraftChanged, noteDraftTick, bookmarkFile, bookmarks, addBookmark, updateBookmark, removeBookmark, flushBookmarks, save, saveSmart, saveAndReturn, saveAs, discard, applySaved, applyFormatted, applyRenamed, applyRenamedFolder,
-    noteExternalChange, reloadExternal, applyExternalReload, keepExternal, dismissExternal, manualReload,
-    saveSettings, flushSettings, setSide, toggleFocus, toast, setActiveSec,
-    schedulePosition, flushPosition, providePositionSource,
-    back, forward, clearNav,
+    docs,
+    recents,
+    roots,
+    current,
+    displayDoc,
+    editorSessionAlive,
+    settings,
+    positionsMap,
+    mode,
+    dirty,
+    saving,
+    side,
+    focusMode,
+    activeSec,
+    toasts,
+    navRequest,
+    histIdx,
+    histLen: () => history.length,
+    draftSrc,
+    tabs,
+    activeTabId,
+    closeTab,
+    refreshDocs,
+    openMeta,
+    openPath,
+    openSlug,
+    requestAnchor,
+    revealOutline,
+    enterEdit,
+    enterEditAt,
+    toggleEdit,
+    cancelEdit,
+    pushHist,
+    setDraft,
+    markDraftChanged,
+    noteDraftTick,
+    bookmarkFile,
+    bookmarks,
+    addBookmark,
+    updateBookmark,
+    removeBookmark,
+    flushBookmarks,
+    save,
+    saveSmart,
+    saveAndReturn,
+    saveAs,
+    discard,
+    applySaved,
+    applyFormatted,
+    applyRenamed,
+    applyRenamedFolder,
+    noteExternalChange,
+    reloadExternal,
+    applyExternalReload,
+    keepExternal,
+    dismissExternal,
+    manualReload,
+    saveSettings,
+    flushSettings,
+    setSide,
+    toggleFocus,
+    toast,
+    setActiveSec,
+    schedulePosition,
+    flushPosition,
+    providePositionSource,
+    back,
+    forward,
+    clearNav,
     isTauri: api.isTauriRuntime(),
   };
 

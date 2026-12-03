@@ -1,35 +1,45 @@
 /* 阅读视图：渲染 + 滚动联动 + 位置源注册 + 导航执行 + 任务勾选/外链/图片。
  * 语义全部对齐 PRD：FR-2（渲染）、FR-3（大纲联动/判据）、FR-4（恢复）、FR-5（历史）、FR-7.6（勾选）。 */
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
-import { useStore } from "../lib/store";
-import { api } from "../lib/api";
-import * as ui from "../lib/ui";
-import { mdToHtml, taskOrdinalOf, flipTaskInSrc, setSoftBreakBr, type RenderOptions } from "../lib/md";
-import { buildRenderOptions } from "../lib/renderOptions";
-import { commonEditRange } from "../lib/textedit";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { revealInFolder } from "../lib/actions";
-import { bmkNorm, newRangeBookmark, resolveBookmarks, type BlockView, type ResolvedBookmark } from "../lib/bookmarks";
+import { api } from "../lib/api";
+import { type BlockView, bmkNorm, newRangeBookmark, type ResolvedBookmark, resolveBookmarks } from "../lib/bookmarks";
 import { applyColorChips } from "../lib/colorchip";
-import { countWords } from "../lib/wordcount";
 import { t, tp } from "../lib/i18n";
-import { formatNumber } from "../lib/i18n/format";
 import { detectContentLang } from "../lib/i18n/detect";
+import { formatNumber } from "../lib/i18n/format";
 import { typesetMathIn } from "../lib/mathjax";
+import { flipTaskInSrc, mdToHtml, type RenderOptions, setSoftBreakBr, taskOrdinalOf } from "../lib/md";
 import { renderMermaid } from "../lib/mermaidRender";
-import { renderZenuml } from "../lib/zenumlRender";
 import {
-  ACTIVE_SEC_ZONE, HEAD_OFFSET, SYNC_EPSILON,
-  lineFromAnchors, pxFromLine, lineOffFromLine,
-  registerAnchorCompensate, markTypesetSettled, type AnchorBlk,
+  ACTIVE_SEC_ZONE,
+  type AnchorBlk,
+  HEAD_OFFSET,
+  lineFromAnchors,
+  lineOffFromLine,
+  markTypesetSettled,
+  pxFromLine,
+  registerAnchorCompensate,
+  SYNC_EPSILON,
 } from "../lib/nav";
+import { buildRenderOptions } from "../lib/renderOptions";
+import { useStore } from "../lib/store";
+import { commonEditRange } from "../lib/textedit";
 import type { DocFull } from "../lib/types";
+import * as ui from "../lib/ui";
+import { countWords } from "../lib/wordcount";
+import { renderZenuml } from "../lib/zenumlRender";
 
 /** 大纲坐标系：只认携带 data-sec 的标题（引用块/提示块内的标题无锚点，见 lib/md.ts CON-02） */
 const HSEC = "h1[data-sec],h2[data-sec],h3[data-sec],h4[data-sec],h5[data-sec],h6[data-sec]";
 
 const clip = (u: string) => (u.length > 48 ? u.slice(0, 48) + "…" : u);
 function decodeSafe(s: string): string {
-  try { return decodeURIComponent(s); } catch { return s; }
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 /** 词法拼接 base + rel（相对 .md 链接用；与 folio-fs::normalize_join 同思路，不触盘）。
  *  保留盘符/共享名根，".." 最多退到根为止，不越界。 */
@@ -39,8 +49,9 @@ function joinDocPath(baseDir: string, rel: string): string | null {
   const parts = baseDir.split(/[\\/]/);
   for (const seg of rel.split(/[\\/]/)) {
     if (seg === "" || seg === ".") continue;
-    if (seg === "..") { if (parts.length > 1) parts.pop(); }
-    else parts.push(seg);
+    if (seg === "..") {
+      if (parts.length > 1) parts.pop();
+    } else parts.push(seg);
   }
   return parts.length ? parts.join(sep) : null;
 }
@@ -66,9 +77,24 @@ export default function Reader() {
   let pencil!: HTMLButtonElement;
   let pencilHideTimer = 0;
   const [readerCtx, setReaderCtx] = createSignal<{
-    x: number; y: number; line: number; off: number | null; text: string; sel: string; raw: string;
+    x: number;
+    y: number;
+    line: number;
+    off: number | null;
+    text: string;
+    sel: string;
+    raw: string;
     /** 选区书签数据（右键时采集；无选区为 null，「添加书签」置灰） */
-    bm: { line: number; endLine: number; quote: string; blockText: string; section?: string; sectionLine?: number; ax: number; yb: number } | null;
+    bm: {
+      line: number;
+      endLine: number;
+      quote: string;
+      blockText: string;
+      section?: string;
+      sectionLine?: number;
+      ax: number;
+      yb: number;
+    } | null;
   } | null>(null);
 
   /* 渲染 chrome 文案（P4b，设计 §4.6.1）：随 locale() 重算；mdToHtml/图表渲染器共用这一份。
@@ -77,15 +103,15 @@ export default function Reader() {
 
   /* ══ 滚动同步坐标设施（方案 v1.2 §4.1/§4.2）══
    * 一把尺：小数源码行号 lineFloat；阅读窗几何一律经 data-line-start/end 锚点块表换算。 */
-  let layoutEpoch = 0;                            // 排版/主题/尺寸变化 → 锚点表几何失效
-  let lastNav: ReturnType<typeof s.navRequest> = null; // 等待"终局重放"的定位请求
-  let replayRounds = 0;
-  let settleDeadline = 0;
-  let scrollGuardUntil = 0;                       // 程序滚动豁免窗（ms）
+  let layoutEpoch = 0; // 排版/主题/尺寸变化 → 锚点表几何失效
+  let _lastNav: ReturnType<typeof s.navRequest> = null; // 等待"终局重放"的定位请求
+  let _replayRounds = 0;
+  let _settleDeadline = 0;
+  let scrollGuardUntil = 0; // 程序滚动豁免窗（ms）
   let pendingImages: Promise<void> = Promise.resolve();
-  let lastTopLine = 0;                            // 视口顶行号（设置变更后原位还原用）
-  let lastWordCount = 0;                          // 最近一次渲染的字数（任务勾选 fast path 增量维护）
-  let curDoc: DocFull | null = null;              // 补偿路径同步读文档（避开信号）
+  let lastTopLine = 0; // 视口顶行号（设置变更后原位还原用）
+  let lastWordCount = 0; // 最近一次渲染的字数（任务勾选 fast path 增量维护）
+  let curDoc: DocFull | null = null; // 补偿路径同步读文档（避开信号）
   const lineCountCache = new WeakMap<DocFull, number>();
 
   /** 所有程序写 scrollTop 的唯一通道（applyNav/补偿/重放/设置还原）：
@@ -95,34 +121,54 @@ export default function Reader() {
     scrollGuardUntil = Date.now() + 100;
   }
 
-  interface AnchorSet { blks: AnchorBlk[]; els: HTMLElement[]; docLines: number }
+  interface AnchorSet {
+    blks: AnchorBlk[];
+    els: HTMLElement[];
+    docLines: number;
+  }
   let anchorsCache: { key: string; set: AnchorSet } | null = null;
   /** 影响排版几何的设置签名（不含 theme：颜色不改度量，图表变色由补偿层接住）+ 视口宽（侧栏/焦点模式） */
   function typeSig(): string {
     const st = s.settings();
-    return [st.serif, st.fsSerif, st.fsSans, st.width, st.lh, st.letterSpacing,
-      st.paraSpacing, st.align, st.codeFs, st.tableDensity, view ? view.clientWidth : 0].join("|");
+    return [
+      st.serif,
+      st.fsSerif,
+      st.fsSans,
+      st.width,
+      st.lh,
+      st.letterSpacing,
+      st.paraSpacing,
+      st.align,
+      st.codeFs,
+      st.tableDensity,
+      view ? view.clientWidth : 0,
+    ].join("|");
   }
   function anchors(doc: DocFull): AnchorSet | null {
-    if (!view || !article || !article.isConnected) return null;
+    if (!view || !article?.isConnected) return null;
     const key = doc.meta.id + "|" + renderSeq + "|" + layoutEpoch + "|" + typeSig();
     if (anchorsCache && anchorsCache.key === key) return anchorsCache.set;
     const raw = [...article.querySelectorAll<HTMLElement>("[data-line-start]")];
     if (!raw.length) return null;
     const vr = view.getBoundingClientRect();
     const baseTop = vr.top - view.scrollTop;
-    const pairs = raw.map((el) => {
-      const st = Number(el.getAttribute("data-line-start"));
-      const enRaw = Number(el.getAttribute("data-line-end"));
-      const en = Number.isFinite(enRaw) && enRaw >= st ? enRaw : st;
-      const r = el.getBoundingClientRect();
-      const top = Math.max(0, r.top - baseTop);
-      return { el, blk: { start: st, end: en, top, bottom: Math.max(top, r.bottom - baseTop) } };
-    }).filter((p) => Number.isFinite(p.blk.start));
+    const pairs = raw
+      .map((el) => {
+        const st = Number(el.getAttribute("data-line-start"));
+        const enRaw = Number(el.getAttribute("data-line-end"));
+        const en = Number.isFinite(enRaw) && enRaw >= st ? enRaw : st;
+        const r = el.getBoundingClientRect();
+        const top = Math.max(0, r.top - baseTop);
+        return { el, blk: { start: st, end: en, top, bottom: Math.max(top, r.bottom - baseTop) } };
+      })
+      .filter((p) => Number.isFinite(p.blk.start));
     // 二分不变量=按 top 升序（文档序通常成立；防御性同键双排序保持 els 配对）
     pairs.sort((a, b) => a.blk.top - b.blk.top || a.blk.start - b.blk.start);
     let n = lineCountCache.get(doc);
-    if (n == null) { n = doc.src.replace(/\r\n/g, "\n").split("\n").length; lineCountCache.set(doc, n); }
+    if (n == null) {
+      n = doc.src.replace(/\r\n/g, "\n").split("\n").length;
+      lineCountCache.set(doc, n);
+    }
     const set: AnchorSet = { blks: pairs.map((p) => p.blk), els: pairs.map((p) => p.el), docLines: n };
     anchorsCache = { key, set };
     return set;
@@ -137,13 +183,21 @@ export default function Reader() {
   function scrollToLine(line: number, doc: DocFull) {
     lastTopLine = line;
     const A = anchors(doc);
-    if (!A) { programScroll(() => { view.scrollTop = 0; }); return; }
+    if (!A) {
+      programScroll(() => {
+        view.scrollTop = 0;
+      });
+      return;
+    }
     const y = pxFromLine(A.blks, line, A.docLines);
-    if (y != null) programScroll(() => { view.scrollTop = y; });
+    if (y != null)
+      programScroll(() => {
+        view.scrollTop = y;
+      });
   }
   /** 勾选保存的"同文"判定：归一化行尾 + 抹平勾选状态（[ ] / [x]），其余字节必须一致。
    *  保存链路可能因编码/写盘把 CRLF 归一成 LF；不归一化会被误判成整篇变化而重渲染（跳因）。 */
-  function stripTaskMarks(src: string): string {
+  function _stripTaskMarks(src: string): string {
     return src.replace(/\r\n?/g, "\n").replace(/^(\s*(?:[-*+]|\d+[.)])\s+)\[(?: |x|X)\]/gm, "$1[ ]");
   }
 
@@ -158,18 +212,28 @@ export default function Reader() {
   function compensateDom(fn: () => void) {
     const doc = curDoc;
     const A = doc && s.mode() === "read" ? anchors(doc) : null;
-    if (!A) { fn(); layoutEpoch++; return; }
+    if (!A) {
+      fn();
+      layoutEpoch++;
+      return;
+    }
     const y = view.scrollTop;
     let idx = A.blks.findIndex((b) => b.bottom > y + 1);
     if (idx < 0) idx = A.blks.length - 1;
     const el = A.els[idx];
-    if (!el || !el.isConnected) { fn(); layoutEpoch++; return; }
+    if (!el?.isConnected) {
+      fn();
+      layoutEpoch++;
+      return;
+    }
     const before = el.getBoundingClientRect().top;
     fn();
     layoutEpoch++;
     const dy = el.getBoundingClientRect().top - before;
     if (Math.abs(dy) >= 1) {
-      programScroll(() => { view.scrollTop = Math.max(0, view.scrollTop + dy); });
+      programScroll(() => {
+        view.scrollTop = Math.max(0, view.scrollTop + dy);
+      });
     }
   }
 
@@ -188,7 +252,7 @@ export default function Reader() {
     if (s.mode() === "edit") return;
     if (!doc) {
       if (lastRendered !== null) {
-        article.removeAttribute("lang");   // 空态是 UI chrome：不残留上一篇文档的语言判定（P5）
+        article.removeAttribute("lang"); // 空态是 UI chrome：不残留上一篇文档的语言判定（P5）
         article.innerHTML = emptyHtml();
         ui.setReadPct(0);
         s.setActiveSec(null);
@@ -203,12 +267,14 @@ export default function Reader() {
        * 注意不能放宽成"仅任务标记不同也跳过"（旧 stripTaskMarks 口径）：从编辑窗把
        * [x] 改成 [ ] 后保存再切预览，差异恰好只在任务标记、DOM 无人就地更新，
        * 会永远显示旧勾选（需求方 2026-11-30 缺陷）。 */
-      const sameSrc = lastRendered != null && softBr === lastSoftBr
-        && doc.meta.id === lastRendered.meta.id
-        && doc.src === lastRendered.src;
+      const sameSrc =
+        lastRendered != null &&
+        softBr === lastSoftBr &&
+        doc.meta.id === lastRendered.meta.id &&
+        doc.src === lastRendered.src;
       lastRendered = doc;
       lastSoftBr = softBr;
-      setSoftBreakBr(softBr);   // 渲染前落开关（App 级 effect 已设一次，这里兜顺序）
+      setSoftBreakBr(softBr); // 渲染前落开关（App 级 effect 已设一次，这里兜顺序）
       // 只跳过 DOM 重建；下方 rAF 里的 applyNav（像素原位还原）仍要执行
       if (!sameSrc) render(doc);
     }
@@ -227,12 +293,17 @@ export default function Reader() {
    *  勾选 fast path 每次即时调用本函数，语言切换后不会残留旧文案缓存。 */
   function subHtml(wc: number, doc: DocFull): string {
     const mins = Math.max(1, Math.round(wc / 400));
-    return '<div class="sub"><svg class="ico"><use href="#i-file-text"/></svg><span>' +
+    return (
+      '<div class="sub"><svg class="ico"><use href="#i-file-text"/></svg><span>' +
       tp("reader.chars", wc, { count: formatNumber(wc) }) +
-      "</span><span>·</span><span>" + tp("reader.minutes", mins, { count: formatNumber(mins) }) +
-      "</span><span>·</span><span>" + tp("reader.sections", doc.meta.secCount, { count: formatNumber(doc.meta.secCount) }) +
-      "</span><span>·</span><span>" + t("reader.updated", { date: fmtDate(doc.meta.mtime) }) +
-      "</span></div>";
+      "</span><span>·</span><span>" +
+      tp("reader.minutes", mins, { count: formatNumber(mins) }) +
+      "</span><span>·</span><span>" +
+      tp("reader.sections", doc.meta.secCount, { count: formatNumber(doc.meta.secCount) }) +
+      "</span><span>·</span><span>" +
+      t("reader.updated", { date: fmtDate(doc.meta.mtime) }) +
+      "</span></div>"
+    );
   }
   /** 任务勾选 fast path 的 .sub 同步：只换一小段 HTML，不重算整篇字数 */
   function updateSubStats(wc: number, doc: DocFull) {
@@ -241,12 +312,12 @@ export default function Reader() {
   }
 
   function render(doc: DocFull) {
-    ui.clearHits();           // 旧命中标记随 DOM 消亡，浮动条状态同步清零
+    ui.clearHits(); // 旧命中标记随 DOM 消亡，浮动条状态同步清零
     const seq = ++renderSeq;
     curDoc = doc;
-    anchorsCache = null;      // 新 DOM：锚点表作废
+    anchorsCache = null; // 新 DOM：锚点表作废
     lastTopLine = 0;
-    markTypesetSettled(-1);   // 新一版内容尚未排版：ratio 落定门重新关闸（同文档重开也不豁免）
+    markTypesetSettled(-1); // 新一版内容尚未排版：ratio 落定门重新关闸（同文档重开也不豁免）
     performance.mark("folio:render:start");
     // P5（设计 §4.13 / §4.6.6）：正文语言按文档内容判定，与 UI locale 解耦——
     // 切换界面语言不改变 article lang；判不出（null）就不设，交给浏览器默认。
@@ -260,7 +331,9 @@ export default function Reader() {
     // ① src 预筛：正文没有任何颜色 token 的文档直接跳过（大文档省 55–63 ms DOM 遍历）；
     // ② 有颜色的延后一帧：色块纯装饰，不参与锚点/大纲/进度几何，首帧文字先出。
     if (/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(doc.src)) {
-      requestAnimationFrame(() => { if (seq === renderSeq) applyColorChips(article); });
+      requestAnimationFrame(() => {
+        if (seq === renderSeq) applyColorChips(article);
+      });
     }
     const h1 = article.querySelector("h1");
     if (h1) {
@@ -268,8 +341,8 @@ export default function Reader() {
       lastWordCount = countWords(doc.src);
       h1.insertAdjacentHTML("afterend", subHtml(lastWordCount, doc));
     }
-    scheduleLineNumbers();   // 行号层：DOM 就绪即建（图片/图表落定后 ResizeObserver 再重建）
-    refreshAnnotations();    // 标注层：解析锚点、画旗标与引用高亮
+    scheduleLineNumbers(); // 行号层：DOM 就绪即建（图片/图表落定后 ResizeObserver 再重建）
+    refreshAnnotations(); // 标注层：解析锚点、画旗标与引用高亮
     // P0-3 让路首屏：文字（含 .sub）已进 DOM，图片水合与代码着色挪到下一帧；
     // codehl 模块本身也是动态的（P0-2），highlight.js 不进入口包。
     requestAnimationFrame(() => {
@@ -277,11 +350,14 @@ export default function Reader() {
       const run = () => {
         if (seq !== renderSeq) return;
         performance.mark("folio:images:start");
-        pendingImages = hydrateImages(doc, seq).finally(() => {   // v1.2：图片水合收编进 typesetDone 组成项（二轮评审 3.2）
+        pendingImages = hydrateImages(doc, seq).finally(() => {
+          // v1.2：图片水合收编进 typesetDone 组成项（二轮评审 3.2）
           performance.mark("folio:images:end");
           performance.measure("folio:images", "folio:images:start", "folio:images:end");
         });
-        void import("../lib/codehl").then((m) => { if (seq === renderSeq) void m.highlightCodeBlocks(article); });
+        void import("../lib/codehl").then((m) => {
+          if (seq === renderSeq) void m.highlightCodeBlocks(article);
+        });
         void typesetDoc(doc, seq); // 公式 → 图表（内部自守卫；库缺失时各自退化 pre，不惊主流程）
       };
       // P2-4：让完一帧再让完空闲——主线程忙时压后处理，800ms 超时兜底保证最终执行
@@ -293,11 +369,17 @@ export default function Reader() {
   /* 主题 ⇄ 图表配色（需求方反馈：切亮色流程图仍黑）：mermaid SVG 是烘焙色，主题变化必须原位重渲。
    * 主题值直接取 settings 信号传入——App 落 data-theme 的 effect 与本效果同源不同序，读 DOM 会慢半拍。
    * MathJax 公式用 currentColor，自动随主题，无需重排。defer 跳过首轮（首排在 typesetDoc 链里）。 */
-  createEffect(on(() => s.settings().theme, (theme, prev) => {
-    if (prev === undefined || theme === prev) return;
-    void renderMermaid(article, undefined, theme, renderOptions());
-    void renderZenuml(article, theme, renderOptions());
-  }, { defer: true }));
+  createEffect(
+    on(
+      () => s.settings().theme,
+      (theme, prev) => {
+        if (prev === undefined || theme === prev) return;
+        void renderMermaid(article, undefined, theme, renderOptions());
+        void renderZenuml(article, theme, renderOptions());
+      },
+      { defer: true },
+    ),
+  );
 
   /* 公式/图表排版链（MathJax + Mermaid 集成 §3.1；v1.2 升级为显式排版完成信号）：
    * innerHTML 之后才准排版。顺序：math 在前、mermaid await math ——mermaid 内部要调 MathJax
@@ -318,12 +400,15 @@ export default function Reader() {
       await renderMermaid(article, undefined, s.settings().theme, renderOptions());
       if (seq !== renderSeq || !sameDoc(doc)) return;
       await renderZenuml(article, s.settings().theme, renderOptions()); // zenuml 原生通道（@zenuml/core，mermaid v11 已不含该类型）
-      await pendingImages;                              // 远程/本地图片尺寸落定（load 迟到由兜底层再收）
+      await pendingImages; // 远程/本地图片尺寸落定（load 迟到由兜底层再收）
       if (seq !== renderSeq || !sameDoc(doc)) return;
       onTypesetSettled(doc, seq);
       // 第三层兜底：排版链 resolve 后仍可能有迟到尺寸（未测高远程图、字体到达）——采样稳定后再补一次
       void ui.waitArticleStable(350, 3, 4000).then(() => {
-        if (seq === renderSeq && sameDoc(doc)) { layoutEpoch++; replayNav(doc); }
+        if (seq === renderSeq && sameDoc(doc)) {
+          layoutEpoch++;
+          replayNav(doc);
+        }
       });
     } finally {
       performance.mark("folio:typeset:end");
@@ -351,7 +436,10 @@ export default function Reader() {
   function whenVisible(): Promise<void> {
     if (document.visibilityState !== "hidden") return Promise.resolve();
     return new Promise((res) => {
-      const f = () => { document.removeEventListener("visibilitychange", f); res(); };
+      const f = () => {
+        document.removeEventListener("visibilitychange", f);
+        res();
+      };
       document.addEventListener("visibilitychange", f);
     });
   }
@@ -378,25 +466,40 @@ export default function Reader() {
     return null;
   }
 
-
   /** 定位请求入口：登记 lastNav（供排版完成后的终局重放）并立即施加。
    *  即时首落不等排版完成——过程稳定由逐块补偿层负责，方案 §4.2 二轮评审 3.3 的取舍。 */
   function applyNav(nav: ReturnType<typeof s.navRequest>, doc: DocFull) {
     if (!nav) return;
-    lastNav = nav;
-    replayRounds = 0;
-    settleDeadline = Date.now() + 8000;
+    _lastNav = nav;
+    _replayRounds = 0;
+    _settleDeadline = Date.now() + 8000;
     navApply(nav, doc);
   }
 
   function navApply(nav: Exclude<ReturnType<typeof s.navRequest>, null>, doc: DocFull) {
-    if (nav.kind === "top") { programScroll(() => { view.scrollTop = 0; }); return; }
+    if (nav.kind === "top") {
+      programScroll(() => {
+        view.scrollTop = 0;
+      });
+      return;
+    }
     // 版式不变的原位更新（勾选翻转等）：原始像素直接复位，不经 line↔px 换算（见 nav.ts pixel 注释）
-    if (nav.kind === "pixel") { programScroll(() => { view.scrollTop = Math.max(0, nav.y); }); return; }
-    if (nav.kind === "line") { scrollToLine(nav.line, doc); return; }
+    if (nav.kind === "pixel") {
+      programScroll(() => {
+        view.scrollTop = Math.max(0, nav.y);
+      });
+      return;
+    }
+    if (nav.kind === "line") {
+      scrollToLine(nav.line, doc);
+      return;
+    }
     if (nav.kind === "anchor") {
       const h = headingBy(nav.sec, doc.outline.find((o) => o.sec === nav.sec)?.text ?? null);
-      if (h) { h.scrollIntoView({ behavior: "smooth", block: "start" }); flash(h); }
+      if (h) {
+        h.scrollIntoView({ behavior: "smooth", block: "start" });
+        flash(h);
+      }
       return;
     }
     // restore：prefer=position → ratio 绝对优先；否则锚点+偏移优先、ratio 兜底（FR-4.1 / FR-5.2）。
@@ -404,9 +507,17 @@ export default function Reader() {
     const max = view.scrollHeight - view.clientHeight;
     if (nav.prefer !== "position") {
       const h = headingBy(nav.sec, nav.secText);
-      if (h) { programScroll(() => { view.scrollTop = Math.max(0, h.offsetTop - HEAD_OFFSET + (nav.secOff ?? 0)); }); return; }
+      if (h) {
+        programScroll(() => {
+          view.scrollTop = Math.max(0, h.offsetTop - HEAD_OFFSET + (nav.secOff ?? 0));
+        });
+        return;
+      }
     }
-    if (max > 0) programScroll(() => { view.scrollTop = nav.ratio * max; });
+    if (max > 0)
+      programScroll(() => {
+        view.scrollTop = nav.ratio * max;
+      });
   }
 
   function flash(el: HTMLElement) {
@@ -431,7 +542,10 @@ export default function Reader() {
    * 不能无界增长；命中即刷新插入序，超限淘汰最久未用。 */
   function imgCacheGet(key: string) {
     const v = imgCache.get(key);
-    if (v !== undefined) { imgCache.delete(key); imgCache.set(key, v); }
+    if (v !== undefined) {
+      imgCache.delete(key);
+      imgCache.set(key, v);
+    }
     return v;
   }
   function imgCacheSet(key: string, val: { url: string; path: string; w: number; h: number } | null) {
@@ -453,10 +567,14 @@ export default function Reader() {
   const imgIntrinsic = new Map<string, { w: number; h: number }>();
 
   function watchImg(img: HTMLImageElement, src: string) {
-    if (img.complete && img.naturalWidth === 0 && !src.startsWith("data:")) { markMissing(img, src); return; }
+    if (img.complete && img.naturalWidth === 0 && !src.startsWith("data:")) {
+      markMissing(img, src);
+      return;
+    }
     img.addEventListener("error", () => markMissing(img, src), { once: true });
     const record = () => {
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) imgIntrinsic.set(src, { w: img.naturalWidth, h: img.naturalHeight });
+      if (img.naturalWidth > 0 && img.naturalHeight > 0)
+        imgIntrinsic.set(src, { w: img.naturalWidth, h: img.naturalHeight });
     };
     if (img.complete) record();
     else img.addEventListener("load", record, { once: true });
@@ -482,33 +600,40 @@ export default function Reader() {
     const locals: { img: HTMLImageElement; src: string; key: string }[] = [];
     // 整段扫描批进一次补偿：缓存命中图的尺寸写回是同步布局改动，批前批后各测一次可见锚（不逐图测，防布局抖动）
     compensateDom(() => {
-    article.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
-      const src = img.getAttribute("src") || "";
-      if (/^(https?:|data:|blob:|asset:)/i.test(src) || /^https?:\/\/asset\.localhost/i.test(src)) {
-        const known = imgIntrinsic.get(src);
-        if (known && !img.getAttribute("width")) { img.width = known.w; img.height = known.h; }
-        watchImg(img, src);
-        if (!known) watchLateShift(img);   // 已知尺寸的图不再迟到，无需二次补偿
-        return;
-      }
-      if (!s.isTauri) return; // 浏览器 mock 无本地文件系统，保留原样
-      const key = doc.meta.path + "|" + src;
-      const c = imgCacheGet(key);
-      if (c !== undefined) {
-        if (c) {
-          const know = imgIntrinsic.get(src);
-          const sized = (c.w > 0 && c.h > 0) || !!know;
-          const w = c.w > 0 ? c.w : know?.w, h = c.h > 0 ? c.h : know?.h;
-          if (sized && w && h) { img.width = w; img.height = h; }
-          img.src = c.url;
-          img.dataset.folioLocal = c.path; // FR-13.1 导出随行：src 已被 asset URL 顶掉，磁盘路径留痕于此
-          watchImg(img, src);                // 记录固有尺寸供下次渲染
-          if (!sized) watchLateShift(img);   // 已占位定高的图不再迟到补偿（防切换累计漂移）
-        } else markMissing(img, src);
-        return;
-      }
-      locals.push({ img, src, key });
-    });
+      article.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
+        const src = img.getAttribute("src") || "";
+        if (/^(https?:|data:|blob:|asset:)/i.test(src) || /^https?:\/\/asset\.localhost/i.test(src)) {
+          const known = imgIntrinsic.get(src);
+          if (known && !img.getAttribute("width")) {
+            img.width = known.w;
+            img.height = known.h;
+          }
+          watchImg(img, src);
+          if (!known) watchLateShift(img); // 已知尺寸的图不再迟到，无需二次补偿
+          return;
+        }
+        if (!s.isTauri) return; // 浏览器 mock 无本地文件系统，保留原样
+        const key = doc.meta.path + "|" + src;
+        const c = imgCacheGet(key);
+        if (c !== undefined) {
+          if (c) {
+            const know = imgIntrinsic.get(src);
+            const sized = (c.w > 0 && c.h > 0) || !!know;
+            const w = c.w > 0 ? c.w : know?.w,
+              h = c.h > 0 ? c.h : know?.h;
+            if (sized && w && h) {
+              img.width = w;
+              img.height = h;
+            }
+            img.src = c.url;
+            img.dataset.folioLocal = c.path; // FR-13.1 导出随行：src 已被 asset URL 顶掉，磁盘路径留痕于此
+            watchImg(img, src); // 记录固有尺寸供下次渲染
+            if (!sized) watchLateShift(img); // 已占位定高的图不再迟到补偿（防切换累计漂移）
+          } else markMissing(img, src);
+          return;
+        }
+        locals.push({ img, src, key });
+      });
     });
     if (!locals.length) return;
     const uniq = [...new Set(locals.map((l) => l.src))];
@@ -518,30 +643,33 @@ export default function Reader() {
       const urls = await api.toAssetSrcs(info.map((r) => (r ? r[0] : null)));
       if (seq !== renderSeq || !sameDoc(doc)) return; // 文档已切换/已重渲，旧结果不再应用
       const bySrc = new Map<string, { url: string; path: string; w: number; h: number } | null>(
-        uniq.map((u, i) => [u, info[i] && urls[i]
-          ? { url: urls[i]!, path: info[i]![0], w: info[i]![1], h: info[i]![2] }
-          : null]),
+        uniq.map((u, i) => [
+          u,
+          info[i] && urls[i] ? { url: urls[i]!, path: info[i]![0], w: info[i]![1], h: info[i]![2] } : null,
+        ]),
       );
       compensateDom(() => {
-      for (const l of locals) {
-        const r = bySrc.get(l.src) ?? null;
-        imgCacheSet(l.key, r ? { url: r.url, path: r.path, w: r.w, h: r.h } : null);
-        if (r) {
-          const know = imgIntrinsic.get(l.src);
-          const sized = (r.w > 0 && r.h > 0) || !!know;
-          const w = r.w > 0 ? r.w : know?.w, h = r.h > 0 ? r.h : know?.h;
-          if (sized && w && h && !l.img.getAttribute("width")) {
-            l.img.width = w; l.img.height = h; // P2-3：先占位后加载，消除到达回流
+        for (const l of locals) {
+          const r = bySrc.get(l.src) ?? null;
+          imgCacheSet(l.key, r ? { url: r.url, path: r.path, w: r.w, h: r.h } : null);
+          if (r) {
+            const know = imgIntrinsic.get(l.src);
+            const sized = (r.w > 0 && r.h > 0) || !!know;
+            const w = r.w > 0 ? r.w : know?.w,
+              h = r.h > 0 ? r.h : know?.h;
+            if (sized && w && h && !l.img.getAttribute("width")) {
+              l.img.width = w;
+              l.img.height = h; // P2-3：先占位后加载，消除到达回流
+            }
+            l.img.src = r.url;
+            l.img.title = r.path;
+            l.img.dataset.folioLocal = r.path; // FR-13.1 导出随行：src 已被 asset URL 顶掉，磁盘路径留痕于此
+            watchImg(l.img, l.src);
+            if (!sized) watchLateShift(l.img); // 同缓存分支：已定高不补偿
+          } else {
+            markMissing(l.img, l.src);
           }
-          l.img.src = r.url;
-          l.img.title = r.path;
-          l.img.dataset.folioLocal = r.path; // FR-13.1 导出随行：src 已被 asset URL 顶掉，磁盘路径留痕于此
-          watchImg(l.img, l.src);
-          if (!sized) watchLateShift(l.img);   // 同缓存分支：已定高不补偿
-        } else {
-          markMissing(l.img, l.src);
         }
-      }
       });
     } catch {
       for (const l of locals) {
@@ -559,7 +687,7 @@ export default function Reader() {
     // 窗外的 scroll 事件才是用户滚动 → 作废终局重放（方案 §4.2；防"补偿滚动判成用户滚动→重放永不执行"）
     const t = Date.now();
     if (t <= scrollGuardUntil) scrollGuardUntil = t + 60;
-    else lastNav = null;
+    else _lastNav = null;
     if (s.mode() === "edit") return;
     if (!s.current()) return;
     const max = view.scrollHeight - view.clientHeight;
@@ -588,18 +716,26 @@ export default function Reader() {
 
   function updateActive() {
     const doc = s.current();
-    if (doc) { const tl = topLineOf(doc); if (tl != null) lastTopLine = tl; }
+    if (doc) {
+      const tl = topLineOf(doc);
+      if (tl != null) lastTopLine = tl;
+    }
     const t = headingTable(doc);
-    if (!t.tops.length) { s.setActiveSec(null); return; }
-    const st = view.scrollTop + ACTIVE_SEC_ZONE;   // 大纲判据专用常量，不参与任何交接（R3）
-    let lo = 0, hi = t.tops.length;
+    if (!t.tops.length) {
+      s.setActiveSec(null);
+      return;
+    }
+    const st = view.scrollTop + ACTIVE_SEC_ZONE; // 大纲判据专用常量，不参与任何交接（R3）
+    let lo = 0,
+      hi = t.tops.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (t.tops[mid] <= st) lo = mid + 1; else hi = mid;
+      if (t.tops[mid] <= st) lo = mid + 1;
+      else hi = mid;
     }
-    let idx = Math.max(0, lo - 1);                 // 最后一个 top <= st；首个标题之前也取首项
+    let idx = Math.max(0, lo - 1); // 最后一个 top <= st；首个标题之前也取首项
     const max = view.scrollHeight - view.clientHeight;
-    if (max > 4 && view.scrollTop >= max - 4) idx = t.tops.length - 1;  // 触底强制末节；短文档不触发（v2 N2）
+    if (max > 4 && view.scrollTop >= max - 4) idx = t.tops.length - 1; // 触底强制末节；短文档不触发（v2 N2）
     s.setActiveSec(t.secs[idx] || null);
   }
 
@@ -612,16 +748,14 @@ export default function Reader() {
     const max = view.scrollHeight - view.clientHeight;
     const ratio = max > 0 ? Math.min(1, view.scrollTop / max) : 0;
     const srcLine = topLineOf(doc);
-    const offRes = srcLine != null
-      ? lineOffFromLine(doc.outline, srcLine)
-      : { sec: null as number | null, off: -1 };
+    const offRes = srcLine != null ? lineOffFromLine(doc.outline, srcLine) : { sec: null as number | null, off: -1 };
     const sec = offRes.sec ?? s.activeSec();
     const h = sec != null ? article.querySelector<HTMLElement>(`[data-sec="${sec}"]`) : null;
     return {
       ratio,
       sec,
       secText: h?.textContent ?? null,
-      secOff: h ? Math.max(0, view.scrollTop - (h.offsetTop - HEAD_OFFSET)) : 0,  // 与恢复式子镜像对称
+      secOff: h ? Math.max(0, view.scrollTop - (h.offsetTop - HEAD_OFFSET)) : 0, // 与恢复式子镜像对称
       secLineOff: offRes.off,
       srcLine,
       scrollY: view.scrollTop,
@@ -641,7 +775,10 @@ export default function Reader() {
       let i = ol.findIndex((o) => o.sec === secNow);
       if (i < 0) i = 0;
       if (dir > 0) {
-        if (i >= ol.length - 1) { s.toast(t("reader.lastSection")); return; }
+        if (i >= ol.length - 1) {
+          s.toast(t("reader.lastSection"));
+          return;
+        }
         s.requestAnchor(ol[i + 1].sec, true);
       } else {
         s.requestAnchor(ol[Math.max(0, i - 1)].sec, true);
@@ -654,7 +791,10 @@ export default function Reader() {
     let idx = hs.findIndex((h) => Number(h.dataset.sec) === sec);
     if (idx < 0) idx = 0;
     if (dir > 0) {
-      if (idx >= hs.length - 1) { s.toast(t("reader.lastSection")); return; }
+      if (idx >= hs.length - 1) {
+        s.toast(t("reader.lastSection"));
+        return;
+      }
       goHeading(hs[idx + 1]);
     } else {
       const cur = hs[idx];
@@ -667,7 +807,9 @@ export default function Reader() {
     const sec = Number(h.dataset.sec);
     if (sec) s.requestAnchor(sec, true);
   }
-  function toTop() { view.scrollTo({ top: 0, behavior: "smooth" }); }
+  function toTop() {
+    view.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   /* ── 阅读窗就地编辑：共享铅笔 + 右键菜单（2026-11-30） ──
    * 目标行一律取 closest("[data-line-start]") 的 0 起行号；列表项/表格行/代码块 pre 各自带锚。
@@ -675,7 +817,9 @@ export default function Reader() {
   function hidePencilNow() {
     if (pencil) pencil.classList.remove("on");
   }
-  function cancelPencilHide() { window.clearTimeout(pencilHideTimer); }
+  function cancelPencilHide() {
+    window.clearTimeout(pencilHideTimer);
+  }
   function schedulePencilHide() {
     window.clearTimeout(pencilHideTimer);
     pencilHideTimer = window.setTimeout(hidePencilNow, 120);
@@ -704,7 +848,8 @@ export default function Reader() {
   function gutterProbe(el: HTMLElement, e: MouseEvent | PointerEvent): { x: number; y: number } {
     const tline = el.querySelector<HTMLElement>(":scope > .tline");
     const cs = getComputedStyle(el);
-    const base = tline ? tline.getBoundingClientRect().left
+    const base = tline
+      ? tline.getBoundingClientRect().left
       : el.getBoundingClientRect().left + (parseFloat(cs.paddingLeft) || 0);
     return { x: Math.max(e.clientX, base + 2), y: e.clientY };
   }
@@ -719,7 +864,8 @@ export default function Reader() {
     let node: Node | null;
     while ((node = walker.nextNode())) {
       if (node === range.startContainer) {
-        if (node.nodeType === Node.TEXT_NODE) idx += ((node.textContent || "").slice(0, range.startOffset).match(/\n/g) || []).length;
+        if (node.nodeType === Node.TEXT_NODE)
+          idx += ((node.textContent || "").slice(0, range.startOffset).match(/\n/g) || []).length;
         return idx;
       }
       if (node.nodeType === Node.ELEMENT_NODE) {
@@ -755,7 +901,9 @@ export default function Reader() {
         before.setStart(code, 0);
         before.setEnd(range.startContainer, range.startOffset);
         return before.toString().split("\n").length - 1;
-      } catch { /* 跨节点测量失败：走行高估算 */ }
+      } catch {
+        /* 跨节点测量失败：走行高估算 */
+      }
     }
     const cs = getComputedStyle(pre);
     const padTop = parseFloat(cs.paddingTop) || 0;
@@ -812,7 +960,11 @@ export default function Reader() {
     for (const n of Array.from(el.childNodes)) {
       if (n.nodeType === Node.ELEMENT_NODE) {
         const tag = (n as HTMLElement).tagName;
-        if (tag === "BR") { if (cur.length) parts.push(cur); cur = []; continue; }
+        if (tag === "BR") {
+          if (cur.length) parts.push(cur);
+          cur = [];
+          continue;
+        }
         if (tag === "OL" || tag === "UL" || tag === "PRE" || tag === "TABLE" || tag === "BLOCKQUOTE") continue;
         const cls = (n as HTMLElement).classList;
         if (cls.contains("f-block") || cls.contains("callout") || cls.contains("footnotes")) continue;
@@ -911,16 +1063,29 @@ export default function Reader() {
     };
     for (const el of Array.from(article.querySelectorAll<HTMLElement>("[data-line-start]"))) {
       const tag = el.tagName;
-      if (tag === "OL" || tag === "UL" || tag === "TABLE" || el.classList.contains("tw-tbl") ||
-          tag === "BLOCKQUOTE" || el.classList.contains("callout")) continue;
+      if (
+        tag === "OL" ||
+        tag === "UL" ||
+        tag === "TABLE" ||
+        el.classList.contains("tw-tbl") ||
+        tag === "BLOCKQUOTE" ||
+        el.classList.contains("callout")
+      )
+        continue;
       const start = Number(el.dataset.lineStart ?? 0);
-      if (tag === "TR") { push(start, el.getBoundingClientRect()); continue; }
+      if (tag === "TR") {
+        push(start, el.getBoundingClientRect());
+        continue;
+      }
       if (tag === "PRE") {
         const code = el.querySelector("code") ?? el;
         for (const r of codeLineRects(code)) push(start + r.idx, r.rect);
         continue;
       }
-      segments(el).forEach((seg, i) => { const b = segRect(seg); if (b) push(start + i, b); });
+      segments(el).forEach((seg, i) => {
+        const b = segRect(seg);
+        if (b) push(start + i, b);
+      });
     }
     if (!rows.length) return;
     rows.sort((a, b) => a.top - b.top);
@@ -930,7 +1095,8 @@ export default function Reader() {
       if (seenN.has(r.n)) return false;
       const k = Math.round(r.top);
       if (seenTop.has(k)) return false;
-      seenN.add(r.n); seenTop.add(k);
+      seenN.add(r.n);
+      seenTop.add(k);
       return true;
     });
     const layer = document.createElement("div");
@@ -974,8 +1140,15 @@ export default function Reader() {
     const out: HTMLElement[] = [];
     for (const el of Array.from(article.querySelectorAll<HTMLElement>("[data-line-start]"))) {
       const tag = el.tagName;
-      if (tag === "OL" || tag === "UL" || tag === "TABLE" || el.classList.contains("tw-tbl") ||
-          tag === "BLOCKQUOTE" || el.classList.contains("callout")) continue;
+      if (
+        tag === "OL" ||
+        tag === "UL" ||
+        tag === "TABLE" ||
+        el.classList.contains("tw-tbl") ||
+        tag === "BLOCKQUOTE" ||
+        el.classList.contains("callout")
+      )
+        continue;
       out.push(el);
     }
     return out;
@@ -997,7 +1170,7 @@ export default function Reader() {
     s.displayDoc();
     s.bookmarks();
     // 组件 setup 阶段 memo 先于 ref 赋值执行：article 未挂载前直接空表（挂载后的 render 会刷新）
-    if (!article || !article.firstElementChild || s.mode() === "edit") return [];
+    if (!article?.firstElementChild || s.mode() === "edit") return [];
     return resolveBookmarks(s.bookmarkFile(), annoBlocks());
   });
   function refreshAnnotations() {
@@ -1073,8 +1246,7 @@ export default function Reader() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "anno-mark";
-      btn.style.top =
-        Math.max(0, rect.top - vr.top + view.scrollTop + Math.max(0, (rect.height - 18) / 2) - 4) + "px";
+      btn.style.top = Math.max(0, rect.top - vr.top + view.scrollTop + Math.max(0, (rect.height - 18) / 2) - 4) + "px";
       // 悬停信息由自定义卡承载（2026-12-01 需求：替代原生 title）；title 只留给读屏
       btn.setAttribute("aria-label", items.length > 1 ? t("anno.multi", { n: items.length }) : t("anno.markTitle"));
       if (items.length > 1) {
@@ -1090,7 +1262,11 @@ export default function Reader() {
         e.stopPropagation();
         hideAnnoTip();
         const r = btn.getBoundingClientRect();
-        openAnnoPop(items.map((x) => x.bm.id), { ax: r.left, ay: r.top + r.height / 2, mode: "mark" }, false);
+        openAnnoPop(
+          items.map((x) => x.bm.id),
+          { ax: r.left, ay: r.top + r.height / 2, mode: "mark" },
+          false,
+        );
       });
       layer.appendChild(btn);
     }
@@ -1139,7 +1315,9 @@ export default function Reader() {
       mark.className = "anno-hl";
       mark.dataset.annoId = id;
       range.surroundContents(mark);
-    } catch { /* 跨节点边界包裹失败：保留旗标标记即可 */ }
+    } catch {
+      /* 跨节点边界包裹失败：保留旗标标记即可 */
+    }
   }
   function paintAnnoHighlights(list: ResolvedBookmark[]) {
     unwrapAnnoMarks();
@@ -1180,12 +1358,18 @@ export default function Reader() {
   /** 当前选区 → 书签采集数据（行号取选择文本所在行；无有效选区返回 null）。
    * 2026-12-01 需求：不再弹浮动「标注」，改由阅读窗右键菜单「添加书签」触发。 */
   function selectionBookmarkInfo(): {
-    line: number; endLine: number; quote: string; blockText: string;
-    section?: string; sectionLine?: number; ax: number; yb: number;
+    line: number;
+    endLine: number;
+    quote: string;
+    blockText: string;
+    section?: string;
+    sectionLine?: number;
+    ax: number;
+    yb: number;
   } | null {
     if (s.mode() !== "read") return null;
     const sel = document.getSelection();
-    if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+    if (!sel?.rangeCount || sel.isCollapsed) return null;
     const range = sel.getRangeAt(0);
     const start = range.startContainer;
     const el = start.nodeType === Node.ELEMENT_NODE ? (start as HTMLElement) : start.parentElement;
@@ -1198,9 +1382,10 @@ export default function Reader() {
     // 直接取选择文本所在行：块起始行 + 选区起点前的 <br>（软换行）或 PRE 内换行数
     const base = Number(block.dataset.lineStart ?? 0);
     const line = base + lineOffsetInBlock(block, range.startContainer, range.startOffset) + 1;
-    const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE
-      ? (range.endContainer as HTMLElement)
-      : range.endContainer.parentElement;
+    const endEl =
+      range.endContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.endContainer as HTMLElement)
+        : range.endContainer.parentElement;
     const endBlock = endEl?.closest<HTMLElement>("[data-line-start]") ?? block;
     const endLine = Math.max(
       line,
@@ -1217,7 +1402,7 @@ export default function Reader() {
     };
   }
   function showAnnoTip(id: string, anchor: HTMLElement) {
-    if (annoPop()) return;   // 编辑窗已打开：不再叠加悬浮卡（2026-12-01 需求）
+    if (annoPop()) return; // 编辑窗已打开：不再叠加悬浮卡（2026-12-01 需求）
     cancelAnnoTipHide();
     const r = anchor.getBoundingClientRect();
     setAnnoTip({ id, ax: r.left, ay: r.top + r.height / 2 });
@@ -1285,7 +1470,7 @@ export default function Reader() {
   /** 打开/切换书签后焦点落到输入区（光标闪动），不触发页面滚动 */
   function focusAnnoTa() {
     const ta = annoTaEl;
-    if (!ta || !ta.isConnected) return;
+    if (!ta?.isConnected) return;
     ta.focus({ preventScroll: true });
     try {
       const n = ta.value.length;
@@ -1329,16 +1514,12 @@ export default function Reader() {
     annoPopEl.style.left = Math.max(8, Math.min(left, window.innerWidth - w - 8)) + "px";
     annoPopEl.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + "px";
   }
-  function openAnnoPop(
-    ids: string[],
-    anchor: { ax: number; ay: number; mode: "mark" | "sel" },
-    isNew: boolean,
-  ) {
+  function openAnnoPop(ids: string[], anchor: { ax: number; ay: number; mode: "mark" | "sel" }, isNew: boolean) {
     hideAnnoTip();
     setAnnoPop({ ids, ax: anchor.ax, ay: anchor.ay, mode: anchor.mode, isNew });
     const first = ids.length === 1 ? ids[0] : null;
     setAnnoEditId(first);
-    setAnnoNote(first ? s.bookmarks().find((b) => b.id === first)?.note ?? "" : "");
+    setAnnoNote(first ? (s.bookmarks().find((b) => b.id === first)?.note ?? "") : "");
   }
   function closeAnnoPop() {
     setAnnoPop(null);
@@ -1389,16 +1570,24 @@ export default function Reader() {
     el.tagName === "OL" || el.tagName === "UL" || el.tagName === "TABLE" || el.classList.contains("tw-tbl");
   /** 候选里垂直涵盖 y 的最内层（高度最小）；无涵盖取最近（>120px 放弃） */
   function verticalRefine(cands: HTMLElement[], y: number): HTMLElement | null {
-    let best: HTMLElement | null = null, bestH = Infinity;
-    let near: HTMLElement | null = null, nearGap = Infinity;
+    let best: HTMLElement | null = null,
+      bestH = Infinity;
+    let near: HTMLElement | null = null,
+      nearGap = Infinity;
     for (const el of cands) {
       const r = el.getBoundingClientRect();
       if (r.height <= 0) continue;
       if (y >= r.top && y <= r.bottom) {
-        if (r.height < bestH) { best = el; bestH = r.height; }
+        if (r.height < bestH) {
+          best = el;
+          bestH = r.height;
+        }
       } else {
         const gap = y < r.top ? r.top - y : y - r.bottom;
-        if (gap < nearGap) { near = el; nearGap = gap; }
+        if (gap < nearGap) {
+          near = el;
+          nearGap = gap;
+        }
       }
     }
     return best ?? (nearGap <= 120 ? near : null);
@@ -1412,9 +1601,9 @@ export default function Reader() {
     const tgt = e.target as HTMLElement;
     const hit = tgt.closest<HTMLElement>("[data-line-start]");
     if (hit && article.contains(hit)) return refineAnchor(hit, e.clientY);
-    const range = caretRangeAt(e.clientX, e.clientY);   // 找"哪一块"用原始点即可；行级精确由 probe 负责
+    const range = caretRangeAt(e.clientX, e.clientY); // 找"哪一块"用原始点即可；行级精确由 probe 负责
     const cn = range?.startContainer;
-    const cel = cn ? (cn.nodeType === 3 ? cn.parentElement : cn as HTMLElement) : null;
+    const cel = cn ? (cn.nodeType === 3 ? cn.parentElement : (cn as HTMLElement)) : null;
     if (cel && article.contains(cel)) {
       const c = cel.closest<HTMLElement>("[data-line-start]");
       if (c) return refineAnchor(c, e.clientY);
@@ -1484,12 +1673,16 @@ export default function Reader() {
   let moveRaf = 0;
   let movePending: { clientX: number; clientY: number; target: HTMLElement } | null = null;
   function onReaderPointerMove(e: PointerEvent) {
-    if (s.mode() === "edit" || !s.settings().showEditPencil) { hidePencilNow(); return; }
+    if (s.mode() === "edit" || !s.settings().showEditPencil) {
+      hidePencilNow();
+      return;
+    }
     movePending = { clientX: e.clientX, clientY: e.clientY, target: e.target as HTMLElement };
     if (moveRaf) return;
     moveRaf = requestAnimationFrame(() => {
       moveRaf = 0;
-      const p = movePending; movePending = null;
+      const p = movePending;
+      movePending = null;
       if (p) handleReaderMove(p);
     });
   }
@@ -1498,21 +1691,36 @@ export default function Reader() {
    * 保持可见可点；铅笔为裸图标，不再有块级 ::before 热区（避免被表格/代码的 overflow 裁切，条目 7）。 */
   function handleReaderMove(p: { clientX: number; clientY: number; target: HTMLElement }) {
     const e = p as unknown as MouseEvent;
-    if (p.target.closest(".read-pencil")) { cancelPencilHide(); return; }
+    if (p.target.closest(".read-pencil")) {
+      cancelPencilHide();
+      return;
+    }
     const el = anchorFor(e);
     if (el) {
       const r = el.getBoundingClientRect();
-      if (p.clientX < r.left - 2 && p.clientX > r.left - 64) { showPencil(el, e); return; }
+      if (p.clientX < r.left - 2 && p.clientX > r.left - 64) {
+        showPencil(el, e);
+        return;
+      }
     }
     // 带与铅笔按钮之间 2px 缝：进入铅笔外圈即续命（条目 4），但不覆盖正文区
     if (pencil?.classList.contains("on")) {
       const pr = pencil.getBoundingClientRect();
-      if (p.clientX >= pr.left - 6 && p.clientX <= pr.right + 6 &&
-          p.clientY >= pr.top - 8 && p.clientY <= pr.bottom + 8) { cancelPencilHide(); return; }
+      if (
+        p.clientX >= pr.left - 6 &&
+        p.clientX <= pr.right + 6 &&
+        p.clientY >= pr.top - 8 &&
+        p.clientY <= pr.bottom + 8
+      ) {
+        cancelPencilHide();
+        return;
+      }
     }
     schedulePencilHide();
   }
-  function closeReaderCtx() { setReaderCtx(null); }
+  function closeReaderCtx() {
+    setReaderCtx(null);
+  }
   function onReaderContextMenu(e: MouseEvent) {
     if (s.mode() === "edit") return;
     const tgt = e.target as HTMLElement;
@@ -1521,7 +1729,7 @@ export default function Reader() {
     e.preventDefault();
     const line = targetLineOf(el, e);
     const node = tgt.closest<HTMLElement>("li,tr,pre") ?? el;
-    const text = (node.innerText || node.textContent || "").trim();
+    const text = (node.textContent || node.textContent || "").trim();
     // 等高对齐：目标行在阅读视口内的像素偏移（与铅笔同口径）
     const lr = lineRectOf(el, e);
     const off = lr ? Math.round(lr.top - view.getBoundingClientRect().top) : null;
@@ -1540,7 +1748,7 @@ export default function Reader() {
     const line = Number(pencil.dataset.line ?? "0");
     const off = Number(pencil.dataset.off);
     hidePencilNow();
-    s.enterEditAt(line, isFinite(off) ? off : null);
+    s.enterEditAt(line, Number.isFinite(off) ? off : null);
   }
   function ctxEdit() {
     const c = readerCtx();
@@ -1554,7 +1762,8 @@ export default function Reader() {
     closeReaderCtx();
     // 「复制选中」：原样复制选区文本（含换行）；无选区时该项已禁用
     if (!c.sel) return;
-    navigator.clipboard?.writeText(c.raw)
+    navigator.clipboard
+      ?.writeText(c.raw)
       .then(() => s.toast(t("reader.copyParagraph")))
       .catch(() => s.toast(t("side.status.clipboardFail")));
   }
@@ -1608,7 +1817,7 @@ export default function Reader() {
 
   /* ── 正文交互：复制代码块 / 任务勾选 / 外链拦截 / 图片放大 ── */
   async function onArticleClick(e: MouseEvent) {
-    const tgt = e.target as HTMLElement;   // 命名避开 i18n 的 t()
+    const tgt = e.target as HTMLElement; // 命名避开 i18n 的 t()
     // 标注高亮点击 → 打开备注浮层（原型同交互）
     const annoHl = tgt.closest<HTMLElement>("mark.anno-hl");
     if (annoHl?.dataset.annoId) {
@@ -1631,8 +1840,12 @@ export default function Reader() {
     const copy = tgt.closest(".cb-copy");
     if (copy) {
       const code = copy.closest(".codeblock")?.querySelector("code")?.textContent ?? "";
-      try { await navigator.clipboard.writeText(code); s.toast(tp("reader.codeCopied", code.length, { count: code.length })); }
-      catch { s.toast(t("reader.copyFailedClipboard")); }
+      try {
+        await navigator.clipboard.writeText(code);
+        s.toast(tp("reader.codeCopied", code.length, { count: code.length }));
+      } catch {
+        s.toast(t("reader.copyFailedClipboard"));
+      }
       return;
     }
 
@@ -1649,7 +1862,10 @@ export default function Reader() {
         const b = ui.getEditorBridge();
         const draft = b?.docText() ?? null;
         const flipped = draft != null ? flipTaskInSrc(draft, nth) : null;
-        if (!b || draft == null || flipped == null) { s.toast(t("reader.previewTaskHint")); return; }
+        if (!b || draft == null || flipped == null) {
+          s.toast(t("reader.previewTaskHint"));
+          return;
+        }
         const range = commonEditRange(draft, flipped);
         if (!range) return;
         b.replaceRange(range.from, range.to, range.insert);
@@ -1657,7 +1873,10 @@ export default function Reader() {
         li.classList.toggle("done", nowDone);
         li.classList.toggle("task", !nowDone);
         const cbxPrev = li.querySelector<HTMLElement>(".cbx");
-        if (cbxPrev) { cbxPrev.classList.toggle("done", nowDone); cbxPrev.setAttribute("aria-checked", String(nowDone)); }
+        if (cbxPrev) {
+          cbxPrev.classList.toggle("done", nowDone);
+          cbxPrev.setAttribute("aria-checked", String(nowDone));
+        }
         s.noteDraftTick(flipped);
         return;
       }
@@ -1667,7 +1886,10 @@ export default function Reader() {
        * 翻转只改内存 src（flipTaskInSrc 与 folio-core::toggle_task 同坐标系）并挂脏标记，
        * 页签橙点即反馈；落盘统一走「保存」/Ctrl+S。 */
       const flipped = flipTaskInSrc(doc.src, nth);
-      if (flipped == null) { s.toast(t("reader.taskFlipMissed")); return; }
+      if (flipped == null) {
+        s.toast(t("reader.taskFlipMissed"));
+        return;
+      }
       /* P1-4：勾选只改当前 <li> 的一个状态位，不整篇 mdToHtml + innerHTML 重渲染。
        * DOM 先原地改好，再把新 DocFull 登记为 lastRendered——Reader 的渲染 effect 看到
        * doc === lastRendered 就直接跳过 render()；滚动复位仍由 applySaved 的 pixel 导航负责。 */
@@ -1687,12 +1909,15 @@ export default function Reader() {
       updateSubStats(lastWordCount, next);
       const prevSec = s.activeSec();
       s.applySaved(next);
-      s.setActiveSec(prevSec);   // applySaved→setDoc 会清空 activeSec；勾选不该让大纲高亮闪断
+      s.setActiveSec(prevSec); // applySaved→setDoc 会清空 activeSec；勾选不该让大纲高亮闪断
       return;
     }
 
     const img = tgt.closest("img");
-    if (img) { ui.setImgSrc(img.getAttribute("src")); return; }
+    if (img) {
+      ui.setImgSrc(img.getAttribute("src"));
+      return;
+    }
 
     const a = tgt.closest("a");
     if (a) {
@@ -1704,7 +1929,11 @@ export default function Reader() {
         // 2026-11-22 起先全库按 id 找（脚注 #fn-N/#fnref-N 等正文自带锚点），再回落 data-sec 标题。
         const want = decodeSafe(href.slice(1));
         let byId: HTMLElement | null = null;
-        try { byId = article.querySelector<HTMLElement>(`[id="${want.replace(/["\\]/g, "\\$&")}"]`); } catch { /* 非法 id 字符：回落标题路径 */ }
+        try {
+          byId = article.querySelector<HTMLElement>(`[id="${want.replace(/["\\]/g, "\\$&")}"]`);
+        } catch {
+          /* 非法 id 字符：回落标题路径 */
+        }
         if (byId) {
           // 脚注回跳（↩ → #fnref-N）：目标压在视口最顶部会像"顶到窗口顶部"；
           // 下沉一行留出上下文（需求 2026-11-24）。其余锚点维持 block:start。
@@ -1712,7 +1941,9 @@ export default function Reader() {
             const lh = parseFloat(getComputedStyle(byId.closest("p") ?? byId).lineHeight) || 24;
             const vr = view.getBoundingClientRect();
             const y = byId.getBoundingClientRect().top - vr.top + view.scrollTop - lh;
-            programScroll(() => { view.scrollTo({ top: Math.max(0, y), behavior: "smooth" }); });
+            programScroll(() => {
+              view.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+            });
           } else {
             byId.scrollIntoView({ behavior: "smooth", block: "start" });
           }
@@ -1721,8 +1952,10 @@ export default function Reader() {
         }
         const hs = [...article.querySelectorAll<HTMLElement>(HSEC)];
         const h = hs.find((x) => x.id === want) ?? hs.find((x) => (x.textContent ?? "").trim() === want);
-        if (h) { h.scrollIntoView({ behavior: "smooth", block: "start" }); flash(h); }
-        else s.toast(want ? t("reader.noHeading", { heading: clip(want) }) : t("reader.noHeadingBare"));
+        if (h) {
+          h.scrollIntoView({ behavior: "smooth", block: "start" });
+          flash(h);
+        } else s.toast(want ? t("reader.noHeading", { heading: clip(want) }) : t("reader.noHeadingBare"));
         return;
       }
       const sm = href.match(/^([A-Za-z][A-Za-z0-9+.-]*):/);
@@ -1733,12 +1966,18 @@ export default function Reader() {
           const cur = s.current();
           const baseDir = cur ? cur.meta.path.replace(/[\\/][^\\/]*$/, "") : "";
           const resolved = joinDocPath(baseDir, clean);
-          if (resolved) { void s.openPath(resolved); return; }
+          if (resolved) {
+            void s.openPath(resolved);
+            return;
+          }
         }
         s.toast(t("reader.linkUnsupported", { url: clip(href) }));
         return;
       }
-      if (scheme === "http" || scheme === "https" || scheme === "mailto") { void openExternal(href); return; }
+      if (scheme === "http" || scheme === "https" || scheme === "mailto") {
+        void openExternal(href);
+        return;
+      }
       // data: / javascript: / file: / 任意未知 scheme —— 一律拦截（SEC-03 白名单口径）
       s.toast(t("reader.linkBlocked", { url: scheme ?? "" }));
     }
@@ -1763,19 +2002,29 @@ export default function Reader() {
     // 高度变化（排版/图片/字体）→ 锚点表失效重建；ResizeObserver 在 jsdom 缺席时静默（探针环境）
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => { layoutEpoch++; scheduleLineNumbersSoon(); });
+      ro = new ResizeObserver(() => {
+        layoutEpoch++;
+        scheduleLineNumbersSoon();
+      });
       ro.observe(article);
     }
     // 排印/栏宽变更原位还原（方案 §4.4）：两帧延迟等 App 的 typeVars 落 DOM；还原值用变更前沿在的 lastTopLine
-    createEffect(on(() => typeSig(), (sig, prev) => {
-      if (prev === undefined || sig === prev || s.mode() !== "read") return;
-      layoutEpoch++;
-      const doc = s.current();
-      if (!doc) return;
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (sameDoc(doc) && s.mode() === "read") scrollToLine(lastTopLine, doc);
-      }));
-    }));
+    createEffect(
+      on(
+        () => typeSig(),
+        (sig, prev) => {
+          if (prev === undefined || sig === prev || s.mode() !== "read") return;
+          layoutEpoch++;
+          const doc = s.current();
+          if (!doc) return;
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (sameDoc(doc) && s.mode() === "read") scrollToLine(lastTopLine, doc);
+            }),
+          );
+        },
+      ),
+    );
     view.addEventListener("scroll", onScroll, { passive: true });
     article.addEventListener("click", onArticleClick);
     // 就地编辑：共享铅笔跟随 + 右键菜单（仅阅读态；编辑态由 EditorPane 自己的菜单接管）
@@ -1787,11 +2036,30 @@ export default function Reader() {
     };
     const onReaderEsc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (ui.askReq()) return;   // 询问框打开时交给全局弹层关闭链（Esc=取消询问）
-      if (annoTip()) { e.preventDefault(); e.stopPropagation(); hideAnnoTip(); return; }
-      if (annoPop()) { e.preventDefault(); e.stopPropagation(); cancelAnnoPop(); return; }
-      if (readerCtx()) { e.preventDefault(); e.stopPropagation(); closeReaderCtx(); return; }
-      if (pencil?.classList.contains("on")) { e.preventDefault(); e.stopPropagation(); hidePencilNow(); }
+      if (ui.askReq()) return; // 询问框打开时交给全局弹层关闭链（Esc=取消询问）
+      if (annoTip()) {
+        e.preventDefault();
+        e.stopPropagation();
+        hideAnnoTip();
+        return;
+      }
+      if (annoPop()) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelAnnoPop();
+        return;
+      }
+      if (readerCtx()) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeReaderCtx();
+        return;
+      }
+      if (pencil?.classList.contains("on")) {
+        e.preventDefault();
+        e.stopPropagation();
+        hidePencilNow();
+      }
     };
     document.addEventListener("click", onReaderDocClick);
     document.addEventListener("keydown", onReaderEsc, true);
@@ -1852,7 +2120,8 @@ export default function Reader() {
       ui.setAnnoItems([]);
       window.clearTimeout(pencilHideTimer);
       if (moveRaf) cancelAnimationFrame(moveRaf);
-      moveRaf = 0; movePending = null;
+      moveRaf = 0;
+      movePending = null;
       cancelAnimationFrame(linenoRaf);
       window.clearTimeout(linenoTimer);
       ui.registerArticle(null);
@@ -1866,58 +2135,95 @@ export default function Reader() {
   return (
     <>
       <div class="view" id="scroll-area" ref={view}>
-        <div class="pgbar"><i style={{ width: (ui.readPct() * 100).toFixed(1) + "%" }} /></div>
-        <article class="prose" ref={article}
+        <div class="pgbar">
+          <i style={{ width: (ui.readPct() * 100).toFixed(1) + "%" }} />
+        </div>
+        <article
+          class="prose"
+          data-testid="reader-article"
+          ref={article}
           classList={{
             sans: !s.settings().serif,
             "density-compact": s.settings().tableDensity === "compact",
             "density-loose": s.settings().tableDensity === "loose",
-          }} />
+          }}
+        />
         {/* 共享铅笔：全页一支，pointermove 时定位到光标所在可视行（目标行取 data-line-start） */}
-        <button type="button" class="read-pencil" ref={pencil}
-          title={t("reader.ctx.edit")} aria-label={t("reader.ctx.edit")}
-          onPointerEnter={cancelPencilHide} onPointerLeave={schedulePencilHide}
-          onClick={onPencilClick}>
-          <svg class="ico ico-14" aria-hidden="true"><use href="#i-edit" /></svg>
+        <button
+          type="button"
+          class="read-pencil"
+          ref={pencil}
+          title={t("reader.ctx.edit")}
+          aria-label={t("reader.ctx.edit")}
+          onPointerEnter={cancelPencilHide}
+          onPointerLeave={schedulePencilHide}
+          onClick={onPencilClick}
+        >
+          <svg class="ico ico-14" aria-hidden="true">
+            <use href="#i-edit" />
+          </svg>
         </button>
       </div>
       <Show when={readerCtx()}>
         {(c) => (
-          <div class="reader-ctx" role="menu"
+          <div
+            class="reader-ctx"
+            role="menu"
             style={{ left: c().x + "px", top: c().y + "px" }}
             ref={(el) => {
               queueMicrotask(() => {
                 const cur = readerCtx();
                 if (!cur || !el) return;
-                const w = el.offsetWidth, h = el.offsetHeight;
+                const w = el.offsetWidth,
+                  h = el.offsetHeight;
                 el.style.left = Math.max(8, Math.min(cur.x, window.innerWidth - w - 8)) + "px";
                 el.style.top = Math.max(8, Math.min(cur.y, window.innerHeight - h - 8)) + "px";
                 // 需求条目 8：菜单打开不默认选中任何项（不抢焦点），悬停才有背景高亮
               });
-            }}>
+            }}
+          >
             {/* 结构与视觉按原型 folio-inline-edit-prototype-standalone.html #reader-ctx 口径：
                 编辑项行内右侧显目标行，编辑与复制/搜索之间一条分隔线 */}
             <button type="button" class="rc-item" role="menuitem" data-act="edit" onClick={ctxEdit}>
-              <svg class="ico ico-14" aria-hidden="true"><use href="#i-edit" /></svg>
+              <svg class="ico ico-14" aria-hidden="true">
+                <use href="#i-edit" />
+              </svg>
               <span class="rc-label">{t("reader.ctx.edit")}</span>
               <span class="rc-hint">{t("reader.lineLabel", { line: c().line + 1 })}</span>
             </button>
             <div class="rc-sep" role="separator" />
-            <button type="button" class="rc-item" role="menuitem" data-act="bookmark" disabled={!c().bm} onClick={ctxAddBookmark}>
-              <svg class="ico ico-14" aria-hidden="true"><use href="#i-bookmark" /></svg>
+            <button
+              type="button"
+              class="rc-item"
+              role="menuitem"
+              data-act="bookmark"
+              disabled={!c().bm}
+              onClick={ctxAddBookmark}
+            >
+              <svg class="ico ico-14" aria-hidden="true">
+                <use href="#i-bookmark" />
+              </svg>
               <span class="rc-label">{t("reader.ctx.bookmark")}</span>
             </button>
             <button type="button" class="rc-item" role="menuitem" data-act="copy" disabled={!c().sel} onClick={ctxCopy}>
-              <svg class="ico ico-14" aria-hidden="true"><use href="#i-copy" /></svg>
-              <span class="rc-label">{t("reader.ctx.copy")}</span><kbd>Ctrl C</kbd>
+              <svg class="ico ico-14" aria-hidden="true">
+                <use href="#i-copy" />
+              </svg>
+              <span class="rc-label">{t("reader.ctx.copy")}</span>
+              <kbd>Ctrl C</kbd>
             </button>
             <button type="button" class="rc-item" role="menuitem" data-act="find" onClick={ctxFind}>
-              <svg class="ico ico-14" aria-hidden="true"><use href="#i-search" /></svg>
-              <span class="rc-label">{t("reader.ctx.find")}</span><kbd>Ctrl F</kbd>
+              <svg class="ico ico-14" aria-hidden="true">
+                <use href="#i-search" />
+              </svg>
+              <span class="rc-label">{t("reader.ctx.find")}</span>
+              <kbd>Ctrl F</kbd>
             </button>
             <div class="rc-sep" role="separator" />
             <button type="button" class="rc-item" role="menuitem" data-act="reveal" onClick={ctxReveal}>
-              <svg class="ico ico-14" aria-hidden="true"><use href="#i-folder-open" /></svg>
+              <svg class="ico ico-14" aria-hidden="true">
+                <use href="#i-folder-open" />
+              </svg>
               <span class="rc-label">{t("ctx.reveal")}</span>
             </button>
           </div>
@@ -1929,13 +2235,16 @@ export default function Reader() {
         {(tp) => {
           const bm = () => s.bookmarks().find((b) => b.id === tp().id);
           return (
-            <div class="anno-tip" role="tooltip"
+            <div
+              class="anno-tip"
+              role="tooltip"
               style={{ left: tp().ax + "px", top: tp().ay + "px" }}
               ref={(el) => {
                 queueMicrotask(() => {
                   const cur = annoTip();
                   if (!cur || !el) return;
-                  const w = el.offsetWidth, h = el.offsetHeight;
+                  const w = el.offsetWidth,
+                    h = el.offsetHeight;
                   el.style.left = Math.max(8, Math.min(cur.ax - w - 13, window.innerWidth - w - 8)) + "px";
                   el.style.top = Math.max(8, Math.min(cur.ay - h / 2, window.innerHeight - h - 8)) + "px";
                 });
@@ -1947,9 +2256,14 @@ export default function Reader() {
                 if (!cur) return;
                 hideAnnoTip();
                 openAnnoPop([cur.id], { ax: cur.ax, ay: cur.ay, mode: "mark" }, false);
-              }}>
+              }}
+            >
               <div class="anno-tip-head">
-                <span class="anno-tip-glyph"><svg class="ico"><use href="#i-bookmark" /></svg></span>
+                <span class="anno-tip-glyph">
+                  <svg class="ico">
+                    <use href="#i-bookmark" />
+                  </svg>
+                </span>
                 <span class="anno-tip-sec">{annoQuoteOf(tp().id)}</span>
                 <span class="anno-tip-line">{t("reader.lineLabel", { line: annoLineOf(tp().id) })}</span>
               </div>
@@ -1966,7 +2280,9 @@ export default function Reader() {
           右下角垃圾桶/关闭/保存小图标；宽高随内容自适应并限制在窗口内 */}
       <Show when={annoPop()}>
         {(p2) => (
-          <div class="anno-pop" classList={{ multi: p2().ids.length > 1 && !annoEditId() }}
+          <div
+            class="anno-pop"
+            classList={{ multi: p2().ids.length > 1 && !annoEditId() }}
             ref={(el) => {
               annoPopEl = el;
               queueMicrotask(() => {
@@ -1983,24 +2299,32 @@ export default function Reader() {
                 saveAnnoPop();
               }
             }}
-            style={{ left: p2().ax + "px", top: p2().ay + "px" }}>
+            style={{ left: p2().ax + "px", top: p2().ay + "px" }}
+          >
             <div class="anno-pop-head">
-              <span class="anno-pop-mode-icon" role="img"
+              <span
+                class="anno-pop-mode-icon"
+                role="img"
                 title={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}
-                aria-label={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}>
-                <svg class="ico"><use href="#i-bookmark" /></svg>
+                aria-label={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}
+              >
+                <svg class="ico">
+                  <use href="#i-bookmark" />
+                </svg>
               </span>
-              <Show when={p2().ids.length > 1 && !annoEditId()}
-                fallback={<>
-                  <span class="anno-pop-sec">
-                    {annoQuoteOf(annoEditId())}
-                  </span>
-                  <span class="anno-pop-line">
-                    {t("reader.lineLabel", {
-                      line: annoEditId() ? annoLineOf(annoEditId()!) : (p2().ids[0] ? annoLineOf(p2().ids[0]) : 1),
-                    })}
-                  </span>
-                </>}>
+              <Show
+                when={p2().ids.length > 1 && !annoEditId()}
+                fallback={
+                  <>
+                    <span class="anno-pop-sec">{annoQuoteOf(annoEditId())}</span>
+                    <span class="anno-pop-line">
+                      {t("reader.lineLabel", {
+                        line: annoEditId() ? annoLineOf(annoEditId()!) : p2().ids[0] ? annoLineOf(p2().ids[0]) : 1,
+                      })}
+                    </span>
+                  </>
+                }
+              >
                 <span class="anno-pop-sec">
                   {t("reader.lineLabel", { line: p2().ids[0] ? annoLineOf(p2().ids[0]) : 1 })}
                 </span>
@@ -2023,7 +2347,9 @@ export default function Reader() {
             </Show>
             <Show when={p2().ids.length === 1 || annoEditId()}>
               <textarea
-                ref={(el) => { annoTaEl = el; }}
+                ref={(el) => {
+                  annoTaEl = el;
+                }}
                 placeholder={t("anno.notePlaceholder")}
                 value={annoNote()}
                 onInput={(e) => {
@@ -2032,21 +2358,43 @@ export default function Reader() {
                     sizeAnnoPop();
                     positionAnnoPop();
                   });
-                }} />
+                }}
+              />
               <div class="anno-pop-actions">
                 <Show when={!p2().isNew}>
-                  <button class="anno-icon-btn anno-del" type="button"
-                    title={t("anno.delete")} aria-label={t("anno.delete")} onClick={deleteAnnoNow}>
-                    <svg class="ico"><use href="#i-trash" /></svg>
+                  <button
+                    class="anno-icon-btn anno-del"
+                    type="button"
+                    title={t("anno.delete")}
+                    aria-label={t("anno.delete")}
+                    onClick={deleteAnnoNow}
+                  >
+                    <svg class="ico">
+                      <use href="#i-trash" />
+                    </svg>
                   </button>
                 </Show>
-                <button class="anno-icon-btn" type="button"
-                  title={t("anno.cancel")} aria-label={t("anno.cancel")} onClick={cancelAnnoPop}>
-                  <svg class="ico"><use href="#i-x" /></svg>
+                <button
+                  class="anno-icon-btn"
+                  type="button"
+                  title={t("anno.cancel")}
+                  aria-label={t("anno.cancel")}
+                  onClick={cancelAnnoPop}
+                >
+                  <svg class="ico">
+                    <use href="#i-x" />
+                  </svg>
                 </button>
-                <button class="anno-icon-btn anno-save" type="button"
-                  title={t("anno.save")} aria-label={t("anno.save")} onClick={saveAnnoPop}>
-                  <svg class="ico"><use href="#i-save" /></svg>
+                <button
+                  class="anno-icon-btn anno-save"
+                  type="button"
+                  title={t("anno.save")}
+                  aria-label={t("anno.save")}
+                  onClick={saveAnnoPop}
+                >
+                  <svg class="ico">
+                    <use href="#i-save" />
+                  </svg>
                 </button>
               </div>
             </Show>

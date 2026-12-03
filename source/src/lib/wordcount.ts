@@ -4,7 +4,7 @@
  * 与 Rust folio-core::markdown::stats 的 word_count 逐行同规则（权威=两侧各自的钉桩测试，
  * fixture 数值必须一致：tests/unit/wordcount.test.ts ↔ markdown.rs::tests）。 */
 
-import { fenceClose, fenceInfo, fenceOpen, splitSrcLines, type Fence } from "./md.ts";
+import { type Fence, fenceClose, fenceInfo, fenceOpen, splitSrcLines } from "./md.ts";
 
 const MATH_FENCE_RE = /^\s*\$\$\s*$/;
 
@@ -38,7 +38,8 @@ function countWordsRaw(src: string): number {
   let inMath = false;
   for (const ln of lines) {
     if (fence) {
-      if (fenceClose(ln, fence)) { // 闭栏：同字符且长度 ≥ 开栏（↔ Rust prose_chars，2026-11-21 第二档配对）
+      if (fenceClose(ln, fence)) {
+        // 闭栏：同字符且长度 ≥ 开栏（↔ Rust prose_chars，2026-11-21 第二档配对）
         fence = null;
         if (!codeSkipped) kept.push(ln);
       } else if (!codeSkipped) {
@@ -55,7 +56,10 @@ function countWordsRaw(src: string): number {
         continue;
       }
     }
-    if (MATH_FENCE_RE.test(ln)) { inMath = !inMath; continue; } // $$ 开/闭界行本身不计（必须 toggle！漏关会吞掉全文）
+    if (MATH_FENCE_RE.test(ln)) {
+      inMath = !inMath;
+      continue;
+    } // $$ 开/闭界行本身不计（必须 toggle！漏关会吞掉全文）
     if (inMath) continue;
     kept.push(ln);
   }

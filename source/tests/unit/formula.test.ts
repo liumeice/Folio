@@ -3,11 +3,12 @@
  * 代码段优先、escapeHtml 往返、坐标不变量（$$ 吞掉的标题/任务仍记账）；
  * 排版层退化（mathjax.ts）：mock MathJax 成功/抛错/merror/库缺失四条路。
  * 运行：node --experimental-strip-types --test tests/unit/formula.test.ts */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { mdToHtml, classifyCodeLang, escapeHtml } from "../../src/lib/md.ts";
 import { typesetMathIn } from "../../src/lib/mathjax.ts";
+import { classifyCodeLang, escapeHtml, mdToHtml } from "../../src/lib/md.ts";
 import { isMermaidErrorSvg } from "../../src/lib/mermaidRender.ts";
 
 const dom = new JSDOM(`<!doctype html><body></body>`);
@@ -20,7 +21,7 @@ function mount(mdSrc: string): HTMLElement {
   dom.window.document.body.appendChild(el);
   return el;
 }
-const mathEls = (el: HTMLElement) => [...el.querySelectorAll("[data-math]")];
+const _mathEls = (el: HTMLElement) => [...el.querySelectorAll("[data-math]")];
 const codeOf = (el: Element) => el.getAttribute("data-code") ?? "";
 
 /* ── 行内公式 ── */
@@ -65,9 +66,18 @@ test("代码段优先于公式", () => {
 
 test("$$…$$ 成块：占位符存原文，块外文本正常；v1.2 块锚与预估高度", () => {
   const h = mdToHtml("前文\n\n$$\n\\int_0^1 x\\,dx = \\tfrac{1}{2}\n$$\n\n后文");
-  assert.ok(h.includes('<div class="f-block" data-math="block" data-lang="tex" data-code="\\int_0^1 x\\,dx = \\tfrac{1}{2}" data-line-start="2" data-line-end="4"'), h);
+  assert.ok(
+    h.includes(
+      '<div class="f-block" data-math="block" data-lang="tex" data-code="\\int_0^1 x\\,dx = \\tfrac{1}{2}" data-line-start="2" data-line-end="4"',
+    ),
+    h,
+  );
   assert.ok(/ data-line-start="2" data-line-end="4" style="min-height:\d+px">/.test(h), "占位预估高度随行数定标");
-  assert.ok(h.includes('<p data-line-start="0" data-line-end="0">前文</p>') && h.includes('<p data-line-start="6" data-line-end="6">后文</p>'), h);
+  assert.ok(
+    h.includes('<p data-line-start="0" data-line-end="0">前文</p>') &&
+      h.includes('<p data-line-start="6" data-line-end="6">后文</p>'),
+    h,
+  );
   assert.ok(!h.includes("tfrac{1}{2}</p>"), "块内容不混进段落");
 });
 
@@ -83,7 +93,7 @@ test("```math / ```mermaid 走围栏分流；```mathml 不受牵连", () => {
   assert.equal(el.querySelectorAll("[data-mermaid]").length, 1);
 });
 
-test("escapeHtml 往返：data-code 含 & < > \\\" 经 DOM 解析逐字节还原", () => {
+test('escapeHtml 往返：data-code 含 & < > \\" 经 DOM 解析逐字节还原', () => {
   const src = '$$\na & b < c > d "e" \\f\n$$';
   const el = mount(src);
   assert.equal(codeOf(el.querySelector("[data-math]")!), 'a & b < c > d "e" \\f');
@@ -111,7 +121,7 @@ test("classifyCodeLang 精确匹配", () => {
 
 /* ── 坐标不变量（CON-01/02 同类坑的公式版）：Rust 只认 ``` 围栏，$$ 内标题/任务仍计数 ── */
 
-test("$$ 内的 \"# \" 行仍占 data-sec 序号（与 folio-core::headings 同坐标）", () => {
+test('$$ 内的 "# " 行仍占 data-sec 序号（与 folio-core::headings 同坐标）', () => {
   const el = mount("# 一\n\n```\n# 假标题(围栏)\n```\n\n$$\n# 潜伏标题\n$$\n\n## 二");
   assert.ok(el.innerHTML.includes('data-sec="1"'), "「一」占 1");
   assert.ok(!el.innerHTML.includes('data-sec="2"'), "潜伏标题不产锚点元素");
@@ -127,7 +137,10 @@ test("$$ 内的任务行仍占 [data-task] 序号（隐藏记账占位）", () =
 
 /* ── 排版层：mock MathJax 的成败退化 ── */
 
-type Stub = { startup: { promise: Promise<unknown> }; tex2svgPromise: (c: string, o: { display: boolean }) => Promise<HTMLElement> };
+type Stub = {
+  startup: { promise: Promise<unknown> };
+  tex2svgPromise: (c: string, o: { display: boolean }) => Promise<HTMLElement>;
+};
 function stubMathJax(make: (code: string, display: boolean) => HTMLElement | Promise<HTMLElement>): Stub {
   const stub: Stub = {
     startup: { promise: Promise.resolve() },
@@ -203,8 +216,12 @@ test("mermaid 错误回显图判定：只认可见错误文案，合法图内嵌
   assert.ok(isMermaidErrorSvg('<svg><text class="error-text">Syntax error in text</text></svg>'));
   assert.ok(isMermaidErrorSvg('<svg><image class="error-icon"/><tspan>Syntax error in text</tspan></svg>'));
   // 误杀回归（20:3x 实测）：合法时序图 defs 里带 error-icon/error-text 样式与占位 defs——不是错误
-  assert.ok(!isMermaidErrorSvg('<svg><style>.error-icon{fill:#552222}.error-text{fill:#552222}</style><defs><marker id="error-end-arrow"/></defs><text>前端</text></svg>'));
-  assert.ok(!isMermaidErrorSvg('<svg><rect/><text>判定</text></svg>'), "正常图不误判");
+  assert.ok(
+    !isMermaidErrorSvg(
+      '<svg><style>.error-icon{fill:#552222}.error-text{fill:#552222}</style><defs><marker id="error-end-arrow"/></defs><text>前端</text></svg>',
+    ),
+  );
+  assert.ok(!isMermaidErrorSvg("<svg><rect/><text>判定</text></svg>"), "正常图不误判");
 });
 
 test("typesetMathIn：空块退化；记账占位在成功/失败两路都存活", async () => {

@@ -4,20 +4,21 @@
  *   C 装饰：结构装饰依赖的节点确实存在于语法树（围栏/引用/列表符号/任务标记/表头）
  * 配色表逐条对齐原型：prototype/prototype.html:394-408。
  * 运行：node --experimental-strip-types --test tests/unit/mdstyle.test.ts */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EditorState } from "@codemirror/state";
-import { md } from "../../src/lib/mdEditor.ts";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { getStyleTags, tags as t, type Tag } from "@lezer/highlight";
-import { MD_SPEC, MD_CLASS } from "../../src/lib/mdstyle.ts";
+import { EditorState } from "@codemirror/state";
+import { getStyleTags, type Tag, tags as t } from "@lezer/highlight";
+import { md } from "../../src/lib/mdEditor.ts";
+import { MD_CLASS, MD_SPEC } from "../../src/lib/mdstyle.ts";
 
 const SAMPLE = [
   "# H1",
   "",
-  "正文 **粗** *斜* ~~删~~ `内码` [文](http://a.b) <http://c.d> 转义 \* 实体 &amp;",
+  "正文 **粗** *斜* ~~删~~ `内码` [文](http://a.b) <http://c.d> 转义 * 实体 &amp;",
   "",
   "- 无序项",
   "- [ ] 待办",
@@ -68,7 +69,11 @@ function treeTags(): Set<Tag> {
 
 function treeNodes(): Set<string> {
   const out = new Set<string>();
-  parsed().iterate({ enter: (n) => { out.add(n.name); } });
+  parsed().iterate({
+    enter: (n) => {
+      out.add(n.name);
+    },
+  });
   return out;
 }
 
@@ -97,7 +102,7 @@ test("B1 着色表用到的类名，app.css 里必须有定义", () => {
   const css = readFileSync(fileURLToPath(new URL("../../src/styles/app.css", import.meta.url)), "utf8");
   const used = new Set<string>();
   for (const rule of MD_SPEC as { class?: string }[]) if (rule.class) used.add(rule.class);
-  used.add("cm-bullet");   // 结构装饰的两个类同样要有 CSS
+  used.add("cm-bullet"); // 结构装饰的两个类同样要有 CSS
   used.add("cm-fence-line");
   used.add("cm-quote-line");
   for (const cls of used) {

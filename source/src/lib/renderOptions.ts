@@ -1,14 +1,17 @@
 /* 阅读渲染 chrome 文案（P4b，设计 §4.6.1）：阅读窗与编辑窗「实时预览」共用同一份。
  * callout 五标签复用 editor.callout.*（与编辑右键菜单同术语）。
  * 读取 t()/locale() 信号，放进 createMemo 即随界面语言重算。 */
+
+import { locale, t } from "./i18n";
 import type { RenderOptions } from "./md";
-import { t, locale } from "./i18n";
 
 export function buildRenderOptions(): RenderOptions {
   return {
     callout: {
-      note: t("editor.callout.note"), tip: t("editor.callout.tip"),
-      important: t("editor.callout.important"), warning: t("editor.callout.warning"),
+      note: t("editor.callout.note"),
+      tip: t("editor.callout.tip"),
+      important: t("editor.callout.important"),
+      warning: t("editor.callout.warning"),
       caution: t("editor.callout.caution"),
     },
     copyCode: t("markdown.code.copy"),

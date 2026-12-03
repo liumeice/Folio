@@ -1,17 +1,15 @@
 /* 排版设置的机械核对：范围、换算、CSS 变量出口、跨语言默认值一致性。
  * 运行：node --experimental-strip-types --test tests/unit/typography.test.ts */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  DEFAULTS, RANGE, STEP, clampNum, densityClass, paraPx, typeVars,
-} from "../../src/lib/typography.ts";
 import { DEFAULT_SETTINGS } from "../../src/lib/defaults.ts";
 import type { Settings } from "../../src/lib/types.ts";
+import { clampNum, DEFAULTS, densityClass, paraPx, RANGE, STEP, typeVars } from "../../src/lib/typography.ts";
 
-const read = (rel: string) =>
-  readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
 const full = (over: Partial<Settings> = {}): Settings => ({ ...DEFAULT_SETTINGS, ...over });
 
@@ -38,8 +36,18 @@ test("段距 em → px：相对当前字号基线", () => {
 });
 
 test("typeVars：键齐全、值带单位、并跟随衬线切换", () => {
-  const v = typeVars(full({ serif: true, fsSerif: 16, lh: 1.7, width: 720,
-    letterSpacing: 0.02, paraSpacing: 1.4, align: "justify", codeFs: 13 }));
+  const v = typeVars(
+    full({
+      serif: true,
+      fsSerif: 16,
+      lh: 1.7,
+      width: 720,
+      letterSpacing: 0.02,
+      paraSpacing: 1.4,
+      align: "justify",
+      codeFs: 13,
+    }),
+  );
   assert.deepEqual(v, {
     "--prose-fs": "16px",
     "--prose-w": "720px",

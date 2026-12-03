@@ -1,7 +1,18 @@
 /* 强调色派生纯逻辑单测（2026-11-17 配色提案 02）：日夜双档解析、墨色分规则、旧色旧口径承诺不破。 */
-import test from "node:test";
+
 import assert from "node:assert/strict";
-import { ACCENTS, accentVars, applyAccent, bestInk, findAccent, hexRgb, relLum, resolveAccentHex, themeMode } from "../../src/lib/accent.ts";
+import test from "node:test";
+import {
+  ACCENTS,
+  accentVars,
+  applyAccent,
+  bestInk,
+  findAccent,
+  hexRgb,
+  relLum,
+  resolveAccentHex,
+  themeMode,
+} from "../../src/lib/accent.ts";
 
 test("色板构成：12 枚、id 唯一、默认青绿在板且为单档", () => {
   assert.equal(ACCENTS.length, 12);
@@ -105,10 +116,18 @@ test("applyAccent：空 id 只移除四个覆盖变量，不写新值", () => {
   const written: string[] = [];
   const g = globalThis as unknown as Record<string, unknown>;
   const saved = g.document;
-  g.document = { body: { style: {
-    removeProperty: (k: string) => { removed.push(k); },
-    setProperty: (k: string) => { written.push(k); },
-  } } };
+  g.document = {
+    body: {
+      style: {
+        removeProperty: (k: string) => {
+          removed.push(k);
+        },
+        setProperty: (k: string) => {
+          written.push(k);
+        },
+      },
+    },
+  };
   try {
     applyAccent("", "light");
     assert.deepEqual(removed, ["--accent", "--accent-bg", "--accent-dim", "--accent-ink"]);

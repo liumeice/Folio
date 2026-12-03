@@ -69,10 +69,6 @@ source/final.png
 source/fold.png
 _webview_shot.png
 
-# ---------- 发号游标（bump-build.cjs 每次构建重写；缺文件时从 ANCHOR 自动重建，忽略安全） ----------
-source/.build
-source/.build-version
-source/.build.lock/
 
 # ---------- IDE / 编辑器本地状态 ----------
 .vs/
@@ -95,6 +91,13 @@ source/.build.lock/
 !SECURITY.md
 !CONTRIBUTING.md
 !CHANGELOG.md
+!.github/pull_request_template.md
+
+# ---------- Playwright / SBOM 产物 ----------
+playwright-report/
+test-results/
+blob-report/
+source/sbom.cdx.json
 
 # ---------- 临时文件与系统杂项 ----------
 *.tmp

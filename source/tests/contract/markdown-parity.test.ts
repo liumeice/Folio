@@ -2,14 +2,23 @@
  * 与 Rust `crates/folio-core/tests/markdown_contract.rs` 读同一份
  * `tests/fixtures/markdown-contract.json`：标题坐标、字数、任务翻转必须逐字段一致。
  * 改规则时先改夹具并双跑，不得只改一侧期望值。 */
-import { describe, test } from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { headingsOfSrc, flipTaskInSrc } from "../../src/lib/md.ts";
+import { describe, test } from "node:test";
+import { flipTaskInSrc, headingsOfSrc } from "../../src/lib/md.ts";
 import { countWords } from "../../src/lib/wordcount.ts";
 
-interface HeadingCase { sec: number; level: number; text: string; line: number }
-interface TaskCase { nth: number; expected: string }
+interface HeadingCase {
+  sec: number;
+  level: number;
+  text: string;
+  line: number;
+}
+interface TaskCase {
+  nth: number;
+  expected: string;
+}
 interface Case {
   id: string;
   description: string;
@@ -20,11 +29,12 @@ interface Case {
   headings: HeadingCase[];
   tasks: TaskCase[];
 }
-interface Suite { version: number; cases: Case[] }
+interface Suite {
+  version: number;
+  cases: Case[];
+}
 
-const suite = JSON.parse(
-  readFileSync(new URL("../fixtures/markdown-contract.json", import.meta.url), "utf8"),
-) as Suite;
+const suite = JSON.parse(readFileSync(new URL("../fixtures/markdown-contract.json", import.meta.url), "utf8")) as Suite;
 
 describe("Markdown 跨语言契约（共享夹具）", () => {
   test("夹具 schema 版本与数量", () => {

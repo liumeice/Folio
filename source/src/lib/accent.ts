@@ -40,7 +40,11 @@ export const ACCENTS: readonly AccentDef[] = [
 
 export function hexRgb(h: string): [number, number, number] {
   let x = String(h).replace("#", "");
-  if (x.length === 3) x = x.split("").map((c) => c + c).join("");
+  if (x.length === 3)
+    x = x
+      .split("")
+      .map((c) => c + c)
+      .join("");
   const n = parseInt(x, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
@@ -67,12 +71,13 @@ export function resolveAccentHex(id: string, theme: string): string {
 export function relLum(hex: string): number {
   const c = hexRgb(hex).map((v) => {
     const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
 function contrast(a: string, b: string): number {
-  const x = relLum(a), y = relLum(b);
+  const x = relLum(a),
+    y = relLum(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 /** 强调底上的前景墨：白与深墨谁对比高用谁（双档新色专用；旧色维持亮度阈值）。 */
@@ -86,7 +91,7 @@ export function accentVars(id: string, theme: string): Record<string, string> {
   const hex = resolveAccentHex(id, theme);
   const [r, g, b] = hexRgb(hex);
   let ink: string;
-  if (a && a.tiered) ink = bestInk(hex);
+  if (a?.tiered) ink = bestInk(hex);
   else {
     // 相对亮度粗估（同原型口径）：亮色强调配深墨、暗色强调配白墨，保证 primary 按钮文字对比
     const L = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
@@ -106,6 +111,9 @@ export function accentVars(id: string, theme: string): Record<string, string> {
 export function applyAccent(id: string, theme: string): void {
   const vars = accentVars(id, theme);
   const keys = ["--accent", "--accent-bg", "--accent-dim", "--accent-ink"];
-  if (!id) { keys.forEach((k) => document.body.style.removeProperty(k)); return; }
+  if (!id) {
+    keys.forEach((k) => document.body.style.removeProperty(k));
+    return;
+  }
   for (const [k, v] of Object.entries(vars)) document.body.style.setProperty(k, v);
 }

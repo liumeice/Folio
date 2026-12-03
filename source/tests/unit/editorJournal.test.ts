@@ -1,7 +1,8 @@
 /* 编辑历史下拉的数据层断言（Word 式撤销/重做，2026-11-26）：
  * 以 undoDepth 为锚的分组、合并输入、撤销指针、重做分支截断与 CM 修剪对齐。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { EditorState } from "@codemirror/state";
 import { emptyJournal, historySnippet, reduceJournal, txTexts } from "../../src/lib/editorJournal.ts";
 
@@ -53,7 +54,10 @@ test("日志：删除/替换识别；CM 修剪旧事件时同步裁掉日志头�
   assert.equal(j.steps[1].kind, "replace");
 
   // 总历史只剩 1 个事件（更老的被 CM minDepth 修剪）：日志只留最新一步并重排 depth
-  const trimmed = reduceJournal({ steps: j.steps, depth: 2, redo: 0 }, { undoDepth: 1, redoDepth: 0, navigation: true });
+  const trimmed = reduceJournal(
+    { steps: j.steps, depth: 2, redo: 0 },
+    { undoDepth: 1, redoDepth: 0, navigation: true },
+  );
   assert.equal(trimmed.steps.length, 1);
   assert.equal(trimmed.steps[0].depth, 1);
 });

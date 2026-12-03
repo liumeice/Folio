@@ -1,19 +1,27 @@
 /* 编辑窗撤销/重做适配层单测（《Folio-编辑窗撤销/重做功能方案》v1.0）：
  * 直接对 CodeMirror 原生 history 做深/命令映射验证，不依赖真实 DOM。
  * 用 EditorState + 假 dispatch 组成 HistoryTarget（与 EditorView 的接口契约一致）。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
-import { EditorState, type Transaction } from "@codemirror/state";
+import { test } from "node:test";
 import { history } from "@codemirror/commands";
-import { historyDepths, undoOnce, redoOnce } from "../../src/lib/editorHistory.ts";
+import { EditorState, type Transaction } from "@codemirror/state";
+import { historyDepths, redoOnce, undoOnce } from "../../src/lib/editorHistory.ts";
 
 function makeTarget() {
   let st = EditorState.create({ doc: "abc", extensions: [history({ newGroupDelay: 0 })] });
   return {
-    get state() { return st; },
-    dispatch: (tr: Transaction) => { st = st.update(tr).state; },
-    type: (from: number, insert: string) => { const t = { state: st } as { state: EditorState };
-      t.state = st; st = st.update({ changes: { from, insert } }).state; },
+    get state() {
+      return st;
+    },
+    dispatch: (tr: Transaction) => {
+      st = st.update(tr).state;
+    },
+    type: (from: number, insert: string) => {
+      const t = { state: st } as { state: EditorState };
+      t.state = st;
+      st = st.update({ changes: { from, insert } }).state;
+    },
   };
 }
 

@@ -3,41 +3,75 @@
  * （v1.2 一把尺：小数源码行号 lineFloat，方案 §4.1(c)(d)）：
  *  topLine() —— 视口顶 → 小数行号（软换行按可视块折算，非整行吸附）；
  *  jumpToLine(lineFloat) —— scrollIntoView 贴整行 + 下一帧 coordsAtPos 精确对齐视口顶。 */
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
-import { EditorState, type Extension, type Range as CMRange } from "@codemirror/state";
-import {
-  EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
-  drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine, Decoration,
-} from "@codemirror/view";
-import { history, defaultKeymap, historyKeymap, indentLess, indentMore, insertTab } from "@codemirror/commands";
+
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertTab } from "@codemirror/commands";
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  foldedRanges,
+  foldGutter,
+  foldKeymap,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
+import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { type Range as CMRange, EditorState, type Extension } from "@codemirror/state";
+import {
+  crosshairCursor,
+  Decoration,
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+} from "@codemirror/view";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { formatSelectionOrDocument } from "../lib/actions";
+import { editLabel, historyDepths, redoOnce, undoOnce } from "../lib/editorHistory";
+import {
+  emptyJournal,
+  historySnippet,
+  type JournalState,
+  type JournalStep,
+  reduceJournal,
+  txTexts,
+} from "../lib/editorJournal";
+import { t, tp } from "../lib/i18n";
 import { indentBlockLines, renumberOrderedBlock, splitListLine } from "../lib/listNumbers";
-import { mdToHtml, setSoftBreakBr } from "../lib/md";
 import { typesetMathIn } from "../lib/mathjax";
-import { renderMermaid } from "../lib/mermaidRender";
-import { renderZenuml } from "../lib/zenumlRender";
-import { buildRenderOptions } from "../lib/renderOptions";
-import { editLabel, historyDepths, undoOnce, redoOnce } from "../lib/editorHistory";
-import { emptyJournal, historySnippet, reduceJournal, txTexts, type JournalState, type JournalStep } from "../lib/editorJournal";
+import { mdToHtml, setSoftBreakBr } from "../lib/md";
 import { md } from "../lib/mdEditor";
 import {
-  indentUnit, syntaxHighlighting, foldGutter, foldKeymap, foldedRanges,
-  indentOnInput, defaultHighlightStyle, bracketMatching,
-} from "@codemirror/language";
-import { mdHighlight } from "../lib/mdstyle";
-import { mdStructural } from "../lib/mdStructural";
-import { useStore } from "../lib/store";
-import { formatSelectionOrDocument } from "../lib/actions";
-import * as ui from "../lib/ui";
-import { t, tp } from "../lib/i18n";
-import { SYNC_EPSILON } from "../lib/nav";
-import { commonEditRange } from "../lib/textedit";
-import {
-  calloutOp, codeBlockOp, emojiOp, hrOp, imageOp, linkOp, listOp, prefixLinesOp, tableOp, wrapOp, yamlOp,
-  type EditOp, type EditorCmd,
+  calloutOp,
+  codeBlockOp,
+  type EditOp,
+  type EditorCmd,
+  emojiOp,
+  hrOp,
+  imageOp,
+  linkOp,
+  listOp,
+  prefixLinesOp,
+  tableOp,
+  wrapOp,
+  yamlOp,
 } from "../lib/mdInsert";
+import { mdStructural } from "../lib/mdStructural";
+import { mdHighlight } from "../lib/mdstyle";
+import { renderMermaid } from "../lib/mermaidRender";
+import { SYNC_EPSILON } from "../lib/nav";
+import { buildRenderOptions } from "../lib/renderOptions";
+import { useStore } from "../lib/store";
+import { commonEditRange } from "../lib/textedit";
+import * as ui from "../lib/ui";
+import { renderZenuml } from "../lib/zenumlRender";
 
 /* ── 代码折叠（原型 prototype/folio-editor-fold-icons.html）──────────────────
  * 日型＝展开、田型＝已折叠；视觉 13px、热区 22px，不改变行高与列宽；
@@ -50,7 +84,9 @@ function foldIconEl(open: boolean): HTMLElement {
     '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" ' +
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<rect x="3.15" y="3.15" width="11.7" height="11.7" rx="2.2"/>' +
-    '<path d="M3.35 9h11.3' + (open ? "" : "M9 3.35v11.3") + '"/>' +
+    '<path d="M3.35 9h11.3' +
+    (open ? "" : "M9 3.35v11.3") +
+    '"/>' +
     "</svg>";
   return span;
 }
@@ -102,8 +138,13 @@ const folioSetup: Extension[] = [
     return Decoration.set(marks, true);
   }),
   keymap.of([
-    ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap,
-    ...foldKeymap, ...completionKeymap, ...lintKeymap,
+    ...closeBracketsKeymap,
+    ...defaultKeymap,
+    ...searchKeymap,
+    ...historyKeymap,
+    ...foldKeymap,
+    ...completionKeymap,
+    ...lintKeymap,
   ]),
 ];
 
@@ -115,7 +156,11 @@ function syncFoldPlaceholders(view: EditorView) {
   const doc = view.state.doc;
   for (const el of els) {
     let pos = -1;
-    try { pos = view.posAtDOM(el); } catch { continue; }
+    try {
+      pos = view.posAtDOM(el);
+    } catch {
+      continue;
+    }
     let hidden = 0;
     const it = ranges.iter();
     for (; it.value; it.next()) {
@@ -165,7 +210,8 @@ export default function EditorPane() {
     if (step.kind === "cmd") return step.added;
     const text = historySnippet(step.kind === "type" ? step.added : step.removed);
     if (step.kind === "type") return text ? t("editorpane.history.typed", { text }) : t("editorpane.history.typing");
-    if (step.kind === "delete") return text ? t("editorpane.history.deleted", { text }) : t("editorpane.history.deleting");
+    if (step.kind === "delete")
+      return text ? t("editorpane.history.deleted", { text }) : t("editorpane.history.deleting");
     return t("editorpane.history.replaced", { text });
   };
   const undoItems = () => journal().steps.slice(0, journal().depth).slice().reverse();
@@ -180,13 +226,17 @@ export default function EditorPane() {
     if (!v) return;
     const from = historyDepths(v.state).undo;
     const to = Math.max(0, Math.min(target, journal().steps.length));
-    if (to === from) { setOpenHist(null); return; }
+    if (to === from) {
+      setOpenHist(null);
+      return;
+    }
     let guard = 240;
     while (guard-- > 0) {
       const d = historyDepths(v.state).undo;
       if (d === to) break;
-      if (d > to) { if (!undoOnce(v)) break; }
-      else if (!redoOnce(v)) break;
+      if (d > to) {
+        if (!undoOnce(v)) break;
+      } else if (!redoOnce(v)) break;
     }
     v.focus();
     setOpenHist(null);
@@ -203,8 +253,8 @@ export default function EditorPane() {
     if (!v || !s.current()) return null;
     try {
       const r = v.scrollDOM.getBoundingClientRect();
-      if (r.width < 2) throw new Error(t("editorpane.notMounted"));   // 内部异常串，不进界面
-      const h = (r.top + offsetPx + SYNC_EPSILON) - v.documentTop;   // 视口内 offsetPx 处的文档相对 y
+      if (r.width < 2) throw new Error(t("editorpane.notMounted")); // 内部异常串，不进界面
+      const h = r.top + offsetPx + SYNC_EPSILON - v.documentTop; // 视口内 offsetPx 处的文档相对 y
       const blk = v.lineBlockAtHeight(Math.max(0, h));
       const ln = v.state.doc.lineAt(blk.from);
       const first = v.lineBlockAt(ln.from);
@@ -373,11 +423,20 @@ export default function EditorPane() {
     }
     const start = idx;
     const end = idx + needle.length;
-    let sn: Text | null = null, so = 0, en: Text | null = null, eo = 0;
+    let sn: Text | null = null,
+      so = 0,
+      en: Text | null = null,
+      eo = 0;
     for (const { node, start: base } of nodes) {
       const len = node.nodeValue?.length ?? 0;
-      if (!sn && start >= base && start < base + len) { sn = node; so = start - base; }
-      if (!en && end > base && end <= base + len) { en = node; eo = end - base; }
+      if (!sn && start >= base && start < base + len) {
+        sn = node;
+        so = start - base;
+      }
+      if (!en && end > base && end <= base + len) {
+        en = node;
+        eo = end - base;
+      }
       if (sn && en) break;
     }
     if (!sn || !en) return null;
@@ -634,7 +693,8 @@ export default function EditorPane() {
     const copy = tgt.closest<HTMLElement>(".cb-copy");
     if (copy) {
       const code = copy.closest(".codeblock")?.querySelector("code")?.textContent ?? "";
-      navigator.clipboard?.writeText(code)
+      navigator.clipboard
+        ?.writeText(code)
         .then(() => s.toast(tp("reader.codeCopied", code.length, { count: code.length })))
         .catch(() => s.toast(t("reader.copyFailedClipboard")));
       return;
@@ -684,7 +744,11 @@ export default function EditorPane() {
         const needle = transform(line.text);
         if (!needle.trim()) continue;
         const i = text.indexOf(needle, cursor);
-        if (i >= 0) { at = i; len = needle.length; break; }
+        if (i >= 0) {
+          at = i;
+          len = needle.length;
+          break;
+        }
       }
       if (at < 0) continue;
       last = n;
@@ -705,26 +769,34 @@ export default function EditorPane() {
     if (!previewEl || !tgt || !previewEl.contains(tgt)) return;
     // 链接/复制钮/代码块头不是选行目标（这些仍按原动作处理）
     if (tgt.closest("a[href], button, .cb-copy, .cbh")) return;
-    let startC: Node | null = null, startO = 0, endC: Node | null = null, endO = 0;
+    let startC: Node | null = null,
+      startO = 0,
+      endC: Node | null = null,
+      endO = 0;
     // 编辑器里已有的 DOM 选区可能还在 Selection 上（点预览时并非总被浏览器改写）；
     // 只有当选区两端都落在预览里才按拖选处理，否则按点击点取 caret。
     const sel = window.getSelection();
     let range: Range | null = null;
-    if (sel && sel.rangeCount && !sel.isCollapsed) {
+    if (sel?.rangeCount && !sel.isCollapsed) {
       const r = sel.getRangeAt(0);
       if (previewEl.contains(r.startContainer) && previewEl.contains(r.endContainer)) range = r;
     }
     if (!range) {
-      const cr = typeof document.caretRangeFromPoint === "function"
-        ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+      const cr =
+        typeof document.caretRangeFromPoint === "function" ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
       if (cr && previewEl.contains(cr.startContainer)) range = cr;
     }
     if (!range) return;
-    startC = range.startContainer; startO = range.startOffset;
-    endC = range.endContainer; endO = range.endOffset;
+    startC = range.startContainer;
+    startO = range.startOffset;
+    endC = range.endContainer;
+    endO = range.endOffset;
     const a = sourceLineAtPreviewPoint(startC, startO);
     const b = sourceLineAtPreviewPoint(endC, endO);
-    if (a == null || b == null) { sel?.removeAllRanges(); return; }
+    if (a == null || b == null) {
+      sel?.removeAllRanges();
+      return;
+    }
     const first = Math.min(a, b);
     const last = Math.max(a, b);
     const from = v.state.doc.line(first).from;
@@ -738,13 +810,15 @@ export default function EditorPane() {
   }
   /** 预览块表：复用阅读窗 data-line-start/end 锚（0 起）；容器与代码块外壳跳过（内部 pre 更精确） */
   function previewBlocks(): { start: number; end: number; top: number; height: number }[] {
-    const pane = paneEl, art = previewEl;
+    const pane = paneEl,
+      art = previewEl;
     if (!pane || !art) return [];
     const pr = pane.getBoundingClientRect();
     const out: { start: number; end: number; top: number; height: number }[] = [];
     for (const el of Array.from(art.querySelectorAll<HTMLElement>("[data-line-start]"))) {
       const tag = el.tagName;
-      if (tag === "OL" || tag === "UL" || tag === "TABLE" || tag === "BLOCKQUOTE" || el.classList.contains("callout")) continue;
+      if (tag === "OL" || tag === "UL" || tag === "TABLE" || tag === "BLOCKQUOTE" || el.classList.contains("callout"))
+        continue;
       if (tag === "DIV" && el.classList.contains("codeblock")) continue;
       const r = el.getBoundingClientRect();
       if (r.height <= 0) continue;
@@ -766,7 +840,11 @@ export default function EditorPane() {
     if (!blocks.length) return;
     // 首尾贴边时退回“顶对顶 / 底对底”：文档开头两边都从第一行看起，比强行把第 N 行拉到基准线自然
     const sc = v.scrollDOM;
-    if (sc.scrollTop <= 1) { pane.scrollTop = 0; expectedPreviewScroll = pane.scrollTop; return; }
+    if (sc.scrollTop <= 1) {
+      pane.scrollTop = 0;
+      expectedPreviewScroll = pane.scrollTop;
+      return;
+    }
     if (sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1) {
       pane.scrollTop = pane.scrollHeight;
       expectedPreviewScroll = pane.scrollTop;
@@ -776,7 +854,10 @@ export default function EditorPane() {
     const pos = sourcePosAtViewport(syncAnchorPx(sc)) ?? 0;
     const anchorP = syncAnchorPx(pane);
     let idx = 0;
-    for (let i = 0; i < blocks.length; i++) { if (blocks[i].start <= pos) idx = i; else break; }
+    for (let i = 0; i < blocks.length; i++) {
+      if (blocks[i].start <= pos) idx = i;
+      else break;
+    }
     const cur = blocks[idx];
     const next = blocks[idx + 1] ?? null;
     const spanEnd = next ? Math.max(next.start, cur.start + 1) : Math.max(cur.end + 1, cur.start + 1);
@@ -793,7 +874,10 @@ export default function EditorPane() {
     const anchor = pane.scrollTop + anchorP;
     if (anchor <= blocks[0].top) return 0;
     let idx = 0;
-    for (let i = 0; i < blocks.length; i++) { if (blocks[i].top <= anchor) idx = i; else break; }
+    for (let i = 0; i < blocks.length; i++) {
+      if (blocks[i].top <= anchor) idx = i;
+      else break;
+    }
     const cur = blocks[idx];
     const next = blocks[idx + 1] ?? null;
     const topEnd = next ? next.top : cur.top + cur.height;
@@ -839,18 +923,30 @@ export default function EditorPane() {
   function onEditorScroll() {
     if (!split() || !view) return;
     const top = view.scrollDOM.scrollTop;
-    if (expectedEditorScroll != null && Math.abs(top - expectedEditorScroll) < 1) { expectedEditorScroll = null; return; }
+    if (expectedEditorScroll != null && Math.abs(top - expectedEditorScroll) < 1) {
+      expectedEditorScroll = null;
+      return;
+    }
     expectedEditorScroll = null;
     if (syncRaf) cancelAnimationFrame(syncRaf);
-    syncRaf = requestAnimationFrame(() => { syncRaf = 0; syncPreviewFromEditor(); });
+    syncRaf = requestAnimationFrame(() => {
+      syncRaf = 0;
+      syncPreviewFromEditor();
+    });
   }
   function onPreviewScroll() {
     if (!split() || !paneEl) return;
     const top = paneEl.scrollTop;
-    if (expectedPreviewScroll != null && Math.abs(top - expectedPreviewScroll) < 1) { expectedPreviewScroll = null; return; }
+    if (expectedPreviewScroll != null && Math.abs(top - expectedPreviewScroll) < 1) {
+      expectedPreviewScroll = null;
+      return;
+    }
     expectedPreviewScroll = null;
     if (syncRaf) cancelAnimationFrame(syncRaf);
-    syncRaf = requestAnimationFrame(() => { syncRaf = 0; syncEditorFromPreview(); });
+    syncRaf = requestAnimationFrame(() => {
+      syncRaf = 0;
+      syncEditorFromPreview();
+    });
   }
 
   /** 精确跳行：小数部分折算成行内字符偏移后一起交给 scrollIntoView(y:"start")——
@@ -881,18 +977,23 @@ export default function EditorPane() {
     if (!v || !s.current()) return;
     const ln = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, Math.floor(line) + 1)));
     v.dispatch({ selection: { anchor: ln.from } });
-    if (typeof offsetPx === "number" && isFinite(offsetPx)) {
+    if (typeof offsetPx === "number" && Number.isFinite(offsetPx)) {
       // 等高对齐的滚动必须等 CM 自己的 scrollIntoView（jumpToLine 排的异步 effect）落定后再做，
       // 否则会被覆盖回顶行同步位；双 rAF 同时兼作显隐后的布局测量（避免量到 0 高度）。
       const offWanted = offsetPx;
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const block = v.lineBlockAt(ln.from);
-        const maxTop = Math.max(0, v.scrollDOM.scrollHeight - v.scrollDOM.clientHeight);
-        const off = Math.max(0, Math.min(offWanted, v.scrollDOM.clientHeight - Math.min(block.height, v.scrollDOM.clientHeight)));
-        v.scrollDOM.scrollTop = Math.max(0, Math.min(maxTop, block.top - off));
-        ui.setEditorTouched(false);
-        requestAnimationFrame(() => ui.setEditorBaseline(topLine()));
-      }));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const block = v.lineBlockAt(ln.from);
+          const maxTop = Math.max(0, v.scrollDOM.scrollHeight - v.scrollDOM.clientHeight);
+          const off = Math.max(
+            0,
+            Math.min(offWanted, v.scrollDOM.clientHeight - Math.min(block.height, v.scrollDOM.clientHeight)),
+          );
+          v.scrollDOM.scrollTop = Math.max(0, Math.min(maxTop, block.top - off));
+          ui.setEditorTouched(false);
+          requestAnimationFrame(() => ui.setEditorBaseline(topLine()));
+        }),
+      );
     } else {
       v.dispatch({ effects: EditorView.scrollIntoView(ln.from, { y: "nearest", yMargin: 20 }) });
       requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
@@ -931,8 +1032,10 @@ export default function EditorPane() {
       const base = line.from;
       const end = next ? next.to : line.to;
       return {
-        src: doc.sliceString(base, end), base,
-        from: Math.max(0, from - base), to: to - base,
+        src: doc.sliceString(base, end),
+        base,
+        from: Math.max(0, from - base),
+        to: to - base,
       };
     }
     const a = doc.lineAt(from);
@@ -968,7 +1071,8 @@ export default function EditorPane() {
     const v = view;
     if (!v) return false;
     const main = v.state.selection.main;
-    const from = main.from, to = main.to;
+    const from = main.from,
+      to = main.to;
     switch (cmd.kind) {
       case "table": {
         const w = localWindow("block", from, to);
@@ -987,8 +1091,12 @@ export default function EditorPane() {
       }
       case "heading": {
         const w = localWindow("lines", from, to);
-        applyOp(prefixLinesOp(w.src, w.from, w.to, "heading", cmd.level), w.base, true,
-          t("editor.panel.headingLevel", { lv: cmd.level }));
+        applyOp(
+          prefixLinesOp(w.src, w.from, w.to, "heading", cmd.level),
+          w.base,
+          true,
+          t("editor.panel.headingLevel", { lv: cmd.level }),
+        );
         break;
       }
       case "callout": {
@@ -1031,25 +1139,39 @@ export default function EditorPane() {
         const doc = v.state.doc;
         const head = doc.sliceString(0, Math.min(doc.length, 64 * 1024));
         const op = yamlOp(head);
-        if (!op) { s.toast(t("editorpane.yamlExists")); return false; }
+        if (!op) {
+          s.toast(t("editorpane.yamlExists"));
+          return false;
+        }
         applyOp(op, 0, true, t("editor.block.yaml"));
         break;
       }
       case "wrap": {
         if (from !== to) {
           const w = localWindow("selection", from, to);
-          const label = cmd.style === "bold" ? t("editor.wrap.bold")
-            : cmd.style === "italic" ? t("editor.wrap.italic")
-            : cmd.style === "code" ? t("editor.wrap.code")
-            : cmd.style === "strike" ? t("editor.wrap.strike") : t("editor.wrap.link");
+          const label =
+            cmd.style === "bold"
+              ? t("editor.wrap.bold")
+              : cmd.style === "italic"
+                ? t("editor.wrap.italic")
+                : cmd.style === "code"
+                  ? t("editor.wrap.code")
+                  : cmd.style === "strike"
+                    ? t("editor.wrap.strike")
+                    : t("editor.wrap.link");
           applyOp(wrapOp(w.src, 0, w.to, cmd.style), w.base, true, label);
         }
         break;
       }
       case "list": {
-        const label = cmd.list === "quote" ? t("editor.list.quote")
-          : cmd.list === "task" ? t("editor.list.task")
-          : cmd.list === "ol" ? t("editor.list.ol") : t("editor.list.ul");
+        const label =
+          cmd.list === "quote"
+            ? t("editor.list.quote")
+            : cmd.list === "task"
+              ? t("editor.list.task")
+              : cmd.list === "ol"
+                ? t("editor.list.ol")
+                : t("editor.list.ul");
         if (cmd.list === "quote") {
           const w = localWindow("lines", from, to);
           applyOp(prefixLinesOp(w.src, w.from, w.to, "quote"), w.base, true, label);
@@ -1070,16 +1192,24 @@ export default function EditorPane() {
         }
         if (cmd.action === "copy") {
           if (!text) return false;
-          try { await navigator.clipboard.writeText(text); s.toast(t("editorpane.copied")); }
-          catch { s.toast(t("side.status.clipboardFail")); }
+          try {
+            await navigator.clipboard.writeText(text);
+            s.toast(t("editorpane.copied"));
+          } catch {
+            s.toast(t("side.status.clipboardFail"));
+          }
           v.focus();
           return true;
         }
         if (cmd.action === "cut") {
           if (!text) return false;
-          try { await navigator.clipboard.writeText(text); }
-          catch { s.toast(t("side.status.clipboardFail")); return false; }
-          if (v.state.doc !== doc) return false;   // 等待期间文档已变：不作废用户输入
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch {
+            s.toast(t("side.status.clipboardFail"));
+            return false;
+          }
+          if (v.state.doc !== doc) return false; // 等待期间文档已变：不作废用户输入
           applyOp({ from, to, insert: "", selFrom: from, selTo: from }, 0, true, t("editor.action.cut"));
           s.toast(t("editorpane.cut"));
           return false;
@@ -1091,11 +1221,26 @@ export default function EditorPane() {
         }
         // paste
         let clip: string | null = null;
-        try { clip = await navigator.clipboard.readText(); } catch { /* 权限/非安全上下文 */ }
-        if (clip == null) { s.toast(t("editorpane.clipboard.readFailed")); return false; }
-        if (!clip) { s.toast(t("editorpane.clipboard.empty")); return false; }
+        try {
+          clip = await navigator.clipboard.readText();
+        } catch {
+          /* 权限/非安全上下文 */
+        }
+        if (clip == null) {
+          s.toast(t("editorpane.clipboard.readFailed"));
+          return false;
+        }
+        if (!clip) {
+          s.toast(t("editorpane.clipboard.empty"));
+          return false;
+        }
         if (v.state.doc !== doc) return false;
-        applyOp({ from, to, insert: clip, selFrom: from + clip.length, selTo: from + clip.length }, 0, true, t("editor.action.paste"));
+        applyOp(
+          { from, to, insert: clip, selFrom: from + clip.length, selTo: from + clip.length },
+          0,
+          true,
+          t("editor.action.paste"),
+        );
         s.toast(t("editorpane.pasted"));
         return false;
       }
@@ -1123,8 +1268,12 @@ export default function EditorPane() {
     });
   }
 
-  function focusEditor() { view?.focus(); }
-  function hasSelection() { return !!view && !view.state.selection.main.empty; }
+  function focusEditor() {
+    view?.focus();
+  }
+  function hasSelection() {
+    return !!view && !view.state.selection.main.empty;
+  }
 
   /** Tab / Shift-Tab（2026-11-27 编辑窗口优化）：
    *  - 有选区时缩进整行（含 Alt 矩形/多选区），并把列表块内的有序标记整体重排，
@@ -1150,7 +1299,8 @@ export default function EditorPane() {
     const first = Math.min(...touchedDoc);
     const last = Math.max(...touchedDoc);
     const isList = (n: number) => splitListLine(doc.line(n).text) !== null;
-    let start = first, end = last;
+    let start = first,
+      end = last;
     while (start > 1) {
       const prev = doc.line(start - 1);
       if (prev.text.trim() !== "" && !splitListLine(prev.text)) break;
@@ -1162,7 +1312,11 @@ export default function EditorPane() {
       end++;
     }
     let hasList = false;
-    for (let n = start; n <= end; n++) if (isList(n)) { hasList = true; break; }
+    for (let n = start; n <= end; n++)
+      if (isList(n)) {
+        hasList = true;
+        break;
+      }
     // 选区跨出了列表块 / 块内没有列表：退回 CodeMirror 的行缩进
     if (!hasList || [...touchedDoc].some((n) => n < start || n > end)) {
       return outdent ? indentLess(v) : indentMore(v);
@@ -1210,81 +1364,98 @@ export default function EditorPane() {
   }
 
   // 软换行显示策略变化会改变 mdToHtml 输出：分栏预览开着时重渲
-  createEffect(on(() => s.settings().softBreakBr, () => {
-    if (split()) schedulePreview(0);
-  }, { defer: true }));
+  createEffect(
+    on(
+      () => s.settings().softBreakBr,
+      () => {
+        if (split()) schedulePreview(0);
+      },
+      { defer: true },
+    ),
+  );
 
   // 主题切换：mermaid SVG 是烘焙配色，必须原位重渲（与阅读窗同口径）；MathJax 用 currentColor 会自动跟随
-  createEffect(on(() => s.settings().theme, (theme, prev) => {
-    if (prev === undefined || theme === prev || !split() || !previewEl) return;
-    void renderMermaid(previewEl, undefined, theme, buildRenderOptions());
-    void renderZenuml(previewEl, theme, buildRenderOptions());
-  }, { defer: true }));
+  createEffect(
+    on(
+      () => s.settings().theme,
+      (theme, prev) => {
+        if (prev === undefined || theme === prev || !split() || !previewEl) return;
+        void renderMermaid(previewEl, undefined, theme, buildRenderOptions());
+        void renderZenuml(previewEl, theme, buildRenderOptions());
+      },
+      { defer: true },
+    ),
+  );
 
   onMount(() => {
-    ui.setEditorTouched(false);   // 用户真的滚动过才算（滚轮/指针按下/翻页键）
+    ui.setEditorTouched(false); // 用户真的滚动过才算（滚轮/指针按下/翻页键）
     window.addEventListener("resize", schedulePreviewSelectionSync);
     // 新编辑会话：历史随编辑器清空，下拉列表也从空开始
     setJournal(emptyJournal());
     setOpenHist(null);
     const extensions = [
       ...folioSetup,
-        md(),   // GFM 解析器配置见 lib/mdEditor.ts（默认 CommonMark 会丢删除线/任务/表格着色）
-        // 着色必须接在基本编辑扩展之后：其 defaultHighlightStyle 是 fallback，
-        // 我们定义过的 tag 才不会被那套通用浅色配色覆盖（原型对齐见 mdstyle.ts）
-        syntaxHighlighting(mdHighlight),
-        mdStructural,
-        EditorView.lineWrapping,
-        // Tab = 制表符（需求方 2026-11-19 定夺）。CM 默认不绑 Tab（焦点切换给浏览器），
-        // 这里插回制表语义：无选择→光标处插 \t；有选择→整段行首加 \t；Shift-Tab 反操作。
-        // indentUnit 设为 "\t" 让缩进落的是制表符而不是空格；需要焦点导航时 Ctrl+M 切换
-        // （basicSetup 自带 toggleTabFocusMode）。
-        indentUnit.of("\t"),
-        keymap.of([
-          // Alt+drag 矩形选择 / 多选区输入删除由 basicSetup 的 rectangularSelection +
-          // allowMultipleSelections 提供；Tab 对选区走 tabListIndent（整行缩进 + 有序列表重排）。
-          { key: "Tab", run: () => tabListIndent(false), shift: () => tabListIndent(true) },
-          // 撤销/重做方案 v1.0：补 Windows 默认未绑定的 Ctrl+Shift+Z 重做别名
-          //（basicSetup 已含 Mod-z / Mod-y，不重复绑定）
-          { key: "Mod-Shift-z", run: () => runRedo(), preventDefault: true },
-        ]),
-        // 中英混排文档里浏览器拼写检查满屏红波浪线（把 focus.css、拼音词全判"错拼"）——
-        // contenteditable 默认 spellcheck=true，显式关闭
-        EditorView.contentAttributes.of({ spellcheck: "false" }),
-        EditorView.contentAttributes.of({ autocorrect: "off", autocapitalize: "off" }),
-        EditorView.updateListener.of((u) => {
-          // 用户自己点/选/输入时恢复正常文字选区显示；预览发起的“只显示行底色”到此结束
-          // （预览 dispatch 在本监听之后才加 class，不会被这一句立刻清掉）
-          if (u.docChanged || u.selectionSet) u.view.dom.classList.remove("line-only-selection");
-          // P1-3：按键热路径不再 toString + 全文比较；只挂脏，正文快照由 store 防抖取一次
-          if (u.docChanged) {
-            s.markDraftChanged();
-            // 撤销/重做方案 v1.0：历史深度回写 ui 信号，驱动「文档」菜单可用性
-            const h = historyDepths(u.state);
-            ui.setEditorHistoryDepth(h.undo, h.redo);
-            // Word 式下拉：用 undoDepth 当锚同步步骤日志（命令事务带 editLabel / userEvent）
-            const nav = u.transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"));
-            const editTr = nav ? undefined : u.transactions.find((tr) => tr.docChanged);
-            const texts = editTr ? txTexts(editTr) : { added: "", removed: "" };
-            setJournal((j) => reduceJournal(j, {
-              undoDepth: h.undo, redoDepth: h.redo, navigation: nav,
-              added: texts.added, removed: texts.removed,
+      md(), // GFM 解析器配置见 lib/mdEditor.ts（默认 CommonMark 会丢删除线/任务/表格着色）
+      // 着色必须接在基本编辑扩展之后：其 defaultHighlightStyle 是 fallback，
+      // 我们定义过的 tag 才不会被那套通用浅色配色覆盖（原型对齐见 mdstyle.ts）
+      syntaxHighlighting(mdHighlight),
+      mdStructural,
+      EditorView.lineWrapping,
+      // Tab = 制表符（需求方 2026-11-19 定夺）。CM 默认不绑 Tab（焦点切换给浏览器），
+      // 这里插回制表语义：无选择→光标处插 \t；有选择→整段行首加 \t；Shift-Tab 反操作。
+      // indentUnit 设为 "\t" 让缩进落的是制表符而不是空格；需要焦点导航时 Ctrl+M 切换
+      // （basicSetup 自带 toggleTabFocusMode）。
+      indentUnit.of("\t"),
+      keymap.of([
+        // Alt+drag 矩形选择 / 多选区输入删除由 basicSetup 的 rectangularSelection +
+        // allowMultipleSelections 提供；Tab 对选区走 tabListIndent（整行缩进 + 有序列表重排）。
+        { key: "Tab", run: () => tabListIndent(false), shift: () => tabListIndent(true) },
+        // 撤销/重做方案 v1.0：补 Windows 默认未绑定的 Ctrl+Shift+Z 重做别名
+        //（basicSetup 已含 Mod-z / Mod-y，不重复绑定）
+        { key: "Mod-Shift-z", run: () => runRedo(), preventDefault: true },
+      ]),
+      // 中英混排文档里浏览器拼写检查满屏红波浪线（把 focus.css、拼音词全判"错拼"）——
+      // contenteditable 默认 spellcheck=true，显式关闭
+      EditorView.contentAttributes.of({ spellcheck: "false" }),
+      EditorView.contentAttributes.of({ autocorrect: "off", autocapitalize: "off" }),
+      EditorView.updateListener.of((u) => {
+        // 用户自己点/选/输入时恢复正常文字选区显示；预览发起的“只显示行底色”到此结束
+        // （预览 dispatch 在本监听之后才加 class，不会被这一句立刻清掉）
+        if (u.docChanged || u.selectionSet) u.view.dom.classList.remove("line-only-selection");
+        // P1-3：按键热路径不再 toString + 全文比较；只挂脏，正文快照由 store 防抖取一次
+        if (u.docChanged) {
+          s.markDraftChanged();
+          // 撤销/重做方案 v1.0：历史深度回写 ui 信号，驱动「文档」菜单可用性
+          const h = historyDepths(u.state);
+          ui.setEditorHistoryDepth(h.undo, h.redo);
+          // Word 式下拉：用 undoDepth 当锚同步步骤日志（命令事务带 editLabel / userEvent）
+          const nav = u.transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"));
+          const editTr = nav ? undefined : u.transactions.find((tr) => tr.docChanged);
+          const texts = editTr ? txTexts(editTr) : { added: "", removed: "" };
+          setJournal((j) =>
+            reduceJournal(j, {
+              undoDepth: h.undo,
+              redoDepth: h.redo,
+              navigation: nav,
+              added: texts.added,
+              removed: texts.removed,
               label: editTr?.annotation(editLabel),
-            }));
-            if (!nav) setOpenHist(null);
-            // 实时预览：编辑变化防抖重渲右侧预览
-            schedulePreview();
-          }
-          if (u.viewportChanged || u.selectionSet) syncOutline();
-          if (u.selectionSet) schedulePreviewSelectionSync();
-          // 折叠占位胶囊文案（已折叠 N 行）随折叠/正文变化更新；每帧最多一次
-          if (!foldRaf) {
-            foldRaf = requestAnimationFrame(() => {
-              foldRaf = 0;
-              if (view) syncFoldPlaceholders(view);
-            });
-          }
-        }),
+            }),
+          );
+          if (!nav) setOpenHist(null);
+          // 实时预览：编辑变化防抖重渲右侧预览
+          schedulePreview();
+        }
+        if (u.viewportChanged || u.selectionSet) syncOutline();
+        if (u.selectionSet) schedulePreviewSelectionSync();
+        // 折叠占位胶囊文案（已折叠 N 行）随折叠/正文变化更新；每帧最多一次
+        if (!foldRaf) {
+          foldRaf = requestAnimationFrame(() => {
+            foldRaf = 0;
+            if (view) syncFoldPlaceholders(view);
+          });
+        }
+      }),
     ];
     view = new EditorView({ doc: s.draftSrc(), parent: host, extensions });
     view.scrollDOM.addEventListener("scroll", onEditorScroll);
@@ -1381,14 +1552,18 @@ export default function EditorPane() {
       if (!(e.target as HTMLElement | null)?.closest?.(".hgroup")) setOpenHist(null);
     };
     const onHistKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && openHist()) { e.preventDefault(); e.stopPropagation(); setOpenHist(null); }
+      if (e.key === "Escape" && openHist()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpenHist(null);
+      }
     };
     document.addEventListener("mousedown", onHistDown);
     document.addEventListener("keydown", onHistKey, true);
     view.contentDOM.addEventListener("mousedown", onMouseDown, true);
     view.contentDOM.addEventListener("contextmenu", onContextMenu);
     const pj = ui.takePendingEditorJump();
-    if (pj != null && pj >= 0) jumpToLine(pj);   // 0 是合法首行（就地编辑点第一段）
+    if (pj != null && pj >= 0) jumpToLine(pj); // 0 是合法首行（就地编辑点第一段）
     // 就地编辑：视口同步完再补光标落点（等高对齐：行位与阅读窗口一致）
     const pc = ui.takePendingEditorCursor();
     if (pc && pc.line >= 0) focusLineStart(pc.line, pc.off);
@@ -1398,9 +1573,14 @@ export default function EditorPane() {
     const markTouched = () => ui.setEditorTouched(true);
     view.scrollDOM.addEventListener("wheel", markTouched, { passive: true });
     view.scrollDOM.addEventListener("pointerdown", markTouched);
-    view.contentDOM.addEventListener("keydown", (e) => {
-      if (!e.ctrlKey && !e.metaKey && ["PageDown", "PageUp", "Home", "End", "ArrowDown", "ArrowUp"].includes(e.key)) markTouched();
-    }, true);
+    view.contentDOM.addEventListener(
+      "keydown",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey && ["PageDown", "PageUp", "Home", "End", "ArrowDown", "ArrowUp"].includes(e.key))
+          markTouched();
+      },
+      true,
+    );
     const cleanupTouched = () => {
       view?.scrollDOM.removeEventListener("wheel", markTouched);
       view?.scrollDOM.removeEventListener("pointerdown", markTouched);
@@ -1436,43 +1616,99 @@ export default function EditorPane() {
         {/* Word 式撤销/重做：按钮单击走一步，箭头展开操作列表（最新在上） */}
         <div class="hgroup">
           <div class="hwrap">
-            <button type="button" class="hbtn" title={t("editorpane.history.undoTitle")} aria-label={t("editorpane.history.undo")}
-              disabled={!ui.editorCanUndo()} onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { setOpenHist(null); ui.getEditorBridge()?.runUndo(); }}>
-              <svg class="ico"><use href="#i-undo" /></svg>
+            <button
+              type="button"
+              class="hbtn"
+              title={t("editorpane.history.undoTitle")}
+              aria-label={t("editorpane.history.undo")}
+              disabled={!ui.editorCanUndo()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setOpenHist(null);
+                ui.getEditorBridge()?.runUndo();
+              }}
+            >
+              <svg class="ico">
+                <use href="#i-undo" />
+              </svg>
             </button>
-            <button type="button" class="harrow" title={t("editorpane.history.undoHistory")} aria-label={t("editorpane.history.undoHistory")}
-              disabled={!ui.editorCanUndo()} onMouseDown={(e) => e.preventDefault()}
-              onClick={() => toggleHist("undo")}>▾</button>
+            <button
+              type="button"
+              class="harrow"
+              title={t("editorpane.history.undoHistory")}
+              aria-label={t("editorpane.history.undoHistory")}
+              disabled={!ui.editorCanUndo()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => toggleHist("undo")}
+            >
+              ▾
+            </button>
             <Show when={openHist() === "undo"}>
               <div class="hmenu" role="menu">
-                <For each={undoItems()}>{(step, i) => (
-                  <button type="button" class="hitem" classList={{ hot: i() === 0 }} role="menuitem"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => setHoverN(i() + 1)}
-                    onClick={() => jumpHistory(step.depth - 1)}>{stepLabel(step)}</button>
-                )}</For>
+                <For each={undoItems()}>
+                  {(step, i) => (
+                    <button
+                      type="button"
+                      class="hitem"
+                      classList={{ hot: i() === 0 }}
+                      role="menuitem"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setHoverN(i() + 1)}
+                      onClick={() => jumpHistory(step.depth - 1)}
+                    >
+                      {stepLabel(step)}
+                    </button>
+                  )}
+                </For>
                 <div class="hfoot">{tp("editorpane.history.undoCount", hoverN(), { n: hoverN() })}</div>
               </div>
             </Show>
           </div>
           <div class="hwrap">
-            <button type="button" class="hbtn" title={t("editorpane.history.redoTitle")} aria-label={t("editorpane.history.redo")}
-              disabled={!ui.editorCanRedo()} onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { setOpenHist(null); ui.getEditorBridge()?.runRedo(); }}>
-              <svg class="ico"><use href="#i-redo" /></svg>
+            <button
+              type="button"
+              class="hbtn"
+              title={t("editorpane.history.redoTitle")}
+              aria-label={t("editorpane.history.redo")}
+              disabled={!ui.editorCanRedo()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setOpenHist(null);
+                ui.getEditorBridge()?.runRedo();
+              }}
+            >
+              <svg class="ico">
+                <use href="#i-redo" />
+              </svg>
             </button>
-            <button type="button" class="harrow" title={t("editorpane.history.redoHistory")} aria-label={t("editorpane.history.redoHistory")}
-              disabled={!ui.editorCanRedo()} onMouseDown={(e) => e.preventDefault()}
-              onClick={() => toggleHist("redo")}>▾</button>
+            <button
+              type="button"
+              class="harrow"
+              title={t("editorpane.history.redoHistory")}
+              aria-label={t("editorpane.history.redoHistory")}
+              disabled={!ui.editorCanRedo()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => toggleHist("redo")}
+            >
+              ▾
+            </button>
             <Show when={openHist() === "redo"}>
               <div class="hmenu" role="menu">
-                <For each={redoItems()}>{(step, i) => (
-                  <button type="button" class="hitem" classList={{ hot: i() === 0 }} role="menuitem"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => setHoverN(i() + 1)}
-                    onClick={() => jumpHistory(step.depth)}>{stepLabel(step)}</button>
-                )}</For>
+                <For each={redoItems()}>
+                  {(step, i) => (
+                    <button
+                      type="button"
+                      class="hitem"
+                      classList={{ hot: i() === 0 }}
+                      role="menuitem"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setHoverN(i() + 1)}
+                      onClick={() => jumpHistory(step.depth)}
+                    >
+                      {stepLabel(step)}
+                    </button>
+                  )}
+                </For>
                 <div class="hfoot">{tp("editorpane.history.redoCount", hoverN(), { n: hoverN() })}</div>
               </div>
             </Show>
@@ -1480,40 +1716,79 @@ export default function EditorPane() {
         </div>
         <span class="hsep" />
         {/* 缩进 / 取消缩进：对选中行统一增减一级；有序列表随缩进重排层级序号 */}
-        <button type="button" class="hbtn" title={t("editorpane.indent")} aria-label={t("editorpane.indent")}
+        <button
+          type="button"
+          class="hbtn"
+          title={t("editorpane.indent")}
+          aria-label={t("editorpane.indent")}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => ui.getEditorBridge()?.indentLines(false)}>
-          <svg class="ico"><use href="#i-indent" /></svg>
+          onClick={() => ui.getEditorBridge()?.indentLines(false)}
+        >
+          <svg class="ico">
+            <use href="#i-indent" />
+          </svg>
         </button>
-        <button type="button" class="hbtn" title={t("editorpane.outdent")} aria-label={t("editorpane.outdent")}
+        <button
+          type="button"
+          class="hbtn"
+          title={t("editorpane.outdent")}
+          aria-label={t("editorpane.outdent")}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => ui.getEditorBridge()?.indentLines(true)}>
-          <svg class="ico"><use href="#i-outdent" /></svg>
+          onClick={() => ui.getEditorBridge()?.indentLines(true)}
+        >
+          <svg class="ico">
+            <use href="#i-outdent" />
+          </svg>
         </button>
-        <button type="button" class="hbtn" title={t("editorpane.format")} aria-label={t("editorpane.format")}
+        <button
+          type="button"
+          class="hbtn"
+          title={t("editorpane.format")}
+          aria-label={t("editorpane.format")}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void formatSelectionOrDocument(s)}>
-          <svg class="ico"><use href="#i-format" /></svg>
+          onClick={() => void formatSelectionOrDocument(s)}
+        >
+          <svg class="ico">
+            <use href="#i-format" />
+          </svg>
         </button>
         <span class="hsep" />
         {/* 实时分栏预览（原型 folio-live-preview-prototype.html）：左源码、右只读预览 */}
-        <button type="button" class="hbtn preview-toggle" classList={{ on: split() }}
+        <button
+          type="button"
+          class="hbtn preview-toggle"
+          classList={{ on: split() }}
           title={t(split() ? "editorpane.livePreview.off" : "editorpane.livePreview")}
           aria-label={t(split() ? "editorpane.livePreview.off" : "editorpane.livePreview")}
           aria-pressed={split() ? "true" : "false"}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={toggleSplit}>
-          <svg class="ico"><use href="#i-eye" /></svg>
+          onClick={toggleSplit}
+        >
+          <svg class="ico">
+            <use href="#i-eye" />
+          </svg>
         </button>
         <span class="sp" />
         <Show when={s.dirty()}>
-          <span class="hint" style={{ color: "var(--amber)" }}>{t("editorpane.dirty")}</span>
+          <span class="hint" style={{ color: "var(--amber)" }}>
+            {t("editorpane.dirty")}
+          </span>
         </Show>
         {/* §8.2 按钮组口径：等宽、dismiss（放弃修改）居左 */}
         <span class="mfb">
-          <button class="btn" title={t("editorpane.discard.title")} onClick={() => s.discard()}>{t("editorpane.discard")}</button>
-          <button class="btn primary" title={t("editorpane.save.title")} disabled={s.saving()} onClick={() => void s.saveAndReturn()}>
-            <svg class="ico ico-14"><use href="#i-save" /></svg>{t("editorpane.saveAndReturn")}
+          <button class="btn" title={t("editorpane.discard.title")} onClick={() => s.discard()}>
+            {t("editorpane.discard")}
+          </button>
+          <button
+            class="btn primary"
+            title={t("editorpane.save.title")}
+            disabled={s.saving()}
+            onClick={() => void s.saveAndReturn()}
+          >
+            <svg class="ico ico-14">
+              <use href="#i-save" />
+            </svg>
+            {t("editorpane.saveAndReturn")}
           </button>
         </span>
       </div>
@@ -1521,16 +1796,32 @@ export default function EditorPane() {
         <div class="cm-host" ref={host} />
       </div>
       <Show when={split()}>
-        <div class="preview-pane" ref={(el) => { paneEl = el; }} onScroll={onPreviewScroll}>
-          <div class="preview-line-layer" ref={(el) => { previewBandEl = el; }} />
-          <article class="prose" ref={(el) => { previewEl = el; }}
+        <div
+          class="preview-pane"
+          ref={(el) => {
+            paneEl = el;
+          }}
+          onScroll={onPreviewScroll}
+        >
+          <div
+            class="preview-line-layer"
+            ref={(el) => {
+              previewBandEl = el;
+            }}
+          />
+          <article
+            class="prose"
+            ref={(el) => {
+              previewEl = el;
+            }}
             classList={{
               sans: !s.settings().serif,
               "density-compact": s.settings().tableDensity === "compact",
               "density-loose": s.settings().tableDensity === "loose",
             }}
             onClick={onPreviewClick}
-            onMouseUp={onPreviewMouseUp} />
+            onMouseUp={onPreviewMouseUp}
+          />
         </div>
       </Show>
     </div>

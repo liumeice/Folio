@@ -4,7 +4,7 @@
  * 图表字体走包内 data: URI（CSP font-src 'self' data: 已放行，无需放宽）。
  * CSP 仅新增 script-src 'wasm-unsafe-eval'（WebAssembly 编译的规范要求，见 tauri.conf.json）。
  * 首行 `zenuml` 关键字由 md.ts 打上 data-zuml 标记路由到这里；关键字行传给引擎前剥除。 */
-import { escapeHtml, DEFAULT_RENDER_OPTIONS, type RenderOptions } from "./md.ts";
+import { DEFAULT_RENDER_OPTIONS, escapeHtml, type RenderOptions } from "./md.ts";
 import { compensateAnchor } from "./nav.ts";
 
 interface ZumlEngine {
@@ -21,8 +21,10 @@ function themeFor(themeName?: string): string {
 /* 错误框文案（P4b，设计 §4.6.4）：外层标签用当前 UI 语言（opts），引擎原始错误（reason/msg）
  * 是技术详情、原样保留并转义；缺省=zh-CN 目录中文。 */
 function fallbackBox(el: HTMLElement, reason: string, ro: RenderOptions): void {
-  compensateAnchor(() => {   // 原地替换即布局推挤事件，经可见锚补偿（滚动同步方案 §4.2）
-    el.innerHTML = `<div class="fb-box"><div class="fb-label">${escapeHtml(ro.zenumlError)} · ${escapeHtml(reason)}</div>` +
+  compensateAnchor(() => {
+    // 原地替换即布局推挤事件，经可见锚补偿（滚动同步方案 §4.2）
+    el.innerHTML =
+      `<div class="fb-box"><div class="fb-label">${escapeHtml(ro.zenumlError)} · ${escapeHtml(reason)}</div>` +
       `<pre class="formula-fallback">${escapeHtml(el.getAttribute("data-code") ?? "")}</pre></div>`;
     el.classList.add("f-error");
   });
@@ -30,11 +32,7 @@ function fallbackBox(el: HTMLElement, reason: string, ro: RenderOptions): void {
 
 let chain: Promise<void> = Promise.resolve();
 
-export function renderZenuml(
-  scope: HTMLElement,
-  themeName?: string,
-  opts?: Partial<RenderOptions>,
-): Promise<void> {
+export function renderZenuml(scope: HTMLElement, themeName?: string, opts?: Partial<RenderOptions>): Promise<void> {
   const ro = { ...DEFAULT_RENDER_OPTIONS, ...(opts ?? {}) };
   const step = () => doRender(scope, themeName, ro);
   chain = chain.then(step, step);
@@ -46,7 +44,7 @@ async function doRender(scope: HTMLElement, themeName: string | undefined, ro: R
   if (!els.length) return;
   let Z: new (el: HTMLElement | string, naked?: boolean, initial?: object) => ZumlEngine;
   try {
-    const mod = await import("@zenuml/core") as Record<string, unknown>;
+    const mod = (await import("@zenuml/core")) as Record<string, unknown>;
     const cand = (mod.ZenUml ?? (mod.default as Record<string, unknown> | undefined)?.ZenUml ?? mod.default) as unknown;
     // 内部标记错误（catch 后全部走退化框，不上屏）：固定英文技术串，不进 i18n
     if (typeof cand !== "function") throw new Error("Invalid ZenUML module export");
@@ -85,7 +83,7 @@ async function doRender(scope: HTMLElement, themeName: string | undefined, ro: R
         el.classList.add("f-ready");
         el.classList.remove("f-error");
       });
-    } catch (e) {
+    } catch (_e) {
       fallbackBox(el, ro.zenumlRenderError, ro);
     }
   }

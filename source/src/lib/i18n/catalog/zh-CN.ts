@@ -111,7 +111,8 @@ export const zhCN = {
   "side.library.count.one": "共 {count} 篇",
   "side.library.count.other": "共 {count} 篇",
   "side.library.countNone": "还没有打开的文件夹",
-  "side.library.rescanResult": "重新扫描「{name}」：新增 {inserted} 篇 · 更新 {updated} 篇 · 未变 {unchanged} 篇 · 移除 {removed} 篇",
+  "side.library.rescanResult":
+    "重新扫描「{name}」：新增 {inserted} 篇 · 更新 {updated} 篇 · 未变 {unchanged} 篇 · 移除 {removed} 篇",
   "side.library.rescanSkipped": " · {count} 篇读取失败，已跳过",
   "side.library.rescanTruncated": " · 文件太多，还有 {count} 篇没有纳入",
   "side.library.rescanFailed": "重新扫描失败：",
@@ -121,7 +122,8 @@ export const zhCN = {
   "side.library.closeRowDocs": "里面的文档",
   "side.library.docCount.one": "{count} 篇",
   "side.library.docCount.other": "{count} 篇",
-  "side.library.closeNote": "关闭后：这些文件都还在电脑里，一篇也不会少；读到哪儿了也记着，以后在「最近打开」列表里还能找到并继续读。想再打开，选中同一个文件夹就行。{extra}",
+  "side.library.closeNote":
+    "关闭后：这些文件都还在电脑里，一篇也不会少；读到哪儿了也记着，以后在「最近打开」列表里还能找到并继续读。想再打开，选中同一个文件夹就行。{extra}",
   "side.library.closeOtherRoots.one": "另外 {count} 个文件夹不受影响。",
   "side.library.closeOtherRoots.other": "另外 {count} 个文件夹不受影响。",
   "side.library.closeFailed": "关闭文件夹失败：",
@@ -150,7 +152,8 @@ export const zhCN = {
   "side.recents.history": "打开历史 · 不限量保留",
   "side.recents.entries.one": "{count} 条",
   "side.recents.entries.other": "{count} 条",
-  "side.recents.clearAsk": "清空「最近打开」列表？\n只是清掉打开记录，文件夹里的文档一篇都不会少。\n不在任何文件夹里的文件，阅读进度和搜索记录也会一起清掉；磁盘上的文件不动。",
+  "side.recents.clearAsk":
+    "清空「最近打开」列表？\n只是清掉打开记录，文件夹里的文档一篇都不会少。\n不在任何文件夹里的文件，阅读进度和搜索记录也会一起清掉；磁盘上的文件不动。",
   "side.recents.clearTip": "清空打开记录（文件夹和磁盘上的文件都不受影响）",
 
   "date.today": "今天",
@@ -204,7 +207,8 @@ export const zhCN = {
   "settings.panel.clearDbPath": "数据库文件",
   "settings.panel.clearDbDocsInline.one": "已收录 {count} 篇文章",
   "settings.panel.clearDbDocsInline.other": "已收录 {count} 篇文章",
-  "settings.panel.clearDbNote": "将删除本地数据库里的文档索引、最近打开、阅读进度、文件夹登记与全部设置；磁盘上的 Markdown 文件不会被删除。清空后应用会重新加载。",
+  "settings.panel.clearDbNote":
+    "将删除本地数据库里的文档索引、最近打开、阅读进度、文件夹登记与全部设置；磁盘上的 Markdown 文件不会被删除。清空后应用会重新加载。",
   "settings.panel.clearDbConfirm": "清空并重新加载",
   "settings.panel.clearDbFailed": "清空失败：",
   "settings.panel.defaultsRestored": "已恢复默认",
@@ -229,7 +233,8 @@ export const zhCN = {
   "settings.item.accent.label": "强调色",
   "settings.item.accent.hint": "选一个颜色用在按钮、链接和高亮上；深色和浅色主题下会自动取合适的深浅，保证看得清。",
   "settings.item.restoreOnLaunch.label": "启动时恢复上次文档",
-  "settings.item.restoreOnLaunch.hint": "关闭后启动不再自动打开上次关闭时的文档，启动更快；需要时从「最近打开」随时找回，阅读位置不丢。",
+  "settings.item.restoreOnLaunch.hint":
+    "关闭后启动不再自动打开上次关闭时的文档，启动更快；需要时从「最近打开」随时找回，阅读位置不丢。",
   "settings.item.language.label": "界面语言",
   "settings.item.language.hint": "跟随系统时使用 Windows 显示语言；切换立即生效并保存。",
   "settings.item.serif.label": "字体族",
@@ -245,9 +250,11 @@ export const zhCN = {
   "settings.item.align.label": "对齐方式",
   "settings.item.align.hint": "两端对齐让中文右缘整齐；左对齐保留自然参差。",
   "settings.item.softBreakBr.label": "段落内换行显示为换行",
-  "settings.item.softBreakBr.hint": "默认逐行显示（Typora 习惯）；关闭后按标准 Markdown 把段落里的回车折叠成一个空格。导出同步生效，只改显示、不改源文件。",
+  "settings.item.softBreakBr.hint":
+    "默认逐行显示（Typora 习惯）；关闭后按标准 Markdown 把段落里的回车折叠成一个空格。导出同步生效，只改显示、不改源文件。",
   "settings.item.showEditPencil.label": "阅读窗悬停显示编辑铅笔",
-  "settings.item.showEditPencil.hint": "悬停正文块时左侧出现小铅笔，点击可直接编辑该处源码。关闭后隐藏铅笔；右键「编辑此处」与 Ctrl+E 进入编辑不受影响。",
+  "settings.item.showEditPencil.hint":
+    "悬停正文块时左侧出现小铅笔，点击可直接编辑该处源码。关闭后隐藏铅笔；右键「编辑此处」与 Ctrl+E 进入编辑不受影响。",
   "settings.item.showLineNumbers.label": "阅读窗显示源码行号",
   "settings.item.showLineNumbers.hint": "阅读窗左侧按源码行显示行号，便于对照编辑位置；只改显示，不影响正文与导出。",
   "settings.item.width.label": "页面最大宽度",
@@ -418,6 +425,15 @@ export const zhCN = {
   "about.logDir.title": "打开日志目录",
   "about.logDir.desc": "排查问题时查看运行日志与崩溃记录",
   "about.logDir.failed": "无法打开日志目录",
+  "about.update.check": "检查更新",
+  "about.update.checkDesc": "当前已是最新版本",
+  "about.update.install": "安装新版本 {version}",
+  "about.update.installDesc": "下载并重启安装",
+  "about.update.downloading": "正在下载 {version}…",
+  "about.update.latest": "已是最新版本",
+  "about.update.failed": "检查更新失败，请稍后重试",
+  "about.update.signatureFailed": "更新包签名校验失败，请到 Releases 手动下载",
+  "toast.update.available": "发现新版本 {version}",
   "about.browserPreview": "浏览器预览模式（数据保存在浏览器里，不写磁盘）",
   "about.footer": "数据只存在这台电脑上 · 网络图片按需加载",
   "about.ok": "确定",
@@ -671,11 +687,11 @@ export const zhCN = {
   "editorpane.history.undoCount.other": "{n} 操作撤销",
   "editorpane.history.redoCount.one": "{n} 操作重做",
   "editorpane.history.redoCount.other": "{n} 操作重做",
-  "editorpane.history.typed": "键入 \"{text}\"",
+  "editorpane.history.typed": '键入 "{text}"',
   "editorpane.history.typing": "键入",
-  "editorpane.history.deleted": "删除 \"{text}\"",
+  "editorpane.history.deleted": '删除 "{text}"',
   "editorpane.history.deleting": "删除",
-  "editorpane.history.replaced": "替换 \"{text}\"",
+  "editorpane.history.replaced": '替换 "{text}"',
   "editorpane.history.indent": "缩进",
   "editorpane.history.outdent": "反缩进",
   "editorpane.history.undone.one": "已撤销 1 个操作",
@@ -696,7 +712,7 @@ export const zhCN = {
   "error.invalid": "请求无效",
   /* invalid + reason（Rust 权威文件名校验拒绝，与 filename.error.* 同文案） */
   "error.invalid.EMPTY": "文件名不能为空",
-  "error.invalid.ILLEGAL_CHARS": "文件名不能用这些字符：\\ / : * ? \" < > |",
+  "error.invalid.ILLEGAL_CHARS": '文件名不能用这些字符：\\ / : * ? " < > |',
   "error.invalid.BAD_END": "文件名不能以句点或空格结尾",
   "error.invalid.TOO_LONG": "文件名太长了（最多 255 个字符）",
   "error.invalid.BAD_EXT": "只能改成 Folio 支持的类型：.md / .markdown / .txt",
@@ -721,7 +737,7 @@ export const zhCN = {
 
   /* ── 文件名校验 reason 码（filename.ts 本地拦截 + 重命名链路，附录 B.2） ── */
   "filename.error.EMPTY": "文件名不能为空",
-  "filename.error.ILLEGAL_CHARS": "文件名不能用这些字符：\\ / : * ? \" < > |",
+  "filename.error.ILLEGAL_CHARS": '文件名不能用这些字符：\\ / : * ? " < > |',
   "filename.error.BAD_END": "文件名不能以句点或空格结尾",
   "filename.error.TOO_LONG": "文件名太长了（最多 255 个字符）",
   "filename.error.BAD_EXT": "只能改成 Folio 支持的类型：.md / .markdown / .txt",
@@ -742,11 +758,13 @@ export const zhCN = {
   "act.switchFolder.curValue": "{name}（{count} 篇）",
   "act.switchFolder.rowTarget": "要切换到的文件夹",
   "act.switchFolder.targetValue": "{name}（里面有 {count} 篇）",
-  "act.switchFolder.note": "切换后列表只显示新文件夹里的文档。原文件夹的文件不会被删除，进度也都保留，以后在「最近打开」里仍能找到；重新选回原文件夹即可恢复。点「取消」什么都不会变。",
+  "act.switchFolder.note":
+    "切换后列表只显示新文件夹里的文档。原文件夹的文件不会被删除，进度也都保留，以后在「最近打开」里仍能找到；重新选回原文件夹即可恢复。点「取消」什么都不会变。",
 
   "act.scan.truncated": "；文件太多，只纳入了前 {indexed} 篇，还有 {truncated} 篇没有纳入",
   "act.scan.truncFlag": "，部分没有纳入",
-  "act.scan.switched": "已切换到文件夹「{name}」（{total} 篇{trunc}）；「{prev}」的 {demoted} 篇没有删除，可在「最近打开」里继续读",
+  "act.scan.switched":
+    "已切换到文件夹「{name}」（{total} 篇{trunc}）；「{prev}」的 {demoted} 篇没有删除，可在「最近打开」里继续读",
   "act.scan.opened": "已打开文件夹「{name}」：共 {total} 篇文档{trunc}",
   "act.scan.failed": "扫描失败：",
 
@@ -799,9 +817,10 @@ export const zhCN = {
   "store.closeTab.note": "有未保存的修改，确定关闭页签吗？未保存内容将丢失。",
   "store.closeTab.save": "保存并关闭",
   "store.autoSavedOnSwitch": "切换文档：已自动保存「{name}」的修改",
-    "store.draftFound.title": "发现未保存的修改",
+  "store.draftFound.title": "发现未保存的修改",
   "store.draftFound.sub": "「{name}」上次退出前的修改还没保存到文件",
-  "store.draftFound.note": "点「恢复修改」，内容会回到上次编辑的样子，确认后按 Ctrl+S 保存到文件；点「取消」，这些修改就丢掉了，文件保持原来的内容。",
+  "store.draftFound.note":
+    "点「恢复修改」，内容会回到上次编辑的样子，确认后按 Ctrl+S 保存到文件；点「取消」，这些修改就丢掉了，文件保持原来的内容。",
   "store.draftFound.ok": "恢复修改",
   "store.draftRestored": "已找回上次未保存的修改 · 按 Ctrl+S 保存到文件",
   "store.missingPruned": "文件不存在或已被移动，已从最近打开清除",

@@ -2,8 +2,9 @@
  * 「恢复上次文档=关」的用户刷新后落空态、当前文档"消失"）。
  * 组件级无法在 node 测试里伪造导航类型，故判定抽成纯函数按码表逐条钉桩；
  * 泄漏闸（contextmenu / Ctrl+R / F5）与真机 reload 恢复走 CDP 真窗口复检清单。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { shouldRestoreOnBoot } from "../../src/lib/boot.ts";
 
 test("冷启动：尊重开关（关=空态快启，需求方 2026-11-18 口径不变）", () => {
@@ -50,7 +51,11 @@ test("bootNavType：读取 Navigation Timing；取不到/抛错一律 undefined"
     assert.equal(bootNavType(), "reload");
     Object.defineProperty(globalThis, "performance", {
       configurable: true,
-      value: { getEntriesByType: () => { throw new Error("nope"); } },
+      value: {
+        getEntriesByType: () => {
+          throw new Error("nope");
+        },
+      },
     });
     assert.equal(bootNavType(), undefined);
   } finally {

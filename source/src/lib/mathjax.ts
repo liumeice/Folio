@@ -4,7 +4,7 @@
  * 且 MathJax es5 包是经典脚本，ESM import() 下 var 不挂全局——必须 script 标签加载）。
  * 失败策略（需求方 2026-11-16 最终定夺）：原文位置「框起源码 + 标注语法错误」；
  * 单块抛错只退化它自己，整篇零中断；MathJax 缺失同样走可见退化，绝不白屏。 */
-import { escapeHtml, DEFAULT_RENDER_OPTIONS, type RenderOptions } from "./md.ts";
+import { DEFAULT_RENDER_OPTIONS, escapeHtml, type RenderOptions } from "./md.ts";
 import { compensateAnchor } from "./nav.ts";
 
 interface MathJaxLike {
@@ -13,14 +13,18 @@ interface MathJaxLike {
 }
 
 function mathJax(): MathJaxLike | null {
-  return ((globalThis as unknown as { MathJax?: MathJaxLike }).MathJax) ?? null;
+  return (globalThis as unknown as { MathJax?: MathJaxLike }).MathJax ?? null;
 }
 
 /** 就绪门：startup.promise 决议后才许转换（否则 tex2svgPromise 未挂载）；未加载则立即失败 */
 async function ready(): Promise<MathJaxLike | null> {
   const M = mathJax();
   if (!M?.tex2svgPromise) return null;
-  try { await M.startup?.promise; } catch { return M; }
+  try {
+    await M.startup?.promise;
+  } catch {
+    return M;
+  }
   return typeof M.tex2svgPromise === "function" ? M : null;
 }
 
@@ -62,7 +66,9 @@ function fallback(el: HTMLElement, code: string, ro: RenderOptions): void {
   const marks = [...el.querySelectorAll("[data-task]")].map((n) => n.outerHTML).join("");
   // 原地替换即布局推挤事件：经可见锚补偿（滚动同步方案 §4.2 第一层），用户正在读也不跳
   compensateAnchor(() => {
-    el.innerHTML = marks + `<div class="fb-box"><div class="fb-label">${escapeHtml(ro.mathError)}</div>` +
+    el.innerHTML =
+      marks +
+      `<div class="fb-box"><div class="fb-label">${escapeHtml(ro.mathError)}</div>` +
       `<pre class="formula-fallback">${escapeHtml(code)}</pre></div>`;
     el.classList.add("f-error"); // CSS：.f-block.f-error{opacity:1;min-height:0!important}，退化态直接可见
   });
@@ -80,14 +86,18 @@ export async function typesetMathIn(
   const els = [...scope.querySelectorAll<HTMLElement>("[data-math]")];
   if (!els.length) return;
   const M = await loadMathJax();
-  if (!M) { // 库缺失/未就绪：全部走可见退化，绝不留 opacity:0 的空白
+  if (!M) {
+    // 库缺失/未就绪：全部走可见退化，绝不留 opacity:0 的空白
     for (const el of els) fallback(el, codeOfFn(el), ro);
     return;
   }
   for (const el of els) {
     if (!el.isConnected) return;
     const code = codeOfFn(el);
-    if (!code.trim()) { fallback(el, code, ro); continue; }
+    if (!code.trim()) {
+      fallback(el, code, ro);
+      continue;
+    }
     const display = isBlockOf(el);
     try {
       const container = await M.tex2svgPromise!(code.trim(), { display });

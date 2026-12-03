@@ -107,6 +107,10 @@ export function reduceJournal(state: JournalState, u: JournalUpdate): JournalSta
 
 /** 列表标签用的首行片段（空内容返回空串，由 UI 决定显示「键入」还是带文本） */
 export function historySnippet(text: string, max = 24): string {
-  const first = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+  const first =
+    text
+      .split("\n")
+      .find((l) => l.trim() !== "")
+      ?.trim() ?? "";
   return first.length > max ? first.slice(0, max) + "…" : first;
 }

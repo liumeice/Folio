@@ -1,6 +1,7 @@
 /* 阅读窗色值色块断言（规范 §4.5 方案 D）：识别口径、误伤豁免、文本节点完整性、幂等。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM(`<!doctype html><body><div id="t"><article class="prose"></article></div>`);
@@ -11,13 +12,23 @@ globalThis.NodeFilter = dom.window.NodeFilter;
 const { applyColorChips, colorToken } = await import("../../src/lib/colorchip.ts");
 
 const article = dom.window.document.querySelector("article.prose")!;
-function reset(html: string) { article.innerHTML = html; applyColorChips(article as any); }
+function reset(html: string) {
+  article.innerHTML = html;
+  applyColorChips(article as any);
+}
 const chips = () => [...article.querySelectorAll(".cchip")];
 const tokens = () => chips().map((c) => c.textContent);
 
 test("识别口径：hex 3/4/6/8 位与函数记法全部出块", () => {
   reset(`<p>a #fff b #2DD4BF1F c #Fb923C d rgba(4,8,16,.62) e rgb(13,148,136) f hsl(174,62%,50%) g</p>`);
-  assert.deepEqual(tokens(), ["#fff", "#2DD4BF1F", "#Fb923C", "rgba(4,8,16,.62)", "rgb(13,148,136)", "hsl(174,62%,50%)"]);
+  assert.deepEqual(tokens(), [
+    "#fff",
+    "#2DD4BF1F",
+    "#Fb923C",
+    "rgba(4,8,16,.62)",
+    "rgb(13,148,136)",
+    "hsl(174,62%,50%)",
+  ]);
   const first = chips()[0] as Element;
   assert.equal(first.querySelector("i")!.getAttribute("style"), "background:#fff");
 });

@@ -8,20 +8,90 @@ export const isAllowedTag = (name: string): boolean => ALLOW.has(name.toLowerCas
 
 /** 渲染器自有 HTML 之外，允许 README 作者直接书写的标签（GitHub CommonMark 允许集的子集） */
 const ALLOW = new Set([
-  "a", "abbr", "b", "blockquote", "br", "caption", "center", "code", "col", "colgroup",
-  "dd", "del", "details", "div", "dl", "dt", "em", "figcaption", "figure", "h1", "h2", "h3",
-  "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd", "li", "mark", "ol", "p", "pre", "q",
-  "s", "samp", "section", "small", "span", "strong", "sub", "summary", "sup", "table",
-  "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul", "var",
+  "a",
+  "abbr",
+  "b",
+  "blockquote",
+  "br",
+  "caption",
+  "center",
+  "code",
+  "col",
+  "colgroup",
+  "dd",
+  "del",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "i",
+  "img",
+  "ins",
+  "kbd",
+  "li",
+  "mark",
+  "ol",
+  "p",
+  "pre",
+  "q",
+  "s",
+  "samp",
+  "section",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "u",
+  "ul",
+  "var",
 ]);
 
 /** 整枝删除：可执行/可外联/可表单化容器。
  *  svg 于 2026-11-20 解禁走独立子树策略（SVG_DROP/scrubSvg，见下），这里不再拦；
  *  math 属性面太宽维持 v1 禁令。 */
 const DROP = new Set([
-  "script", "style", "iframe", "frame", "frameset", "object", "embed", "form", "input",
-  "textarea", "select", "button", "link", "meta", "base", "noscript", "template", "portal",
-  "math", "audio", "video", "canvas", "marquee",
+  "script",
+  "style",
+  "iframe",
+  "frame",
+  "frameset",
+  "object",
+  "embed",
+  "form",
+  "input",
+  "textarea",
+  "select",
+  "button",
+  "link",
+  "meta",
+  "base",
+  "noscript",
+  "template",
+  "portal",
+  "math",
+  "audio",
+  "video",
+  "canvas",
+  "marquee",
 ]);
 
 /* ── 内联 SVG 子树（需求方 2026-11-20「真实程序开发实现」）──
@@ -50,15 +120,34 @@ function scrubSvg(el: Element): void {
 
 function walkSvg(node: Element): void {
   for (const child of [...node.children]) {
-    if (SVG_DROP.has(child.tagName.toLowerCase())) { child.remove(); continue; }
+    if (SVG_DROP.has(child.tagName.toLowerCase())) {
+      child.remove();
+      continue;
+    }
     scrubSvg(child);
     walkSvg(child);
   }
 }
 
 const ALLOW_ATTR = new Set([
-  "href", "src", "alt", "title", "width", "height", "class", "align", "valign",
-  "colspan", "rowspan", "headers", "scope", "open", "start", "dir", "lang", "id",
+  "href",
+  "src",
+  "alt",
+  "title",
+  "width",
+  "height",
+  "class",
+  "align",
+  "valign",
+  "colspan",
+  "rowspan",
+  "headers",
+  "scope",
+  "open",
+  "start",
+  "dir",
+  "lang",
+  "id",
 ]);
 
 /** URL 属性 scheme 白名单（src 额外允许 data:image/；href 允许 mailto/#/相对/协议相对） */
@@ -84,9 +173,20 @@ function scrub(el: Element): void {
 function walk(node: Element, doc: Document): void {
   for (const child of [...node.children]) {
     const tag = child.tagName.toLowerCase();
-    if (DROP.has(tag)) { child.remove(); continue; }
-    if (tag === "svg") { scrubSvg(child); walkSvg(child); continue; }
-    if (ALLOW.has(tag)) { scrub(child); walk(child, doc); continue; }
+    if (DROP.has(tag)) {
+      child.remove();
+      continue;
+    }
+    if (tag === "svg") {
+      scrubSvg(child);
+      walkSvg(child);
+      continue;
+    }
+    if (ALLOW.has(tag)) {
+      scrub(child);
+      walk(child, doc);
+      continue;
+    }
     // 未知元素：拆掉外壳保留子内容（与 GitHub 对 <font> 等的处理同向）
     const frag = doc.createDocumentFragment();
     while (child.firstChild) frag.appendChild(child.firstChild);

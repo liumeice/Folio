@@ -2,18 +2,29 @@
  * lineFromAnchors / pxFromLine 的边界（零跨度、零高度、外边距、末块哨兵、嵌套取深）、
  * lineOffFromLine / navForRestorePos 恢复主链、三常量互不串用。
  * 运行：node --experimental-strip-types --test tests/unit/nav.test.ts ） */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import {
-  ACTIVE_SEC_ZONE, HEAD_OFFSET, SYNC_TOP,
-  lineFromAnchors, pxFromLine, lineOffFromLine, navForRestorePos,
-  navForHistEntrySameDoc, lineForSec, secFracFromTopline,
-  registerAnchorCompensate, compensateAnchor, markTypesetSettled, isTypesetSettled, type AnchorBlk,
+  ACTIVE_SEC_ZONE,
+  type AnchorBlk,
+  compensateAnchor,
+  HEAD_OFFSET,
+  isTypesetSettled,
+  lineForSec,
+  lineFromAnchors,
+  lineOffFromLine,
+  markTypesetSettled,
+  navForHistEntrySameDoc,
+  navForRestorePos,
+  pxFromLine,
+  registerAnchorCompensate,
+  SYNC_TOP,
+  secFracFromTopline,
 } from "../../src/lib/nav.ts";
 
 /* 构造锚点表：top/bottom 直接给定 */
-const blk = (start: number, end: number, top: number, bottom: number): AnchorBlk =>
-  ({ start, end, top, bottom });
+const blk = (start: number, end: number, top: number, bottom: number): AnchorBlk => ({ start, end, top, bottom });
 
 test("常量分离铁律：交接线=0，大纲 zone 与锚点留白不得混入交接", () => {
   assert.equal(SYNC_TOP, 0);
@@ -58,8 +69,8 @@ test("行→像素：末块/无 next 时取块顶起线性外推不越界；无�
 
 test("行↔像素往返一致（子锚嵌套时取最窄跨度）", () => {
   const blks = [
-    blk(3, 9, 300, 900),    // codeblock 外层（含 header）
-    blk(4, 8, 340, 890),    // <pre> 子锚
+    blk(3, 9, 300, 900), // codeblock 外层（含 header）
+    blk(4, 8, 340, 890), // <pre> 子锚
   ];
   for (const l of [4, 5.3, 6.75, 8]) {
     const y = pxFromLine(blks, l, 30)!;
@@ -69,17 +80,29 @@ test("行↔像素往返一致（子锚嵌套时取最窄跨度）", () => {
 });
 
 test("lineOffFromLine：章节内偏移；无标题文档退绝对行", () => {
-  const ol = [{ sec: 1, line: 0 }, { sec: 2, line: 10 }, { sec: 3, line: 20 }];
+  const ol = [
+    { sec: 1, line: 0 },
+    { sec: 2, line: 10 },
+    { sec: 3, line: 20 },
+  ];
   assert.deepEqual(lineOffFromLine(ol, 15), { sec: 2, off: 5 });
   assert.deepEqual(lineOffFromLine(ol, 0.5), { sec: 1, off: 0.5 });
   assert.deepEqual(lineOffFromLine([], 7), { sec: null, off: 7 });
 });
 
 test("navForRestorePos：行偏移主链；标题上方增删抗变（相对偏移语义）；缺锚退 null", () => {
-  const olNew = [{ sec: 1, line: 0 }, { sec: 2, line: 60 }, { sec: 3, line: 70 }]; // sec2 上方新增 50 行
+  const olNew = [
+    { sec: 1, line: 0 },
+    { sec: 2, line: 60 },
+    { sec: 3, line: 70 },
+  ]; // sec2 上方新增 50 行
   const nav = navForRestorePos({ sec: 2, secLineOff: 5 }, olNew, 80);
   assert.deepEqual(nav, { kind: "line", line: 65 });
-  assert.deepEqual(navForRestorePos({ sec: null, secLineOff: 12 }, [], 80), { kind: "line", line: 12 }, "无标题文档走绝对行");
+  assert.deepEqual(
+    navForRestorePos({ sec: null, secLineOff: 12 }, [], 80),
+    { kind: "line", line: 12 },
+    "无标题文档走绝对行",
+  );
   assert.equal(navForRestorePos({ sec: 1, secLineOff: -1 }, olNew, 80), null, "旧行无值退旧链");
   assert.equal(navForRestorePos({ sec: 99, secLineOff: 3 }, olNew, 80), null, "章节已删退旧链");
 });
@@ -94,15 +117,20 @@ test("lineFloat 历史导航：有行号绝对位置优先；无行号退回 rat
 });
 
 test("lineForSec：大纲点击取章节起始行", () => {
-  const ol = [{ sec: 1, line: 0 }, { sec: 2, line: 10 }];
+  const ol = [
+    { sec: 1, line: 0 },
+    { sec: 2, line: 10 },
+  ];
   assert.equal(lineForSec(ol, 2), 10);
   assert.equal(lineForSec(ol, 7), null);
 });
 
-
 test("secFracFromTopline：无大纲 / 首标题前 / 章节内 / 末章", () => {
   assert.deepEqual(secFracFromTopline([], 5), { sec: null, frac: 0 });
-  const ol = [{ sec: 1, line: 10 }, { sec: 2, line: 20 }];
+  const ol = [
+    { sec: 1, line: 10 },
+    { sec: 2, line: 20 },
+  ];
   assert.deepEqual(secFracFromTopline(ol, 3), { sec: 1, frac: 0 }, "首标题前归第一章");
   assert.deepEqual(secFracFromTopline(ol, 15), { sec: 1, frac: 0.5 }, "章节内比例");
   assert.deepEqual(secFracFromTopline(ol, 99), { sec: 2, frac: 1 }, "末章无下一标题时比例夹到 1");
@@ -112,27 +140,36 @@ test("navForHistEntrySameDoc：ratio 有效 / 仅章节 / 全空三条兜底", (
   const byRatio = navForHistEntrySameDoc({ docId: 1, sec: 2, secText: "b", ratio: 0.3, lineFloat: 0.2 });
   assert.equal(byRatio.kind, "restore");
   if (byRatio.kind === "restore") assert.equal(byRatio.prefer, "position");
-  assert.deepEqual(
-    navForHistEntrySameDoc({ docId: 1, sec: 2, secText: "b", ratio: 0.001 }),
-    { kind: "anchor", sec: 2 },
-  );
-  assert.deepEqual(
-    navForHistEntrySameDoc({ docId: 1, sec: null, secText: null, ratio: null }),
-    { kind: "top" },
-  );
+  assert.deepEqual(navForHistEntrySameDoc({ docId: 1, sec: 2, secText: "b", ratio: 0.001 }), {
+    kind: "anchor",
+    sec: 2,
+  });
+  assert.deepEqual(navForHistEntrySameDoc({ docId: 1, sec: null, secText: null, ratio: null }), { kind: "top" });
 });
 
 test("锚点补偿：注册后包裹执行；注销后直接执行（异常仍向上抛）", () => {
   const log: string[] = [];
-  registerAnchorCompensate((fn) => { log.push("before"); fn(); log.push("after"); });
+  registerAnchorCompensate((fn) => {
+    log.push("before");
+    fn();
+    log.push("after");
+  });
   compensateAnchor(() => log.push("work"));
   assert.deepEqual(log, ["before", "work", "after"]);
 
   registerAnchorCompensate(null);
   let ran = false;
-  compensateAnchor(() => { ran = true; });
+  compensateAnchor(() => {
+    ran = true;
+  });
   assert.equal(ran, true);
-  assert.throws(() => compensateAnchor(() => { throw new Error("boom"); }), /boom/);
+  assert.throws(
+    () =>
+      compensateAnchor(() => {
+        throw new Error("boom");
+      }),
+    /boom/,
+  );
 });
 
 test("排版落定标记：只对同一 docId 生效，后写覆盖前值", () => {

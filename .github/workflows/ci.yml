@@ -27,8 +27,12 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run check:i18n
+      - run: npm run check:ipc
+      - run: npm run check:biome
       - run: npm test
       - run: npm run build
+      - run: npm run check:bundle
+      - run: npm run test:e2e
       - run: node scripts/check-versions.mjs
 
   rust:

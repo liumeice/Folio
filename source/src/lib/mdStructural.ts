@@ -10,13 +10,13 @@
  * 这里按语法树补行装饰与标记装饰，颜色全部留在 CSS，深浅主题自动跟随。 */
 import { syntaxTree } from "@codemirror/language";
 import type { Range, Text } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
+import { Decoration, type EditorView, ViewPlugin } from "@codemirror/view";
 import { frontMatterEnd } from "./md.ts";
 
 const LINE_NODES = new Map<string, string>([
   ["FencedCode", "cm-fence-line"],
-  ["CodeBlock", "cm-fence-line"],        // 缩进式代码块（lezer 叫 CodeBlock，不是 IndentedCode）
+  ["CodeBlock", "cm-fence-line"], // 缩进式代码块（lezer 叫 CodeBlock，不是 IndentedCode）
   ["HTMLBlock", "cm-fence-line"],
   ["Blockquote", "cm-quote-line"],
 ]);
@@ -29,7 +29,7 @@ type Item = { from: number; to: number; deco: Range<Decoration> };
 export function frontMatterLastLine(doc: Text): number {
   if (doc.lines < 2 || doc.line(1).text.trimEnd() !== "---") return 0;
   const lines: string[] = [];
-  const cap = Math.min(doc.lines, 2000);   // 防御异常长文头部；正常 front matter 只有几行
+  const cap = Math.min(doc.lines, 2000); // 防御异常长文头部；正常 front matter 只有几行
   for (let n = 1; n <= cap; n++) {
     const text = doc.line(n).text;
     lines.push(text);
@@ -51,7 +51,8 @@ function build(view: EditorView): DecorationSet {
     let pos = doc.lineAt(from).from;
     while (true) {
       const set = lineCls.get(pos);
-      if (set) set.add(cls); else lineCls.set(pos, new Set([cls]));
+      if (set) set.add(cls);
+      else lineCls.set(pos, new Set([cls]));
       const line = doc.lineAt(pos);
       if (line.to >= to) break;
       pos = line.to + 1;
@@ -69,15 +70,20 @@ function build(view: EditorView): DecorationSet {
 
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(view.state).iterate({
-      from, to,
+      from,
+      to,
       enter: (node) => {
         const cls = LINE_NODES.get(node.name);
         if (cls) {
           addLines(node.from, node.to, cls);
-          return;   // 继续下钻：引用块里嵌的围栏也要拿到 fence 类
+          return; // 继续下钻：引用块里嵌的围栏也要拿到 fence 类
         }
         if (MARK_NODES.has(node.name)) {
-          items.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: "cm-bullet" }).range(node.from, node.to) });
+          items.push({
+            from: node.from,
+            to: node.to,
+            deco: Decoration.mark({ class: "cm-bullet" }).range(node.from, node.to),
+          });
         }
       },
     });
@@ -103,13 +109,18 @@ function build(view: EditorView): DecorationSet {
     items.push({ from: pos, to: pos, deco: Decoration.line({ class: [...set].join(" ") }).range(pos) });
   }
   items.sort((a, b) => a.from - b.from || a.to - b.to);
-  return Decoration.set(items.map((i) => i.deco), true);
+  return Decoration.set(
+    items.map((i) => i.deco),
+    true,
+  );
 }
 
 export const mdStructural = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
-    constructor(view: EditorView) { this.decorations = build(view); }
+    constructor(view: EditorView) {
+      this.decorations = build(view);
+    }
     update(u: ViewUpdate) {
       if (u.docChanged || u.viewportChanged) this.decorations = build(u.view);
     }

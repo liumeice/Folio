@@ -25,15 +25,27 @@ export const RANGE: Record<string, readonly [number, number]> = {
 
 /** 控件步长（滑块刻度；字距这种小数值走 0.005 才不觉得跳） */
 export const STEP: Record<string, number> = {
-  fsSerif: 0.5, fsSans: 0.5, lh: 0.05, width: 20,
-  letterSpacing: 0.005, paraSpacing: 0.05, codeFs: 0.5,
+  fsSerif: 0.5,
+  fsSans: 0.5,
+  lh: 0.05,
+  width: 20,
+  letterSpacing: 0.005,
+  paraSpacing: 0.05,
+  codeFs: 0.5,
   sideWidth: 10,
 };
 
 /** 恢复默认用的基准（必须与 Rust `Settings::default` 一致，测试盯这件事） */
 export const DEFAULTS = {
-  serif: true, fsSerif: 15.5, fsSans: 14.0, width: 900, lh: 1.85,
-  letterSpacing: 0, paraSpacing: 1.0, align: "left", codeFs: 12.5,
+  serif: true,
+  fsSerif: 15.5,
+  fsSans: 14.0,
+  width: 900,
+  lh: 1.85,
+  letterSpacing: 0,
+  paraSpacing: 1.0,
+  align: "left",
+  codeFs: 12.5,
   tableDensity: "standard",
 } as const;
 

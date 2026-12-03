@@ -33,7 +33,8 @@ export const enUS: Record<MessageKey, string> = {
   "app.menu.document.undo": "Undo",
   "app.menu.document.reload": "Reload document",
   "external.changed.title": "File changed on disk",
-  "external.changed.noteDirty": "The disk version has changed. You will be asked about unsaved changes before reloading.",
+  "external.changed.noteDirty":
+    "The disk version has changed. You will be asked about unsaved changes before reloading.",
   "external.changed.noteClean": "The disk version has changed. Reload to load the latest content.",
   "external.deleted.title": "File moved or deleted",
   "external.deleted.note": "The current content is kept. You can save it as a new file.",
@@ -52,7 +53,8 @@ export const enUS: Record<MessageKey, string> = {
   "external.conflict.reloadTitle": "Reload",
   "external.conflict.reloadDesc": "Load the latest disk version. Unsaved changes will be lost.",
   "external.conflict.keepTitle": "Keep",
-  "external.conflict.keepDesc": "Keep editing the current content. Saving will ask before overwriting the disk version.",
+  "external.conflict.keepDesc":
+    "Keep editing the current content. Saving will ask before overwriting the disk version.",
   "external.conflict.reload": "Reload (discard changes)",
   "external.conflict.keep": "Keep my changes",
   "app.menu.document.redo": "Redo",
@@ -96,10 +98,11 @@ export const enUS: Record<MessageKey, string> = {
   "side.library.expandAll": "Expand All (including nested folders)",
   "side.library.collapseAll": "Collapse All (top level only)",
   "side.library.rescan": "Rescan this folder",
-  "side.library.closeFolder": "Close this folder ({count} documents will only remain in Recent; files and reading positions are unaffected)",
+  "side.library.closeFolder":
+    "Close this folder ({count} documents will only remain in Recent; files and reading positions are unaffected)",
   "side.library.currentFolder": "Current folder · Click to choose another (one folder at a time)",
   "side.library.filter": "Filter documents (name or path)…",
-  "side.library.emptyFilter": "No matching documents: \"{query}\"",
+  "side.library.emptyFilter": 'No matching documents: "{query}"',
   "side.library.emptyNoDocs": "No Markdown documents in this folder yet",
   "side.library.emptyNoFolder": "No folder opened yet",
   "side.library.standaloneNote": "(Documents opened individually appear only in Recent)",
@@ -109,7 +112,8 @@ export const enUS: Record<MessageKey, string> = {
   "side.library.count.one": "{count} document",
   "side.library.count.other": "{count} documents",
   "side.library.countNone": "No folder opened yet",
-  "side.library.rescanResult": "Rescanned \"{name}\": {inserted} added · {updated} updated · {unchanged} unchanged · {removed} removed",
+  "side.library.rescanResult":
+    'Rescanned "{name}": {inserted} added · {updated} updated · {unchanged} unchanged · {removed} removed',
   "side.library.rescanSkipped": " · {count} documents could not be read and were skipped",
   "side.library.rescanTruncated": " · Too many documents; {count} more were not added",
   "side.library.rescanFailed": "Could not rescan:",
@@ -119,12 +123,14 @@ export const enUS: Record<MessageKey, string> = {
   "side.library.closeRowDocs": "Documents inside",
   "side.library.docCount.one": "{count} document",
   "side.library.docCount.other": "{count} documents",
-  "side.library.closeNote": "After closing, all files stay on your computer and your reading positions are kept. You can find them later in Recent and continue reading. To reopen, select the same folder again.{extra}",
+  "side.library.closeNote":
+    "After closing, all files stay on your computer and your reading positions are kept. You can find them later in Recent and continue reading. To reopen, select the same folder again.{extra}",
   "side.library.closeOtherRoots.one": "{count} other folder is unaffected.",
   "side.library.closeOtherRoots.other": "{count} other folders are unaffected.",
   "side.library.closeFailed": "Could not close folder:",
-  "side.library.closedWithCount": "Closed folder \"{name}\" — documents were not deleted. Continue from Recent ({count} documents).",
-  "side.library.closed": "Closed folder \"{name}\"",
+  "side.library.closedWithCount":
+    'Closed folder "{name}" — documents were not deleted. Continue from Recent ({count} documents).',
+  "side.library.closed": 'Closed folder "{name}"',
   "side.library.pickHint": "Click to choose a folder to open",
   "side.library.noFolderChip": "No folder open · Click to choose…",
 
@@ -140,15 +146,18 @@ export const enUS: Record<MessageKey, string> = {
   "side.recents.filter": "Filter history (name or path)…",
   "side.recents.remove": "Remove from Recent",
   "side.recents.cleared": "Open history cleared ({count} entries)",
-  "side.recents.clearedPruned": "Open history cleared ({count} entries; reading positions for {pruned} files were also cleared)",
+  "side.recents.clearedPruned":
+    "Open history cleared ({count} entries; reading positions for {pruned} files were also cleared)",
   "side.recents.clearFailed": "Could not clear Recent:",
   "side.recents.removed": "Removed from history",
-  "side.recents.removedPruned": "Removed from history (this file is not in any folder, so its reading position was also cleared)",
+  "side.recents.removedPruned":
+    "Removed from history (this file is not in any folder, so its reading position was also cleared)",
   "side.recents.removeFailed": "Could not remove:",
   "side.recents.history": "Open history · Kept without limit",
   "side.recents.entries.one": "{count} entry",
   "side.recents.entries.other": "{count} entries",
-  "side.recents.clearAsk": "Clear Recent? This only clears the open history; no documents in your folders will be removed.\nFor files outside any folder, reading positions and search history will also be cleared. Files on disk are untouched.",
+  "side.recents.clearAsk":
+    "Clear Recent? This only clears the open history; no documents in your folders will be removed.\nFor files outside any folder, reading positions and search history will also be cleared. Files on disk are untouched.",
   "side.recents.clearTip": "Clear open history (folders and files on disk are unaffected)",
 
   "date.today": "Today",
@@ -194,14 +203,16 @@ export const enUS: Record<MessageKey, string> = {
   "settings.panel.exportTitle": "Export settings (write settings.json)",
   "settings.panel.cancelTitle": "Restore the selections from when Settings was opened, then close",
   "settings.panel.okTitle": "Apply and close (Esc)",
-  "settings.panel.resetTitle": "Restore reading and typography defaults (theme, accent color and sidebar width are unaffected)",
+  "settings.panel.resetTitle":
+    "Restore reading and typography defaults (theme, accent color and sidebar width are unaffected)",
   "settings.panel.reset": "Restore Defaults",
   "settings.panel.clearDb": "Clear local database…",
   "settings.panel.clearDbTitle": "Clear local database",
   "settings.panel.clearDbPath": "Database file",
   "settings.panel.clearDbDocsInline.one": "{count} indexed document",
   "settings.panel.clearDbDocsInline.other": "{count} indexed documents",
-  "settings.panel.clearDbNote": "This deletes the document index, Recent history, reading positions, folder registration and all settings from the local database. Markdown files on disk are not touched. Folio will reload afterwards.",
+  "settings.panel.clearDbNote":
+    "This deletes the document index, Recent history, reading positions, folder registration and all settings from the local database. Markdown files on disk are not touched. Folio will reload afterwards.",
   "settings.panel.clearDbConfirm": "Clear and reload",
   "settings.panel.clearDbFailed": "Could not clear the database:",
   "settings.panel.defaultsRestored": "Defaults restored",
@@ -221,33 +232,43 @@ export const enUS: Record<MessageKey, string> = {
   "settings.group.code": "Code & Tables",
 
   "settings.item.theme.label": "Theme",
-  "settings.item.theme.hint": "All three themes are tuned for small-text readability. Changes apply immediately and persist across restarts.",
+  "settings.item.theme.hint":
+    "All three themes are tuned for small-text readability. Changes apply immediately and persist across restarts.",
   "settings.item.accent.label": "Accent color",
-  "settings.item.accent.hint": "Choose a color for buttons, links and highlights. Folio picks the right shade for light and dark themes, so it stays easy to read.",
+  "settings.item.accent.hint":
+    "Choose a color for buttons, links and highlights. Folio picks the right shade for light and dark themes, so it stays easy to read.",
   "settings.item.restoreOnLaunch.label": "Restore last document on launch",
-  "settings.item.restoreOnLaunch.hint": "When off, Folio starts on the empty screen and opens faster. Find the document later in Recent; reading positions are kept.",
+  "settings.item.restoreOnLaunch.hint":
+    "When off, Folio starts on the empty screen and opens faster. Find the document later in Recent; reading positions are kept.",
   "settings.item.language.label": "Language",
   "settings.item.language.hint": "Follows your Windows display language. Changes apply immediately and are saved.",
   "settings.item.serif.label": "Font family",
-  "settings.item.serif.hint": "Choose a serif or sans-serif body font. Each family remembers its own settings, so switching loses nothing.",
+  "settings.item.serif.hint":
+    "Choose a serif or sans-serif body font. Each family remembers its own settings, so switching loses nothing.",
   "settings.item.fs.label": "Body text size",
-  "settings.item.fs.hint": "The range depends on the font family. Restore Defaults returns to the base size for each family.",
+  "settings.item.fs.hint":
+    "The range depends on the font family. Restore Defaults returns to the base size for each family.",
   "settings.item.lh.label": "Line height",
   "settings.item.lh.hint": "Line spacing = font size × multiplier. For Chinese text, 1.7–2.0 is most comfortable.",
   "settings.item.letterSpacing.label": "Letter spacing",
-  "settings.item.letterSpacing.hint": "Adds a little space between characters. 0 means no extra spacing; a small amount can help long Chinese texts.",
+  "settings.item.letterSpacing.hint":
+    "Adds a little space between characters. 0 means no extra spacing; a small amount can help long Chinese texts.",
   "settings.item.paraSpacing.label": "Paragraph spacing",
   "settings.item.paraSpacing.hint": "Space between paragraphs, as a multiple of the body text size.",
   "settings.item.align.label": "Alignment",
   "settings.item.align.hint": "Justify aligns the right edge of Chinese text; Left keeps a natural ragged edge.",
   "settings.item.softBreakBr.label": "Show line breaks within paragraphs",
-  "settings.item.softBreakBr.hint": "On by default: each line inside a paragraph is shown as a line break (Typora behavior). Turn it off to fold line breaks into a space per standard Markdown. Export matches the preview. Display only; source files are not changed.",
+  "settings.item.softBreakBr.hint":
+    "On by default: each line inside a paragraph is shown as a line break (Typora behavior). Turn it off to fold line breaks into a space per standard Markdown. Export matches the preview. Display only; source files are not changed.",
   "settings.item.showEditPencil.label": "Show edit pencil in reading view",
-  "settings.item.showEditPencil.hint": "Hovering a block reveals a small pencil in the left margin for one-click source editing. Turning it off hides the pencil; right-click \"Edit here\" and Ctrl+E still work.",
+  "settings.item.showEditPencil.hint":
+    'Hovering a block reveals a small pencil in the left margin for one-click source editing. Turning it off hides the pencil; right-click "Edit here" and Ctrl+E still work.',
   "settings.item.showLineNumbers.label": "Show source line numbers in reading view",
-  "settings.item.showLineNumbers.hint": "Shows source line numbers in the left margin while reading, handy for matching edit positions. Display only; body text and exports are unchanged.",
+  "settings.item.showLineNumbers.hint":
+    "Shows source line numbers in the left margin while reading, handy for matching edit positions. Display only; body text and exports are unchanged.",
   "settings.item.width.label": "Maximum page width",
-  "settings.item.width.hint": "Maximum width of a line of body text. Narrower is easier to read; wider uses more screen space.",
+  "settings.item.width.hint":
+    "Maximum width of a line of body text. Narrower is easier to read; wider uses more screen space.",
   "settings.item.codeFs.label": "Code font size",
   "settings.item.codeFs.hint": "Slightly smaller code is easier on the eyes. Affects code blocks only, not body text.",
   "settings.item.tableDensity.label": "Table density",
@@ -287,7 +308,8 @@ export const enUS: Record<MessageKey, string> = {
   "app.toast.openFolderFailed": "Could not open folder:",
   "app.toast.openFailedWithPath": "Could not open: {detail} ({path})",
   "app.toast.manyFiles": "Many documents found; only the first {count} will be opened.",
-  "app.toast.noMarkdown": "No Markdown files found. Supports .md / .markdown / .txt. To drop a folder into the window, use the desktop build.",
+  "app.toast.noMarkdown":
+    "No Markdown files found. Supports .md / .markdown / .txt. To drop a folder into the window, use the desktop build.",
   "app.toast.readingMode": "Currently in Reading mode · Press Ctrl+E to enter Edit mode to save.",
   "app.loadingEditor": "Loading editor…",
   "rail.bookmarks": "Bookmarks",
@@ -306,7 +328,7 @@ export const enUS: Record<MessageKey, string> = {
   "anno.delete": "Delete",
   "anno.deleted": "Bookmark deleted",
   "anno.empty": "No bookmarks yet",
-  "anno.emptyHint": "Select text in the body and right-click \"Add bookmark\"",
+  "anno.emptyHint": 'Select text in the body and right-click "Add bookmark"',
   "anno.dead": "Detached bookmarks",
   "anno.moved": "Position may have changed",
   "anno.foot": "Bookmarks are stored in a sibling .mk file; copy it along with the document",
@@ -342,7 +364,7 @@ export const enUS: Record<MessageKey, string> = {
   "sr.empty.scopeAll": "All documents (including files opened but not in a folder)",
   "sr.empty.scopeCurrent": "This document only",
   "sr.empty.hint": "Type a keyword to search",
-  "sr.noResults": "No results for \"{query}\"",
+  "sr.noResults": 'No results for "{query}"',
   "sr.count.one": "{count} match",
   "sr.count.other": "{count} matches",
   "sr.footer.select": "Select",
@@ -372,11 +394,14 @@ export const enUS: Record<MessageKey, string> = {
   "help.keymap.save.keys": "Ctrl S",
   "help.keymap.save.desc": "Save (in Edit, save to the file and stay in Edit; in Reading, save checked tasks)",
   "help.keymap.saveAs.keys": "Ctrl Shift S",
-  "help.keymap.saveAs.desc": "Save As… (write the current content to a new path; the tab switches to the new file; the original stays unchanged)",
+  "help.keymap.saveAs.desc":
+    "Save As… (write the current content to a new path; the tab switches to the new file; the original stays unchanged)",
   "help.keymap.wheelZoom.keys": "Ctrl + mouse wheel ↑ / ↓",
-  "help.keymap.wheelZoom.desc": "Increase / decrease body text size in the reader (typography only; the UI is not scaled)",
+  "help.keymap.wheelZoom.desc":
+    "Increase / decrease body text size in the reader (typography only; the UI is not scaled)",
   "help.keymap.format.keys": "Shift Alt F",
-  "help.keymap.format.desc": "Auto-format source (normalize spacing and blank lines in headings, lists and quotes; code block content is untouched)",
+  "help.keymap.format.desc":
+    "Auto-format source (normalize spacing and blank lines in headings, lists and quotes; code block content is untouched)",
   "help.keymap.section.keys": "Alt ↑ / Alt ↓",
   "help.keymap.section.desc": "Previous / next section",
   "help.keymap.history.keys": "Alt ← / Alt →",
@@ -410,6 +435,15 @@ export const enUS: Record<MessageKey, string> = {
   "about.logDir.title": "Open log folder",
   "about.logDir.desc": "Inspect runtime logs and crash records when troubleshooting",
   "about.logDir.failed": "Could not open the log folder",
+  "about.update.check": "Check for updates",
+  "about.update.checkDesc": "You're up to date",
+  "about.update.install": "Install {version}",
+  "about.update.installDesc": "Download and restart to install",
+  "about.update.downloading": "Downloading {version}…",
+  "about.update.latest": "You're up to date",
+  "about.update.failed": "Couldn't check for updates. Try again later.",
+  "about.update.signatureFailed": "Update signature verification failed. Download manually from Releases.",
+  "toast.update.available": "New version {version} available",
   "about.browserPreview": "Browser preview mode (data stays in the browser and is not written to disk)",
   "about.footer": "Data stays on this computer · Remote images load on demand",
   "about.ok": "OK",
@@ -439,8 +473,10 @@ export const enUS: Record<MessageKey, string> = {
   /* ── Document / folder context menu ── */
   "ctx.pinned": "Pinned",
   "ctx.unpinned": "Unpinned",
-  "ctx.removedFromFolder": "Removed from folder (reading position and open history are kept · it will reappear when you reopen the folder)",
-  "ctx.removedFromRecentPruned": "Removed from Recent (this file is not in any folder, so its reading position was also cleared)",
+  "ctx.removedFromFolder":
+    "Removed from folder (reading position and open history are kept · it will reappear when you reopen the folder)",
+  "ctx.removedFromRecentPruned":
+    "Removed from Recent (this file is not in any folder, so its reading position was also cleared)",
   "ctx.removedFromRecent": "Removed from Recent",
   "ctx.actionFailed": "Action failed:",
   "ctx.copied": "Copied:",
@@ -452,7 +488,7 @@ export const enUS: Record<MessageKey, string> = {
 
   /* ── Export / scan busy pills ── */
   "export.busy": "Exporting PDF…",
-  "scan.busy": "Scanning folder \"{name}\"…",
+  "scan.busy": 'Scanning folder "{name}"…',
 
   /* ── Drag & drop veil ── */
   "dragdrop.release": "Release to open",
@@ -662,11 +698,11 @@ export const enUS: Record<MessageKey, string> = {
   "editorpane.history.undoCount.other": "{n} operations to undo",
   "editorpane.history.redoCount.one": "{n} operation to redo",
   "editorpane.history.redoCount.other": "{n} operations to redo",
-  "editorpane.history.typed": "Type \"{text}\"",
+  "editorpane.history.typed": 'Type "{text}"',
   "editorpane.history.typing": "Type",
-  "editorpane.history.deleted": "Delete \"{text}\"",
+  "editorpane.history.deleted": 'Delete "{text}"',
   "editorpane.history.deleting": "Delete",
-  "editorpane.history.replaced": "Replace \"{text}\"",
+  "editorpane.history.replaced": 'Replace "{text}"',
   "editorpane.history.indent": "Indent",
   "editorpane.history.outdent": "Outdent",
   "editorpane.history.undone.one": "Undid 1 operation",
@@ -686,7 +722,7 @@ export const enUS: Record<MessageKey, string> = {
   "error.unsupported": "Unsupported file type",
   "error.invalid": "Invalid request",
   "error.invalid.EMPTY": "File name cannot be empty.",
-  "error.invalid.ILLEGAL_CHARS": "File names cannot contain: \\ / : * ? \" < > |",
+  "error.invalid.ILLEGAL_CHARS": 'File names cannot contain: \\ / : * ? " < > |',
   "error.invalid.BAD_END": "File names cannot end with a period or space.",
   "error.invalid.TOO_LONG": "File name is too long (255 characters max).",
   "error.invalid.BAD_EXT": "You can only rename to a file type that Folio supports: .md / .markdown / .txt.",
@@ -711,7 +747,7 @@ export const enUS: Record<MessageKey, string> = {
 
   /* File-name validation reason codes (filename.ts local pre-check + rename chain, Appendix B.2) */
   "filename.error.EMPTY": "File name cannot be empty.",
-  "filename.error.ILLEGAL_CHARS": "File names cannot contain: \\ / : * ? \" < > |",
+  "filename.error.ILLEGAL_CHARS": 'File names cannot contain: \\ / : * ? " < > |',
   "filename.error.BAD_END": "File names cannot end with a period or space.",
   "filename.error.TOO_LONG": "File name is too long (255 characters max).",
   "filename.error.BAD_EXT": "You can only rename to a file type that Folio supports: .md / .markdown / .txt.",
@@ -732,12 +768,14 @@ export const enUS: Record<MessageKey, string> = {
   "act.switchFolder.curValue": "{name} ({count} documents)",
   "act.switchFolder.rowTarget": "Folder to switch to",
   "act.switchFolder.targetValue": "{name} ({count} documents inside)",
-  "act.switchFolder.note": "After switching, the list shows only documents in the new folder. Files in the original folder are not deleted and their reading positions are kept; you can still find them in Recent. Select the original folder again to restore. Click Cancel to leave everything unchanged.",
+  "act.switchFolder.note":
+    "After switching, the list shows only documents in the new folder. Files in the original folder are not deleted and their reading positions are kept; you can still find them in Recent. Select the original folder again to restore. Click Cancel to leave everything unchanged.",
 
   "act.scan.truncated": "; too many files: only the first {indexed} were indexed, and {truncated} more were not.",
   "act.scan.truncFlag": ", some were not indexed",
-  "act.scan.switched": "Switched to folder \"{name}\" ({total} documents{trunc}); of \"{prev}\", {demoted} documents were not deleted and remain available in Recent.",
-  "act.scan.opened": "Opened folder \"{name}\": {total} documents{trunc}",
+  "act.scan.switched":
+    'Switched to folder "{name}" ({total} documents{trunc}); of "{prev}", {demoted} documents were not deleted and remain available in Recent.',
+  "act.scan.opened": 'Opened folder "{name}": {total} documents{trunc}',
   "act.scan.failed": "Scan failed:",
 
   "act.quit.title": "Quit Folio",
@@ -749,8 +787,8 @@ export const enUS: Record<MessageKey, string> = {
   "act.clipboardUnavailable": "Clipboard unavailable:",
   "act.reveal.browserDemo": "File Explorer is unavailable in the browser demo.",
   "act.reveal.failed": "Could not open the file location.",
-  "act.rename.done": "Renamed to \"{name}\"",
-  "act.rename.folderDone": "Folder renamed to \"{name}\"",
+  "act.rename.done": 'Renamed to "{name}"',
+  "act.rename.folderDone": 'Folder renamed to "{name}"',
   "act.rename.failed": "Rename failed:",
 
   "act.export.noDoc": "No document open; nothing to export.",
@@ -786,10 +824,11 @@ export const enUS: Record<MessageKey, string> = {
   "store.closeTab.title": "Close Tab",
   "store.closeTab.note": "You have unsaved changes. Close this tab anyway? Unsaved changes will be lost.",
   "store.closeTab.save": "Save and Close",
-  "store.autoSavedOnSwitch": "Switching documents: changes to \"{name}\" were saved automatically.",
-    "store.draftFound.title": "Unsaved changes found",
-  "store.draftFound.sub": "Changes to \"{name}\" from the last session were not saved.",
-  "store.draftFound.note": "Click Restore Changes to bring back the last edit. Press Ctrl+S to save it to the file. Click Cancel to discard those changes and keep the original file.",
+  "store.autoSavedOnSwitch": 'Switching documents: changes to "{name}" were saved automatically.',
+  "store.draftFound.title": "Unsaved changes found",
+  "store.draftFound.sub": 'Changes to "{name}" from the last session were not saved.',
+  "store.draftFound.note":
+    "Click Restore Changes to bring back the last edit. Press Ctrl+S to save it to the file. Click Cancel to discard those changes and keep the original file.",
   "store.draftFound.ok": "Restore Changes",
   "store.draftRestored": "Unsaved changes restored · Press Ctrl+S to save to the file.",
   "store.missingPruned": "File not found or moved; removed from Recent.",

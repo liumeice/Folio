@@ -1,7 +1,8 @@
 /* 阅读区代码块着色断言（jsdom 直跑，无 CDP 环境依赖）：
  * 已注册语言出 token、别名归一化、未知语言保持素文本、幂等。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM(`<!doctype html><body><div id="t"></div>`);
@@ -39,7 +40,7 @@ test("rust 关键字/注释/字符串出 token", async () => {
   const rust = host.querySelector("code.language-rust")!;
   assert.ok(rust.querySelector(".hljs-keyword"), "fn/let 应为关键字");
   assert.ok(rust.querySelector(".hljs-comment"), "// 注释应着色");
-  assert.ok(rust.querySelector(".hljs-string"), "\"hi\" 应着色");
+  assert.ok(rust.querySelector(".hljs-string"), '"hi" 应着色');
 });
 
 test("别名归一化：py / 大写 SQL 均命中注册语言", async () => {
@@ -60,7 +61,6 @@ test("幂等：二次调用不重复处理", async () => {
   await highlightCodeBlocks(host as any);
   assert.equal(host.querySelector("code.language-rust")!.innerHTML, before);
 });
-
 
 test("registeredLanguages：按需加载后注册表非空（不做全量预注册）", () => {
   const n = registeredLanguages();

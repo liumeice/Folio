@@ -5,9 +5,10 @@
  * 语言切换后 Solid 依赖 locale() 信号自动重渲染。中文目录原样搬迁，措辞零 diff。
  * Folio 真实可持久化的设置：theme / accent / restoreOnLaunch / softBreakBr / language /
  * serif / fs* / lh / letterSpacing / paraSpacing / align / width / codeFs / tableDensity / sideWidth。 */
-import type { Settings } from "./types";
+
 import type { MessageKey } from "./i18n/catalog/zh-CN.ts";
-import { DEFAULTS, RANGE, STEP, clampNum } from "./typography.ts";
+import type { Settings } from "./types";
+import { clampNum, DEFAULTS, RANGE, STEP } from "./typography.ts";
 
 export type SettingGroupId = "appearance" | "type" | "paragraph" | "layout" | "code";
 
@@ -33,10 +34,10 @@ export type SettingControl =
   | { kind: "language" };
 
 export interface SettingItem {
-  readonly key: string;                       // 调试/测试定位用，不参与读写
+  readonly key: string; // 调试/测试定位用，不参与读写
   readonly group: SettingGroupId;
   readonly labelKey: MessageKey;
-  readonly hintKey?: MessageKey;              // 一句解释——每项说清自己在管什么
+  readonly hintKey?: MessageKey; // 一句解释——每项说清自己在管什么
   readonly control: SettingControl;
   /** 数值行的取值域（与 typography.RANGE 同源，构造时校验一致） */
   readonly domain?: { min: number; max: number; step: number };
@@ -63,23 +64,34 @@ const dom = (name: keyof typeof RANGE) => ({ min: RANGE[name][0], max: RANGE[nam
 
 export const ITEMS: readonly SettingItem[] = [
   {
-    key: "theme", group: "appearance", labelKey: "settings.item.theme.label",
+    key: "theme",
+    group: "appearance",
+    labelKey: "settings.item.theme.label",
     hintKey: "settings.item.theme.hint",
-    control: { kind: "themeCard", options: [
-      ["dark", "settings.option.theme.dark"], ["light", "settings.option.theme.light"], ["sepia", "settings.option.theme.sepia"],
-    ] },
+    control: {
+      kind: "themeCard",
+      options: [
+        ["dark", "settings.option.theme.dark"],
+        ["light", "settings.option.theme.light"],
+        ["sepia", "settings.option.theme.sepia"],
+      ],
+    },
     get: (s) => s.theme,
     set: (_s, v) => ({ theme: v as Settings["theme"] }),
   },
   {
-    key: "accent", group: "appearance", labelKey: "settings.item.accent.label",
+    key: "accent",
+    group: "appearance",
+    labelKey: "settings.item.accent.label",
     hintKey: "settings.item.accent.hint",
     control: { kind: "swatch" },
     get: (s) => s.accent,
     set: (_s, v) => ({ accent: String(v) }),
   },
   {
-    key: "restoreOnLaunch", group: "appearance", labelKey: "settings.item.restoreOnLaunch.label",
+    key: "restoreOnLaunch",
+    group: "appearance",
+    labelKey: "settings.item.restoreOnLaunch.label",
     hintKey: "settings.item.restoreOnLaunch.hint",
     control: { kind: "switch" },
     get: (s) => s.restoreOnLaunch,
@@ -87,7 +99,9 @@ export const ITEMS: readonly SettingItem[] = [
   },
   {
     // 界面语言（多语言设计 §4.2.1）：外观与语言组第 4 行；控件是旗帜下拉（原型 2026-11-24 定夺）
-    key: "language", group: "appearance", labelKey: "settings.item.language.label",
+    key: "language",
+    group: "appearance",
+    labelKey: "settings.item.language.label",
     hintKey: "settings.item.language.hint",
     control: { kind: "language" },
     get: (s) => s.language,
@@ -95,7 +109,9 @@ export const ITEMS: readonly SettingItem[] = [
   },
   {
     // 阅读窗就地编辑铅笔显隐（需求 2026-11-30）：只控悬停铅笔；右键「编辑此处」不受影响
-    key: "showEditPencil", group: "appearance", labelKey: "settings.item.showEditPencil.label",
+    key: "showEditPencil",
+    group: "appearance",
+    labelKey: "settings.item.showEditPencil.label",
     hintKey: "settings.item.showEditPencil.hint",
     control: { kind: "switch" },
     get: (s) => s.showEditPencil,
@@ -103,7 +119,9 @@ export const ITEMS: readonly SettingItem[] = [
   },
   {
     // 阅读窗行号显隐（需求 2026-11-30）：样式按原型 folio-annotation-bookmark-prototype
-    key: "showLineNumbers", group: "appearance", labelKey: "settings.item.showLineNumbers.label",
+    key: "showLineNumbers",
+    group: "appearance",
+    labelKey: "settings.item.showLineNumbers.label",
     hintKey: "settings.item.showLineNumbers.hint",
     control: { kind: "switch" },
     get: (s) => s.showLineNumbers,
@@ -112,25 +130,36 @@ export const ITEMS: readonly SettingItem[] = [
   // 侧栏宽度不列设置行：它由分隔条拖拽决定（Splitter + settings.sideWidth 持久化），
   // 再放一个 stepper 只会与拖拽各说一套、且改起来反而费劲。
   {
-    key: "serif", group: "type", labelKey: "settings.item.serif.label",
+    key: "serif",
+    group: "type",
+    labelKey: "settings.item.serif.label",
     hintKey: "settings.item.serif.hint",
-    control: { kind: "segment", options: [["serif", "settings.option.serif.serif"], ["sans", "settings.option.serif.sans"]] },
+    control: {
+      kind: "segment",
+      options: [
+        ["serif", "settings.option.serif.serif"],
+        ["sans", "settings.option.serif.sans"],
+      ],
+    },
     get: (s) => (s.serif ? "serif" : "sans"),
     set: (_s, v) => ({ serif: v === "serif" }),
   },
   {
-    key: "fs", group: "type", labelKey: "settings.item.fs.label",
+    key: "fs",
+    group: "type",
+    labelKey: "settings.item.fs.label",
     hintKey: "settings.item.fs.hint",
     control: { kind: "stepper" },
-    domain: dom("fsSerif"),               // 视图会按 serif 现取 domain（见 activeDomain）
+    domain: dom("fsSerif"), // 视图会按 serif 现取 domain（见 activeDomain）
     get: (s) => (s.serif ? s.fsSerif : s.fsSans),
-    set: (s, v) => (s.serif ? { fsSerif: clampNum("fsSerif", Number(v)) }
-                            : { fsSans: clampNum("fsSans", Number(v)) }),
+    set: (s, v) => (s.serif ? { fsSerif: clampNum("fsSerif", Number(v)) } : { fsSans: clampNum("fsSans", Number(v)) }),
     fmt: (v) => `${v} px`,
   },
 
   {
-    key: "lh", group: "paragraph", labelKey: "settings.item.lh.label",
+    key: "lh",
+    group: "paragraph",
+    labelKey: "settings.item.lh.label",
     hintKey: "settings.item.lh.hint",
     control: { kind: "range" },
     domain: dom("lh"),
@@ -139,7 +168,9 @@ export const ITEMS: readonly SettingItem[] = [
     fmt: (v) => `${v}×`,
   },
   {
-    key: "letterSpacing", group: "paragraph", labelKey: "settings.item.letterSpacing.label",
+    key: "letterSpacing",
+    group: "paragraph",
+    labelKey: "settings.item.letterSpacing.label",
     hintKey: "settings.item.letterSpacing.hint",
     control: { kind: "range" },
     domain: dom("letterSpacing"),
@@ -148,7 +179,9 @@ export const ITEMS: readonly SettingItem[] = [
     fmt: em(3),
   },
   {
-    key: "paraSpacing", group: "paragraph", labelKey: "settings.item.paraSpacing.label",
+    key: "paraSpacing",
+    group: "paragraph",
+    labelKey: "settings.item.paraSpacing.label",
     hintKey: "settings.item.paraSpacing.hint",
     control: { kind: "stepper" },
     domain: dom("paraSpacing"),
@@ -157,14 +190,24 @@ export const ITEMS: readonly SettingItem[] = [
     fmt: em(2),
   },
   {
-    key: "align", group: "paragraph", labelKey: "settings.item.align.label",
+    key: "align",
+    group: "paragraph",
+    labelKey: "settings.item.align.label",
     hintKey: "settings.item.align.hint",
-    control: { kind: "segment", options: [["left", "settings.option.align.left"], ["justify", "settings.option.align.justify"]] },
+    control: {
+      kind: "segment",
+      options: [
+        ["left", "settings.option.align.left"],
+        ["justify", "settings.option.align.justify"],
+      ],
+    },
     get: (s) => s.align,
     set: (_s, v) => ({ align: v as Settings["align"] }),
   },
   {
-    key: "softBreakBr", group: "paragraph", labelKey: "settings.item.softBreakBr.label",
+    key: "softBreakBr",
+    group: "paragraph",
+    labelKey: "settings.item.softBreakBr.label",
     hintKey: "settings.item.softBreakBr.hint",
     control: { kind: "switch" },
     get: (s) => s.softBreakBr,
@@ -172,7 +215,9 @@ export const ITEMS: readonly SettingItem[] = [
   },
 
   {
-    key: "width", group: "layout", labelKey: "settings.item.width.label",
+    key: "width",
+    group: "layout",
+    labelKey: "settings.item.width.label",
     hintKey: "settings.item.width.hint",
     control: { kind: "range" },
     domain: dom("width"),
@@ -182,7 +227,9 @@ export const ITEMS: readonly SettingItem[] = [
   },
 
   {
-    key: "codeFs", group: "code", labelKey: "settings.item.codeFs.label",
+    key: "codeFs",
+    group: "code",
+    labelKey: "settings.item.codeFs.label",
     hintKey: "settings.item.codeFs.hint",
     control: { kind: "stepper" },
     domain: dom("codeFs"),
@@ -191,13 +238,18 @@ export const ITEMS: readonly SettingItem[] = [
     fmt: px(1),
   },
   {
-    key: "tableDensity", group: "code", labelKey: "settings.item.tableDensity.label",
+    key: "tableDensity",
+    group: "code",
+    labelKey: "settings.item.tableDensity.label",
     hintKey: "settings.item.tableDensity.hint",
-    control: { kind: "segment", options: [
-      ["compact", "settings.option.tableDensity.compact"],
-      ["standard", "settings.option.tableDensity.standard"],
-      ["loose", "settings.option.tableDensity.loose"],
-    ] },
+    control: {
+      kind: "segment",
+      options: [
+        ["compact", "settings.option.tableDensity.compact"],
+        ["standard", "settings.option.tableDensity.standard"],
+        ["loose", "settings.option.tableDensity.loose"],
+      ],
+    },
     get: (s) => s.tableDensity,
     set: (_s, v) => ({ tableDensity: v as Settings["tableDensity"] }),
   },
@@ -225,9 +277,15 @@ export function bump(item: SettingItem, s: Settings, dir: number): number | stri
 /** 「恢复默认」用的补丁（只涵盖本面板能改的排版字段；theme/accent/sideWidth/language 不在此列） */
 export function resetPatch(): Partial<Settings> {
   return {
-    serif: DEFAULTS.serif, fsSerif: DEFAULTS.fsSerif, fsSans: DEFAULTS.fsSans,
-    lh: DEFAULTS.lh, width: DEFAULTS.width, letterSpacing: DEFAULTS.letterSpacing,
-    paraSpacing: DEFAULTS.paraSpacing, align: DEFAULTS.align as Settings["align"],
-    codeFs: DEFAULTS.codeFs, tableDensity: DEFAULTS.tableDensity as Settings["tableDensity"],
+    serif: DEFAULTS.serif,
+    fsSerif: DEFAULTS.fsSerif,
+    fsSans: DEFAULTS.fsSans,
+    lh: DEFAULTS.lh,
+    width: DEFAULTS.width,
+    letterSpacing: DEFAULTS.letterSpacing,
+    paraSpacing: DEFAULTS.paraSpacing,
+    align: DEFAULTS.align as Settings["align"],
+    codeFs: DEFAULTS.codeFs,
+    tableDensity: DEFAULTS.tableDensity as Settings["tableDensity"],
   };
 }

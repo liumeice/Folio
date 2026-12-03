@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node", "jsdom", "vite/client"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "e2e"]
 }

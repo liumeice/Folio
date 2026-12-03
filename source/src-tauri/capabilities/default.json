@@ -9,6 +9,8 @@
     "deep-link:default",
     "opener:default",
     "log:default",
+    "updater:default",
+    "process:allow-restart",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-maximize",

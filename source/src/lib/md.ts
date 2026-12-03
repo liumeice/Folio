@@ -12,7 +12,7 @@
  * 内联层支持：嵌套链接包图 [![a](i)](u)、参考式 [x][1] + 定义行、
  *   自动链接 <url>/<mailto>、裸 URL、反引号码段保护、反斜杠转义、强调/删除线、GFM emoji 短代码。 */
 import { applyEmojis } from "./emoji.ts";
-import { sanitizeHtml, sanitizeInlineTag, isAllowedTag } from "./htmlsan.ts";
+import { isAllowedTag, sanitizeHtml, sanitizeInlineTag } from "./htmlsan.ts";
 import { zhCN } from "./i18n/catalog/zh-CN.ts";
 
 /* ── 渲染 chrome 文案（多语言设计 §4.6.1，P4b）───────────────────────────────
@@ -25,23 +25,23 @@ const zhMsg = (k: string): string => (zhCN as unknown as Record<string, string>)
 export interface RenderOptions {
   /** callout 五类默认标题（复用 editor.callout.*，与编辑菜单同术语） */
   callout: { note: string; tip: string; important: string; warning: string; caution: string };
-  copyCode: string;              // 代码块复制按钮文字
-  copyCodeTitle: string;         // 按钮 title
-  taskToggle: string;            // 可勾选任务 title
-  taskNestedDisabled: string;    // 引用块内任务 title
-  frontmatter: string;           // front matter 卡标题
-  footnotes: string;             // 脚注区标题
-  footnoteBack: string;          // 脚注回跳 title
-  mermaidError: string;          // ⚠ 图表语法错误标注
-  mermaidAlt: string;            // mermaid 错误回显标记（内部 Error 文本，不上屏）
-  mathError: string;             // ⚠ 公式语法错误标注
-  zenumlError: string;           // ⚠ zenuml 语法错误标注前缀（后接 " · " + 转义 reason）
-  zenumlLoadError: string;       // 引擎缺失 reason
-  zenumlParseError: string;      // 无定位信息时的 parse 失败 reason
+  copyCode: string; // 代码块复制按钮文字
+  copyCodeTitle: string; // 按钮 title
+  taskToggle: string; // 可勾选任务 title
+  taskNestedDisabled: string; // 引用块内任务 title
+  frontmatter: string; // front matter 卡标题
+  footnotes: string; // 脚注区标题
+  footnoteBack: string; // 脚注回跳 title
+  mermaidError: string; // ⚠ 图表语法错误标注
+  mermaidAlt: string; // mermaid 错误回显标记（内部 Error 文本，不上屏）
+  mathError: string; // ⚠ 公式语法错误标注
+  zenumlError: string; // ⚠ zenuml 语法错误标注前缀（后接 " · " + 转义 reason）
+  zenumlLoadError: string; // 引擎缺失 reason
+  zenumlParseError: string; // 无定位信息时的 parse 失败 reason
   zenumlLineColumn: (d: { line: number; column: number; msg: string }) => string; // 定位 reason
-  zenumlRenderError: string;     // 绘制异常 reason
-  zenumlAlt: string;             // <img alt>（可访问性文案，必须翻译）
-  uiLang: string;                // 注入 chrome 元素的 lang 属性值（BCP 47）
+  zenumlRenderError: string; // 绘制异常 reason
+  zenumlAlt: string; // <img alt>（可访问性文案，必须翻译）
+  uiLang: string; // 注入 chrome 元素的 lang 属性值（BCP 47）
 }
 
 const interp = (tpl: string, p: Record<string, string | number>): string =>
@@ -49,8 +49,10 @@ const interp = (tpl: string, p: Record<string, string | number>): string =>
 
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   callout: {
-    note: zhMsg("editor.callout.note"), tip: zhMsg("editor.callout.tip"),
-    important: zhMsg("editor.callout.important"), warning: zhMsg("editor.callout.warning"),
+    note: zhMsg("editor.callout.note"),
+    tip: zhMsg("editor.callout.tip"),
+    important: zhMsg("editor.callout.important"),
+    warning: zhMsg("editor.callout.warning"),
     caution: zhMsg("editor.callout.caution"),
   },
   copyCode: zhMsg("markdown.code.copy"),
@@ -78,7 +80,8 @@ let RO: RenderOptions = DEFAULT_RENDER_OPTIONS;
 function resolveOpts(opts?: Partial<RenderOptions>): RenderOptions {
   if (!opts) return DEFAULT_RENDER_OPTIONS;
   return {
-    ...DEFAULT_RENDER_OPTIONS, ...opts,
+    ...DEFAULT_RENDER_OPTIONS,
+    ...opts,
     callout: { ...DEFAULT_RENDER_OPTIONS.callout, ...(opts.callout ?? {}) },
   };
 }
@@ -86,7 +89,8 @@ function resolveOpts(opts?: Partial<RenderOptions>): RenderOptions {
 const langAttr = (): string => ` lang="${escapeHtml(RO.uiLang)}"`;
 
 /** CommonMark 4.6 类型 6 块标签表（规范原单，含已废弃项保持同集合）：这些标签的行可带后续内容直接开块。 */
-const HTML_BLOCK_TAGS = /^(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul|svg)$/i;
+const HTML_BLOCK_TAGS =
+  /^(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul|svg)$/i;
 
 /** HTML 块起始判定（第三档，audit 4.6-c/6.11-a）：
  *  - `<!--` 注释行 → 开块（终止仍按"吃到空行"，跨空行注释属 4.6-b 残余）；
@@ -114,8 +118,7 @@ const TABLE_STOP = /^ {0,3}(?:#{1,6}\s|>|```|~~~|([-*_])(?:\s*\1){2,}\s*$|(?:[-*
 /** 「图片行」单元：`![alt](url)` 或 README 徽章惯用的套链一层 `[![alt](img)](link)`。
  *  （首版只认裸 ![]()，Bootstrap 的 shields.io 徽章全是套链形态，整段漏判成普通段落竖排——2026-11-16 需求反馈） */
 const IMG_LINE_RE = new RegExp(
-  "^(?:(?:!\\[[^\\]]*\\]\\([^)]*\\)" +
-    "|\\[!\\[[^\\]]*\\]\\([^)]*\\)\\]\\([^)]*\\))" + "[ \\t]*)+$",
+  "^(?:(?:!\\[[^\\]]*\\]\\([^)]*\\)" + "|\\[!\\[[^\\]]*\\]\\([^)]*\\)\\]\\([^)]*\\))" + "[ \\t]*)+$",
 );
 
 export function escapeHtml(s: string): string {
@@ -148,15 +151,18 @@ const BR_MARK = String.fromCharCode(2);
 const BR_RE = new RegExp(String.fromCharCode(2), "g"); // 剥除硬换行占位（Setext 取段落文本用）
 
 /** 段落行去掉行尾硬换行标记（imgOnly 之类的纯文本判定用） */
-const paraBare = (l: string) => (l.endsWith(BR_MARK) ? l.slice(0, -1) : l);
+const _paraBare = (l: string) => (l.endsWith(BR_MARK) ? l.slice(0, -1) : l);
 
-function escapeRe(s: string): string {
+function _escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /* ══════════════ 内联引擎 ══════════════ */
 
-interface Def { url: string; title: string }
+interface Def {
+  url: string;
+  title: string;
+}
 type Defs = Map<string, Def>;
 
 const normLabel = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
@@ -168,7 +174,10 @@ function matchBracket(s: string, open: number): number {
   let i = open + 1;
   while (i < s.length) {
     const c = s[i];
-    if (c === "\\") { i += 2; continue; }
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
     if (c === "`") {
       let run = 0;
       while (i + run < s.length && s[i + run] === "`") run++;
@@ -178,14 +187,20 @@ function matchBracket(s: string, open: number): number {
       for (;;) {
         j = s.indexOf(token, j);
         if (j === -1) break;
-        if (s[j + run] !== "`") { ci = j; break; }
+        if (s[j + run] !== "`") {
+          ci = j;
+          break;
+        }
         j += run;
       }
       i = ci === -1 ? i + run : ci + run;
       continue;
     }
     if (c === "[") depth++;
-    else if (c === "]") { depth--; if (!depth) return i; }
+    else if (c === "]") {
+      depth--;
+      if (!depth) return i;
+    }
     i++;
   }
   return -1;
@@ -204,9 +219,24 @@ function parseInlineTarget(s: string, k: number): { url: string; title: string; 
     let depth = 0;
     while (i < s.length && !/\s/.test(s[i])) {
       const c = s[i];
-      if (c === "\\" && i + 1 < s.length && PUNCT.test(s[i + 1])) { url += s[i + 1]; i += 2; continue; }
-      if (c === "(") { depth++; url += c; i++; continue; }
-      if (c === ")") { if (depth === 0) break; depth--; url += c; i++; continue; }
+      if (c === "\\" && i + 1 < s.length && PUNCT.test(s[i + 1])) {
+        url += s[i + 1];
+        i += 2;
+        continue;
+      }
+      if (c === "(") {
+        depth++;
+        url += c;
+        i++;
+        continue;
+      }
+      if (c === ")") {
+        if (depth === 0) break;
+        depth--;
+        url += c;
+        i++;
+        continue;
+      }
       url += c;
       i++;
     }
@@ -219,8 +249,14 @@ function parseInlineTarget(s: string, k: number): { url: string; title: string; 
     // 标题内反斜杠可转义闭引号（CC 6.1）："a\"b" 是合法 title；整体找不到闭引号才失败
     let close = -1;
     for (let p = i + 1; p < s.length; p++) {
-      if (s[p] === "\\") { p++; continue; }
-      if (s[p] === closer) { close = p; break; }
+      if (s[p] === "\\") {
+        p++;
+        continue;
+      }
+      if (s[p] === closer) {
+        close = p;
+        break;
+      }
     }
     if (close === -1) return null;
     title = s.slice(i + 1, close).replace(/\\(?=[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "");
@@ -240,7 +276,7 @@ function flattenAlt(label: string): string {
   return out.trim();
 }
 
-function emitLinkOrImg(isImg: boolean, label: string, url: string, title: string, defs: Defs): string {
+function _emitLinkOrImg(isImg: boolean, label: string, url: string, title: string, defs: Defs): string {
   // alt/title 是**文本语义**（GFM 6.2/6.7-a）：形如实体的串保留给浏览器解码，只转义字面
   // & < > " ——此前一律 escapeHtml，![AT&amp;T](/u) 的 alt 变成 &amp;amp; 二次转义。
   // URL 属性维持 escapeHtml 字面化（点击链路按字面取 href，不做实体解码）。
@@ -266,19 +302,26 @@ const AUTO_LINK_RE = new RegExp(
 // 指数级回溯（实测单测 45s+），禁用；`[A-Za-z0-9.-]*` + 尾段 `[A-Za-z]{2,}` 为线性形态。
 // P2 收紧（↔ cmark-gfm EMAIL）：localpart 首尾必须字母数字、特殊符（._%+-）不得连续
 // （a.@b、..b@c、+tag@x 不再自动链接）；域名各段同样禁首尾连字符；全部线性量词，无回溯陷阱。
-const EMAIL_RE = /(?<![\w.%+-])[A-Za-z0-9](?:[._%+-][A-Za-z0-9]|[A-Za-z0-9])*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}/g;
+const EMAIL_RE =
+  /(?<![\w.%+-])[A-Za-z0-9](?:[._%+-][A-Za-z0-9]|[A-Za-z0-9])*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}/g;
 
 /** URL 末尾剥离：标点直接剥；右括号仅在未配对时剥（数左括号） */
 function trimUrlTail(u: string): string {
   let out = u;
   for (;;) {
     const lastCh = out[out.length - 1];
-    if (out.length > 1 && /[.,;:!?"'`>]/.test(lastCh)) { out = out.slice(0, -1); continue; }
+    if (out.length > 1 && /[.,;:!?"'`>]/.test(lastCh)) {
+      out = out.slice(0, -1);
+      continue;
+    }
     if (out.length > 1 && (lastCh === ")" || lastCh === "]" || lastCh === "}")) {
       const openCh = lastCh === ")" ? "(" : lastCh === "]" ? "[" : "{";
       const opens = out.split(openCh).length - 1;
       const closes = out.split(lastCh).length - 1;
-      if (closes > opens) { out = out.slice(0, -1); continue; }
+      if (closes > opens) {
+        out = out.slice(0, -1);
+        continue;
+      }
     }
     break;
   }
@@ -295,14 +338,14 @@ function trimUrlTail(u: string): string {
  * CommonMark 审计 132 例强调题只过 60——此重写即其修复（audit-src.mjs 为回归门槛）。 */
 
 type Tok =
-  | { k: "t"; s: string }                                              // 原始文本（含 ESCAPED 占位与 \n）
-  | { k: "x"; s: string }                                              // 原子：code/行内 HTML/自动链接/公式/脚注/图片
-  | { k: "a"; pre: string; kids: Tok[]; post: string }                 // 链接：强调可跨过它，label 内部自成一层
+  | { k: "t"; s: string } // 原始文本（含 ESCAPED 占位与 \n）
+  | { k: "x"; s: string } // 原子：code/行内 HTML/自动链接/公式/脚注/图片
+  | { k: "a"; pre: string; kids: Tok[]; post: string } // 链接：强调可跨过它，label 内部自成一层
   | { k: "d"; ch: string; len: number; ol: number; o: boolean; c: boolean; dead?: boolean } // 定界符 run
   | { k: "e"; tag: "em" | "strong" | "del"; kids: Tok[] };
 
 /** 字符分类（↔ cmark ISSPACE/ISPUNCT）：ASCII 标点全集 + Unicode P/S 类 */
-const CPUNCT = /[!-\/:-@\[-`{-~]|\p{P}|\p{S}/u;
+const CPUNCT = /[!-/:-@[-`{-~]|\p{P}|\p{S}/u;
 const isWs = (ch: string): boolean => ch !== "" && /\s/.test(ch);
 const isPn = (ch: string): boolean => ch !== "" && CPUNCT.test(ch);
 
@@ -335,20 +378,36 @@ function lastVis(t: Tok | undefined): string {
 function splitDelims(toks: Tok[]): Tok[] {
   const out: Tok[] = [];
   toks.forEach((tok, ni) => {
-    if (tok.k !== "t") { out.push(tok); return; }
+    if (tok.k !== "t") {
+      out.push(tok);
+      return;
+    }
     const s = tok.s;
     let last = 0;
     let i = 0;
     while (i < s.length) {
-      if (s[i] === ESCAPED) { i += 2; continue; }
+      if (s[i] === ESCAPED) {
+        i += 2;
+        continue;
+      }
       const ch = s[i];
-      if (ch !== "*" && ch !== "_" && ch !== "~") { i++; continue; }
+      if (ch !== "*" && ch !== "_" && ch !== "~") {
+        i++;
+        continue;
+      }
       let run = 0;
       while (i + run < s.length && s[i + run] === ch) run++;
-      if (ch === "~" && run > 2) { i += run; continue; } // 波浪 run>2 当普通文本（GFM 定界上限）
-      if (i > last) { out.push({ k: "t", s: s.slice(last, i) }); last = i; }
+      if (ch === "~" && run > 2) {
+        i += run;
+        continue;
+      } // 波浪 run>2 当普通文本（GFM 定界上限）
+      if (i > last) {
+        out.push({ k: "t", s: s.slice(last, i) });
+        last = i;
+      }
       const before = i > 0 ? (s[i - 2] === ESCAPED ? s[i - 1] : s[i - 1]) : lastVis(toks[ni - 1]);
-      const after = i + run < s.length ? (s[i + run] === ESCAPED ? s[i + run + 1] : s[i + run]) : firstVis(toks[ni + 1]);
+      const after =
+        i + run < s.length ? (s[i + run] === ESCAPED ? s[i + run + 1] : s[i + run]) : firstVis(toks[ni + 1]);
       const lf = after !== "" && !isWs(after) && (!isPn(after) || before === "" || isWs(before) || isPn(before));
       const rf = before !== "" && !isWs(before) && (!isPn(before) || after === "" || isWs(after) || isPn(after));
       const o = ch !== "_" ? lf : lf && (!rf || isPn(before));
@@ -369,25 +428,34 @@ function emphasisStack(lst: Tok[]): Tok[] {
   const stack: Extract<Tok, { k: "d" }>[] = [];
   for (const cl of dels) {
     if (cl.dead) continue;
-    if (!cl.c) { if (cl.o) stack.push(cl); continue; }
+    if (!cl.c) {
+      if (cl.o) stack.push(cl);
+      continue;
+    }
     while (cl.c && cl.len > 0) {
       let oi = -1;
       for (let si = stack.length - 1; si >= 0; si--) {
         const op = stack[si];
         if (op.dead || op.ch !== cl.ch || !op.o || op.len === 0) continue;
-        if (cl.ch === "~" && op.len !== cl.len) continue;                       // 删除线：run 必须等长
+        if (cl.ch === "~" && op.len !== cl.len) continue; // 删除线：run 必须等长
         if ((cl.o || op.c) && cl.ol % 3 !== 0 && (op.ol + cl.ol) % 3 === 0) continue; // rule of 3（按原始 run 长）
-        oi = si; break;
+        oi = si;
+        break;
       }
       if (oi < 0) break;
       const op = stack[oi];
-      const use = cl.ch === "~" ? op.len : (op.len >= 2 && cl.len >= 2 ? 2 : 1);
+      const use = cl.ch === "~" ? op.len : op.len >= 2 && cl.len >= 2 ? 2 : 1;
       const tag = cl.ch === "~" ? "del" : use === 2 ? "strong" : "em";
       const oi2 = lst.indexOf(op);
       const ci2 = lst.indexOf(cl);
-      if (oi2 === -1 || ci2 === -1 || ci2 <= oi2) { stack.length = oi; break; } // 防御：异侧（不该发生）
+      if (oi2 === -1 || ci2 === -1 || ci2 <= oi2) {
+        stack.length = oi;
+        break;
+      } // 防御：异侧（不该发生）
       const kids = lst.splice(oi2 + 1, ci2 - oi2 - 1);
-      kids.forEach((kd) => { if (kd.k === "d") kd.dead = true; });
+      kids.forEach((kd) => {
+        if (kd.k === "d") kd.dead = true;
+      });
       op.len -= use;
       cl.len -= use;
       lst.splice(oi2 + (op.len > 0 ? 1 : 0), 0, { k: "e", tag, kids });
@@ -404,10 +472,21 @@ function emphasisStack(lst: Tok[]): Tok[] {
  *  a（链接）体是**全新定界符域**——无论出现在哪一层都要独立跑一遍 applyEmphasis（cmark 同构）。 */
 function literals(lst: Tok[]): Tok[] {
   const out: Tok[] = [];
-  const pushT = (s: string) => { if (!s) return; const p = out[out.length - 1]; if (p && p.k === "t") p.s += s; else out.push({ k: "t", s }); };
+  const pushT = (s: string) => {
+    if (!s) return;
+    const p = out[out.length - 1];
+    if (p && p.k === "t") p.s += s;
+    else out.push({ k: "t", s });
+  };
   for (const t of lst) {
-    if (t.k === "d") { pushT(t.ch.repeat(t.len)); continue; }
-    if (t.k === "t") { pushT(t.s); continue; } // 相邻文本必须并拢：emoji 短码等 token 级模式跨碎块失效（:white_check_mark: 教训）
+    if (t.k === "d") {
+      pushT(t.ch.repeat(t.len));
+      continue;
+    }
+    if (t.k === "t") {
+      pushT(t.s);
+      continue;
+    } // 相邻文本必须并拢：emoji 短码等 token 级模式跨碎块失效（:white_check_mark: 教训）
     if (t.k === "e") t.kids = literals(t.kids);
     else if (t.k === "a") t.kids = applyEmphasis(t.kids);
     out.push(t);
@@ -428,7 +507,9 @@ function applyEmphasis(toks: Tok[]): Tok[] {
  *  2026-11-30 起默认 true=软换行输出 <br> 逐行显示（Typora 习惯）；
  *  false=按 GFM/CommonMark 折叠为一个空格。只影响显示，不改源文本。 */
 let softBreakBr = true;
-export function setSoftBreakBr(on: boolean): void { softBreakBr = on; }
+export function setSoftBreakBr(on: boolean): void {
+  softBreakBr = on;
+}
 
 function emitTextLeaf(t: string): string {
   let out = "";
@@ -442,8 +523,9 @@ function emitTextLeaf(t: string): string {
     } else if (t[i] === "\n") {
       const pre = t.slice(last, i);
       if (/[ \t]{2,}$/.test(pre)) out += escapeText(pre.replace(/[ \t]+$/, "")) + "<br>";
-      else if (pre.endsWith("\\") && !(pre.length >= 2 && pre[pre.length - 2] === ESCAPED)) out += escapeText(pre.slice(0, -1)) + "<br>";
-      else out += escapeText(pre) + (softBreakBr ? "<br>" : "\n");   // 软换行：默认逐行（2026-11-30），关闭时按规范折叠
+      else if (pre.endsWith("\\") && !(pre.length >= 2 && pre[pre.length - 2] === ESCAPED))
+        out += escapeText(pre.slice(0, -1)) + "<br>";
+      else out += escapeText(pre) + (softBreakBr ? "<br>" : "\n"); // 软换行：默认逐行（2026-11-30），关闭时按规范折叠
       last = i + 1;
     }
   }
@@ -460,7 +542,7 @@ function leafHtml(seg: string): string {
   AUTO_LINK_RE.lastIndex = 0;
   while ((m = AUTO_LINK_RE.exec(seg)) !== null) {
     const prev = m.index > 0 ? seg[m.index - 1] : "";
-    if (/[A-Za-z0-9/:@.\-]/.test(prev)) continue;   // 粘在更长 token 里（如 http://x/www.y）不算
+    if (/[A-Za-z0-9/:@.-]/.test(prev)) continue; // 粘在更长 token 里（如 http://x/www.y）不算
     const raw = trimUrlTail(m[0]);
     if (raw.length < 8 && !raw.startsWith("www.")) continue;
     const href = raw.toLowerCase().startsWith("www.") ? "http://" + raw : raw;
@@ -477,7 +559,7 @@ function leafHtml(seg: string): string {
   let out = "";
   let last = 0;
   for (const cd of cands) {
-    if (cd.start < last) continue;   // 与先到者重叠：跳过
+    if (cd.start < last) continue; // 与先到者重叠：跳过
     out += applyEmojis(emitTextLeaf(seg.slice(last, cd.start)));
     out += `<a href="${escapeHtml(cd.href)}"${cd.mail ? "" : ' target="_blank" rel="noopener"'}>${escapeHtml(cd.text)}</a>`;
     last = cd.end;
@@ -507,13 +589,23 @@ function tokenize(src: string, defs: Defs): Tok[] {
   let i = 0;
   const n = src.length;
   const flush = () => {
-    if (buf) { toks.push({ k: "t", s: buf }); buf = ""; }
+    if (buf) {
+      toks.push({ k: "t", s: buf });
+      buf = "";
+    }
   };
-  const atom = (html: string) => { flush(); toks.push({ k: "x", s: html }); };
+  const atom = (html: string) => {
+    flush();
+    toks.push({ k: "x", s: html });
+  };
   while (i < n) {
     const c = src[i];
     // 反斜杠转义 → ESCAPED 占位（GFM 6.1：转义字符此后不得参与强调/删除线配对）
-    if (c === "\\" && i + 1 < n && PUNCT.test(src[i + 1])) { buf += ESCAPED + src[i + 1]; i += 2; continue; }
+    if (c === "\\" && i + 1 < n && PUNCT.test(src[i + 1])) {
+      buf += ESCAPED + src[i + 1];
+      i += 2;
+      continue;
+    }
     if (c === "`") {
       let run = 0;
       while (i + run < n && src[i + run] === "`") run++;
@@ -524,9 +616,12 @@ function tokenize(src: string, defs: Defs): Tok[] {
         j = src.indexOf(token, j);
         if (j === -1) break;
         let r2 = 0;
-        while (src[j + r2] === "`") r2++;              // 此处反引号总长
-        if (r2 === run) { ci = j; break; }             // CC 6.1：闭合必须等长
-        j += r2;                                       // 不等长的 run 是内容，整体跳过再找
+        while (src[j + r2] === "`") r2++; // 此处反引号总长
+        if (r2 === run) {
+          ci = j;
+          break;
+        } // CC 6.1：闭合必须等长
+        j += r2; // 不等长的 run 是内容，整体跳过再找
       }
       if (ci !== -1) {
         let code = src.slice(i + run, ci).replace(/\n/g, " ");
@@ -562,10 +657,16 @@ function tokenize(src: string, defs: Defs): Tok[] {
         let hit = -1;
         while (j < src.length) {
           const ch = src[j];
-          if (ch === "\\") { j += 2; continue; } // 反斜杠对（含 \$）整体跳过，不当闭界
+          if (ch === "\\") {
+            j += 2;
+            continue;
+          } // 反斜杠对（含 \$）整体跳过，不当闭界
           if (ch === "$") {
             const next = src[j + 1];
-            if (!/\s/.test(src[j - 1]) && !(next && /\d/.test(next))) { hit = j; break; }
+            if (!/\s/.test(src[j - 1]) && !(next && /\d/.test(next))) {
+              hit = j;
+              break;
+            }
           }
           j++;
         }
@@ -592,9 +693,15 @@ function tokenize(src: string, defs: Defs): Tok[] {
         let close = -1;
         while (j < n) {
           const ch = src[j];
-          if (ch === "\\") { j += 2; continue; }
+          if (ch === "\\") {
+            j += 2;
+            continue;
+          }
           if (ch === mark) {
-            if (src[j + 1] === mark) { j += 2; continue; }   // 双标记属于删除线，不是上下标
+            if (src[j + 1] === mark) {
+              j += 2;
+              continue;
+            } // 双标记属于删除线，不是上下标
             if (j > i + 1 && !/\s/.test(src[j - 1])) close = j;
             break;
           }
@@ -620,10 +727,16 @@ function tokenize(src: string, defs: Defs): Tok[] {
         let j = i + 2;
         let close = -1;
         while (j < n) {
-          if (src[j] === "\\") { j += 2; continue; }
+          if (src[j] === "\\") {
+            j += 2;
+            continue;
+          }
           if (src[j] === "\n") break;
           if (src[j] === "=" && src[j + 1] === "=" && src[j + 2] !== "=") {
-            if (j > i + 2 && !/\s/.test(src[j - 1])) { close = j; break; }
+            if (j > i + 2 && !/\s/.test(src[j - 1])) {
+              close = j;
+              break;
+            }
             j += 2;
             continue;
           }
@@ -664,34 +777,54 @@ function tokenize(src: string, defs: Defs): Tok[] {
         let labelToks: Tok[] | null = null;
         if (!isImg) {
           labelToks = tokenize(label, defs);
-          if (labelToks.some((t) => t.k === "a")) { buf += c; i++; continue; }
+          if (labelToks.some((t) => t.k === "a")) {
+            buf += c;
+            i++;
+            continue;
+          }
         }
         const j = close + 1;
         let url: string | null = null;
         let title = "";
         let end = -1;
         if (src[j] === "(") {
-          if (src[j + 1] === ")") { url = ""; end = j + 2; }
-          else {
+          if (src[j + 1] === ")") {
+            url = "";
+            end = j + 2;
+          } else {
             const tgt = parseInlineTarget(src, j);
-            if (tgt) { url = tgt.url; title = tgt.title; end = tgt.end; }
+            if (tgt) {
+              url = tgt.url;
+              title = tgt.title;
+              end = tgt.end;
+            }
           }
         } else if (src[j] === "[") {
           const rc = matchBracket(src, j);
           if (rc !== -1) {
             const rl = src.slice(j + 1, rc);
             const def = defs.get(normLabel(rl === "" ? label : rl));
-            if (def) { url = def.url; title = def.title; end = rc + 1; }
+            if (def) {
+              url = def.url;
+              title = def.title;
+              end = rc + 1;
+            }
           }
         } else {
           const def = defs.get(normLabel(label));
-          if (def) { url = def.url; title = def.title; end = j; }
+          if (def) {
+            url = def.url;
+            title = def.title;
+            end = j;
+          }
         }
         if (url !== null) {
           if (isImg) {
             // alt 是文本语义（GFM 6.2/6.7-a）：实体透传；URL 属性维持字面化 escapeHtml。
             // 远程图片自动加载（需求方 2026-11-16 定夺）：src 直出 + loading=lazy。
-            atom(`<img alt="${escapeText(flattenAlt(label))}" src="${escapeHtml(url)}"${title ? ` title="${escapeText(title)}"` : ""} loading="lazy">`);
+            atom(
+              `<img alt="${escapeText(flattenAlt(label))}" src="${escapeHtml(url)}"${title ? ` title="${escapeText(title)}"` : ""} loading="lazy">`,
+            );
           } else {
             flush();
             toks.push({
@@ -734,7 +867,7 @@ function tokenize(src: string, defs: Defs): Tok[] {
       }
       const cmtM = /^<!--[\s\S]*?(?:-->|$)/.exec(src.slice(i));
       if (cmtM) {
-        atom(cmtM[0]);   // 注释在 innerHTML 里惰性无害（与块级净化器同口径保留注释节点）
+        atom(cmtM[0]); // 注释在 innerHTML 里惰性无害（与块级净化器同口径保留注释节点）
         i += cmtM[0].length;
         continue;
       }
@@ -774,7 +907,11 @@ function splitRow(s: string): string[] {
   const n = s.length;
   while (i < n) {
     const c = s[i];
-    if (c === "\\" && i + 1 < n && PUNCT.test(s[i + 1])) { cur += c + s[i + 1]; i += 2; continue; }
+    if (c === "\\" && i + 1 < n && PUNCT.test(s[i + 1])) {
+      cur += c + s[i + 1];
+      i += 2;
+      continue;
+    }
     if (c === "`") {
       let run = 0;
       while (i + run < n && s[i + run] === "`") run++;
@@ -784,13 +921,27 @@ function splitRow(s: string): string[] {
       for (;;) {
         j = s.indexOf(token, j);
         if (j === -1) break;
-        if (s[j + run] !== "`") { ci = j; break; }
+        if (s[j + run] !== "`") {
+          ci = j;
+          break;
+        }
         j += run;
       }
-      if (ci !== -1) { cur += s.slice(i, ci + run); i = ci + run; continue; }
-      cur += token; i += run; continue;
+      if (ci !== -1) {
+        cur += s.slice(i, ci + run);
+        i = ci + run;
+        continue;
+      }
+      cur += token;
+      i += run;
+      continue;
     }
-    if (c === "|") { cells.push(cur); cur = ""; i++; continue; }
+    if (c === "|") {
+      cells.push(cur);
+      cur = "";
+      i++;
+      continue;
+    }
     cur += c;
     i++;
   }
@@ -816,7 +967,13 @@ const CALLOUT_TYPES = {
 
 const CALLOUT_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]([+-])?(?:[ \t]+(.*))?$/i;
 
-function parseCallout(buf: string[], defs: Defs, nested: boolean, lineAttrs: string, bodyBaseLine: number): string | null {
+function parseCallout(
+  buf: string[],
+  defs: Defs,
+  nested: boolean,
+  lineAttrs: string,
+  bodyBaseLine: number,
+): string | null {
   if (!buf.length) return null;
   const m = buf[0].trim().match(CALLOUT_RE);
   if (!m) return null;
@@ -832,10 +989,10 @@ function parseCallout(buf: string[], defs: Defs, nested: boolean, lineAttrs: str
   const headLang = customTitle ? "" : langAttr();
   return (
     `<div class="callout co-${key}${collapsed ? " folded" : ""}" data-callout="${key}"${fold ? ` data-fold="1"` : ""}${lineAttrs}>` +
-      `<div class="co-head"${headLang}${fold ? ` role="button" tabindex="0" aria-expanded="${!collapsed}"` : ""}>` +
-        `<svg class="ico ico-14"><use href="#${spec.icon}"/></svg><span>${escapeHtml(title)}</span>` +
-        (fold ? `<svg class="ico ico-12 co-chev"><use href="#i-chev-d"/></svg>` : "") +
-      `</div><div class="co-body">${body}</div>` +
+    `<div class="co-head"${headLang}${fold ? ` role="button" tabindex="0" aria-expanded="${!collapsed}"` : ""}>` +
+    `<svg class="ico ico-14"><use href="#${spec.icon}"/></svg><span>${escapeHtml(title)}</span>` +
+    (fold ? `<svg class="ico ico-12 co-chev"><use href="#i-chev-d"/></svg>` : "") +
+    `</div><div class="co-body">${body}</div>` +
     `</div>`
   );
 }
@@ -845,12 +1002,16 @@ function parseCallout(buf: string[], defs: Defs, nested: boolean, lineAttrs: str
  * 目标/标题可落在后续行（≤3 列缩进的连续行）。DEF_HEAD_RE 认标签行+行内剩余，
  * DEF_DEST_RE 解析「目标 [行内标题]」，DEF_TITLE_ONLY_RE 认「整行只有标题」。 */
 const DEF_HEAD_RE = /^ {0,3}\[((?:[^\]\\]|\\.)+)\]:[ \t]*(.*)$/;
-const DEF_DEST_RE = /^(?:<([^\s<>]*)>|([^\s]+))(?:[ \t]+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\(((?:[^)\\]|\\.)*)\)))?[ \t]*$/;
+const DEF_DEST_RE =
+  /^(?:<([^\s<>]*)>|([^\s]+))(?:[ \t]+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\(((?:[^)\\]|\\.)*)\)))?[ \t]*$/;
 const DEF_TITLE_ONLY_RE = /^[ \t]+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\(((?:[^)\\]|\\.)*)\))[ \t]*$/;
 const defContOk = (ln: string | undefined): boolean => ln !== undefined && ln.trim() !== "" && indentCol(ln) <= 3;
 
 /** 解析 i 处起的定义（1~3 行）。返回 used=消费行数（块层据此把续行照常喂状态机）。 */
-export function defParse(lines: string[], i: number): { label: string; url: string; title: string; used: number } | null {
+export function defParse(
+  lines: string[],
+  i: number,
+): { label: string; url: string; title: string; used: number } | null {
   const m = lines[i]?.match(DEF_HEAD_RE);
   if (!m) return null;
   const label = m[1];
@@ -870,7 +1031,10 @@ export function defParse(lines: string[], i: number): { label: string; url: stri
   if (title === "" && defContOk(lines[i + used])) {
     // 标题在下一行（audit 4.7-a）
     const tm = lines[i + used].match(DEF_TITLE_ONLY_RE);
-    if (tm) { title = tm[1] ?? tm[2] ?? tm[3] ?? ""; used += 1; }
+    if (tm) {
+      title = tm[1] ?? tm[2] ?? tm[3] ?? "";
+      used += 1;
+    }
   }
   return { label, url, title, used };
 }
@@ -880,7 +1044,10 @@ export function defParse(lines: string[], i: number): { label: string; url: stri
  * 块层分支路由、flipTaskInSrc、taskMarksIn、DEF 预扫、api.ts mock 全共用这一台机器——
  * 两侧坐标系的唯一入口，改任何一支必须双跑（tests/unit/md.test.ts ↔ markdown.rs::tests）。 ── */
 
-export interface Fence { ch: string; len: number }
+export interface Fence {
+  ch: string;
+  len: number;
+}
 
 /** 围栏开启行：行首（容忍任意缩进）≥3 个同一 ` 或 ~。缩进刻意不设上限——列表项内缩进围栏
  *  是存量文档常见写法，收紧会拆坏既有配对（与 fence_open 同口径的已批准偏差）。 */
@@ -935,16 +1102,21 @@ function indentWidth(ws: string): number {
 
 /** 剥掉 ≤cols 列缩进（Tab 按制表位对齐；跨边界的 Tab 展开为剩余空格，CC 2.2/缩进代码口径）。 */
 function stripIndentCols(line: string, cols: number): string {
-  let col = 0, p = 0;
+  let col = 0,
+    p = 0;
   while (p < line.length && col < cols) {
     const c = line[p];
-    if (c === " ") { col++; p++; }
-    else if (c === "\t") {
+    if (c === " ") {
+      col++;
+      p++;
+    } else if (c === "\t") {
       const w = 4 - (col % 4);
-      if (col + w <= cols) { col += w; p++; }
+      if (col + w <= cols) {
+        col += w;
+        p++;
+      }
       return " ".repeat(Math.max(0, cols - col)) + line.slice(p); // tab 跨界：拆成空格
-    }
-    else break;
+    } else break;
   }
   return line.slice(p);
 }
@@ -1000,7 +1172,7 @@ function isHrLine(t: string): boolean {
 }
 
 const NUL_CH = String.fromCharCode(0);
-const FFFD_CH = String.fromCharCode(0xFFFD);
+const FFFD_CH = String.fromCharCode(0xfffd);
 /** 输入预处理（P2，↔ Rust normalize()）：NUL→U+FFFD（CommonMark 2.1）。 */
 export function normalizeInput(src: string): string {
   return src.indexOf(NUL_CH) === -1 ? src : src.split(NUL_CH).join(FFFD_CH);
@@ -1020,7 +1192,10 @@ export function frontMatterEnd(lines: string[]): number {
   for (let i = 1; i < lines.length; i++) {
     const t = lines[i].trimEnd();
     if (t !== "---" && t !== "...") continue;
-    const body = lines.slice(1, i).map((l) => l.trim()).filter((l) => l !== "");
+    const body = lines
+      .slice(1, i)
+      .map((l) => l.trim())
+      .filter((l) => l !== "");
     if (body.length > 0 && body.every(looksYaml)) return i;
     return -1; // 找到收口但 body 不像 YAML（裸文本/空 body）：整段按普通 hr/段落/Setext 走 CommonMark
   }
@@ -1033,10 +1208,10 @@ export function frontMatterEnd(lines: string[]): number {
  * 文末汇总为 .footnotes 节。坐标系安全：定义行在块层照常喂行种类状态机（Rust 视角
  * 它们是 Para/Head/List），栏内真任务的隐藏 data-task 占位打在定义位置——与 $$ 块同方案。 */
 interface FnReg {
-  defs: Map<string, string[]>;                    // 标签 → 去缩进后的内容行
-  num: Map<string, number>;                       // 标签 → 编号（仅被引用的）
+  defs: Map<string, string[]>; // 标签 → 去缩进后的内容行
+  num: Map<string, number>; // 标签 → 编号（仅被引用的）
   starts: Map<number, { label: string; end: number }>; // 定义首行（绝对行号）→ 覆盖区间
-  seen: Set<string>;                              // 已出过 id="fnref-N" 的标签（回跳锚只给首个引用）
+  seen: Set<string>; // 已出过 id="fnref-N" 的标签（回跳锚只给首个引用）
 }
 let FN: FnReg | null = null;
 const FN_DEF_RE = /^ {0,3}\[\^([^\]\s]{1,64})\]:[ \t]*(.*)$/;
@@ -1060,7 +1235,15 @@ function fnPrescan(lines: string[], from: number): FnReg {
         let p = j;
         while (p < lines.length && /^\s*$/.test(lines[p])) p++;
         const kp = p < lines.length ? nextKind(lines[p], st) : "blank";
-        if (p >= lines.length || kp === "fo" || kp === "fc" || kp === "fi" || !FN_CONT_RE.test(lines[p]) || FN_DEF_RE.test(lines[p])) break;
+        if (
+          p >= lines.length ||
+          kp === "fo" ||
+          kp === "fc" ||
+          kp === "fi" ||
+          !FN_CONT_RE.test(lines[p]) ||
+          FN_DEF_RE.test(lines[p])
+        )
+          break;
         for (; j < p; j++) body.push("");
         continue;
       }
@@ -1089,31 +1272,48 @@ function fnPrescan(lines: string[], from: number): FnReg {
 }
 
 export type LineKind =
-  | "blank" | "fo" | "fc" | "fi" // 空行 / 开栏 / 闭栏 / 栏内
-  | "head" | "setext" | "hr" | "list" | "quote" | "code" | "para" | "other";
+  | "blank"
+  | "fo"
+  | "fc"
+  | "fi" // 空行 / 开栏 / 闭栏 / 栏内
+  | "head"
+  | "setext"
+  | "hr"
+  | "list"
+  | "quote"
+  | "code"
+  | "para"
+  | "other";
 
 export interface KindState {
   fence: Fence | null; // 当前开启的围栏（fo→置位，fc→清空）
-  prev: LineKind;      // 上一非空行种类（≥4 列三分流与代码运行续行用）
-  adjPar: boolean;     // 紧邻上一行是段落正文——Setext 必须贴段落，空行即复位
+  prev: LineKind; // 上一非空行种类（≥4 列三分流与代码运行续行用）
+  adjPar: boolean; // 紧邻上一行是段落正文——Setext 必须贴段落，空行即复位
 }
-export function newKindState(): KindState { return { fence: null, prev: "blank", adjPar: false }; }
+export function newKindState(): KindState {
+  return { fence: null, prev: "blank", adjPar: false };
+}
 
 /** 推进一行、返回其种类——Rust line_kinds() 循环体的逐条镜像（分支顺序即语义）。
  *  行文本必须已剥 \r（Rust src.lines() 天然不含）。 */
 export function nextKind(raw: string, st: KindState): LineKind {
   let k: LineKind;
   if (st.fence) {
-    if (fenceClose(raw, st.fence)) { st.fence = null; k = "fc"; }
-    else k = "fi";
+    if (fenceClose(raw, st.fence)) {
+      st.fence = null;
+      k = "fc";
+    } else k = "fi";
   } else {
     const t = raw.trim();
     if (!t) k = "blank";
-    else if (st.prev === "code" && indentCol(raw) >= 4) k = "code"; // 缩进代码运行中：``` 只是内容
+    else if (st.prev === "code" && indentCol(raw) >= 4)
+      k = "code"; // 缩进代码运行中：``` 只是内容
     else {
       const fo = fenceOpen(raw);
-      if (fo) { st.fence = fo; k = "fo"; }
-      else if (indentCol(raw) >= 4) {
+      if (fo) {
+        st.fence = fo;
+        k = "fo";
+      } else if (indentCol(raw) >= 4) {
         // ≥4 列三分流（↔ Rust）：紧邻段落→懒延续（规范：缩进代码不能打断段落）；
         // 上承列表→项内容（4 列 ATX/深缩进宽松口径，已批准偏差）；其余→缩进代码。
         // 2026-11-23 规范修正：判据由 prev=="para" 改为 adjPar——空行结束段落，
@@ -1145,7 +1345,12 @@ export function lineKinds(src: string): LineKind[] {
 }
 
 /** Rust headings() 的整体镜像（大纲/锚点权威坐标）：ATX + Setext（line 记段落首行）。 */
-export interface HeadInfo { sec: number; level: number; text: string; line: number }
+export interface HeadInfo {
+  sec: number;
+  level: number;
+  text: string;
+  line: number;
+}
 export function headingsOfSrc(src: string): HeadInfo[] {
   const lines = splitSrcLines(src);
   const kinds = lineKinds(src);
@@ -1153,10 +1358,18 @@ export function headingsOfSrc(src: string): HeadInfo[] {
   let paraRun = -1; // 连续 Para 行的首行（Blank/Head 等一律复位，↔ Rust headings 的 para_run）
   lines.forEach((raw, i) => {
     const k = kinds[i];
-    if (k === "para") { if (paraRun < 0) paraRun = i; return; }
+    if (k === "para") {
+      if (paraRun < 0) paraRun = i;
+      return;
+    }
     if (k === "setext") {
       const start = paraRun >= 0 ? paraRun : Math.max(0, i - 1);
-      out.push({ sec: out.length + 1, level: raw.trim()[0] === "=" ? 1 : 2, text: lines.slice(start, i).join(" ").trim(), line: start });
+      out.push({
+        sec: out.length + 1,
+        level: raw.trim()[0] === "=" ? 1 : 2,
+        text: lines.slice(start, i).join(" ").trim(),
+        line: start,
+      });
       paraRun = -1;
       return;
     }
@@ -1278,7 +1491,14 @@ function taskMarksIn(code: string): string {
   for (const ln of code.split("\n")) {
     if (nextKind(ln, st) !== "list") continue;
     const j = afterListMarkerIdx(ln);
-    if (j >= 0 && j + 2 < ln.length && ln[j] === "[" && ln[j + 2] === "]" && (ln[j + 1] === " " || ln[j + 1] === "x" || ln[j + 1] === "X")) n++;
+    if (
+      j >= 0 &&
+      j + 2 < ln.length &&
+      ln[j] === "[" &&
+      ln[j + 2] === "]" &&
+      (ln[j + 1] === " " || ln[j + 1] === "x" || ln[j + 1] === "X")
+    )
+      n++;
   }
   return n ? '<span class="f-marks">' + '<span data-task="1" hidden></span>'.repeat(n) + "</span>" : "";
 }
@@ -1340,7 +1560,7 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
   let i = 0;
   let secN = 0;
   const ks = newKindState(); // 行种类状态机：分支路由唯一权威（↔ Rust line_kinds）
-  let runStart = -1;         // 连续 Para 行起点（Setext 空缓冲重建文本用，↔ Rust headings 的 para_run）
+  let runStart = -1; // 连续 Para 行起点（Setext 空缓冲重建文本用，↔ Rust headings 的 para_run）
   /** 喂一行进状态机并同步 runStart——**每条原始行必须且只能经这里喂一次**（分支内消费的
    *  多行块要在消费处补喂），否则围栏配对/段落邻接判据与 Rust 脱钩。 */
   const feed = (ln: string, idx: number): LineKind => {
@@ -1351,26 +1571,40 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
   /* 列表栈（2026-11-21 GFM P0 重构）：每个列表容器持有自己的 segs 与当前开项——
    * 子列表出栈时拼成完整字符串插回**父 <li> 的闭标签之前**（此前顶级 push，子 <ul> 成了
    * 父 <li> 的兄弟节点，HTML 非法：语义/可访问性/CSS 选择器/导出全受影响）。 */
-  interface LiRef { arr: string[]; tagIdx: number; closeIdx: number }
-  interface LEntry { type: "ul" | "ol";
+  interface LiRef {
+    arr: string[];
+    tagIdx: number;
+    closeIdx: number;
+  }
+  interface LEntry {
+    type: "ul" | "ol";
     /** cmark 列模型（第六批 S3）：容器首标记列 / 最近一项内容列（续行、嵌套、闭合基准） */
-    markerCol: number; contentCol: number;
-    start: number; startNum: number; segs: string[]; openLi: LiRef | null;
+    markerCol: number;
+    contentCol: number;
+    start: number;
+    startNum: number;
+    segs: string[];
+    openLi: LiRef | null;
     /** 层级序号链（需求 2026-11-22）：seq=最近一项序号（-1=未出项）；curDisp=该项显示串；
      *  prefix=本容器建栈时最近的有序祖先显示串（""=顶层观感，保留原生标记） */
-    seq: number; curDisp: string; prefix: string;
+    seq: number;
+    curDisp: string;
+    prefix: string;
     /** loose 判定（CC 5.4，第三档 audit 5.2-d）：列表内部出现过空行 → 出栈时给纯文本项包 <p> */
-    loose: boolean; pendingBlank: boolean;
+    loose: boolean;
+    pendingBlank: boolean;
     /** 延续判据（第三档 audit 5.4-c/f）：无序=项目符号字符、有序=分隔符（. 或 )）；变化即开新列表 */
-    marker: string }
+    marker: string;
+  }
   const listStack: LEntry[] = [];
   const curLi = (): LiRef | null => (listStack.length ? listStack[listStack.length - 1].openLi : null);
   let para: string[] = [];
-  let paraStart = 0, paraEnd = 0;   // 显式记账：flushPara 输出时机总在消费之后，届时 i 已越前（二轮评审 2.6.2）
-  let paraToLi = false;             // 本段是列表项的后续内容（延续/空行后正文），去向是 <li> 内部还是顶级
-  let paraLazy = false;             // 紧项懒延续：并入首段而非另起 <p>（第六批 S8）
-  let blank = false;                // 空行挂起标记：loose list 不在空行处急着关列表，看下一行再定（需求方 2026-11-17 缺陷）
-  let lastListLine = -1;            // 列表当前产出的最后真实内容行（收容器时的 data-line-end 与 start 边界都取它）
+  let paraStart = 0,
+    paraEnd = 0; // 显式记账：flushPara 输出时机总在消费之后，届时 i 已越前（二轮评审 2.6.2）
+  let paraToLi = false; // 本段是列表项的后续内容（延续/空行后正文），去向是 <li> 内部还是顶级
+  let paraLazy = false; // 紧项懒延续：并入首段而非另起 <p>（第六批 S8）
+  let blank = false; // 空行挂起标记：loose list 不在空行处急着关列表，看下一行再定（需求方 2026-11-17 缺陷）
+  let lastListLine = -1; // 列表当前产出的最后真实内容行（收容器时的 data-line-end 与 start 边界都取它）
   let lastContentEntry: LEntry | null = null; // 最后一块内容落到的容器（loose 归属判定，#319）
 
   /** 块锚属性串：起止绝对行号（闭区间） */
@@ -1400,11 +1634,17 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
     const bodyParts: string[] = [];
     for (let p = 0; p < l.segs.length; p++) {
       const s = l.segs[p];
-      if (!s.startsWith("<li")) { bodyParts.push(s); continue; }
+      if (!s.startsWith("<li")) {
+        bodyParts.push(s);
+        continue;
+      }
       const inner = p + 1 < l.segs.length ? l.segs[p + 1] : "";
       let q = p + 2; // 块件从 inner 之后开始（此前把 inner 又当块件重复输出了一遍）
       const blocks: string[] = [];
-      while (q < l.segs.length && l.segs[q] !== "</li>") { blocks.push(l.segs[q]); q++; }
+      while (q < l.segs.length && l.segs[q] !== "</li>") {
+        blocks.push(l.segs[q]);
+        q++;
+      }
       let li = s + inner;
       for (const b of blocks) li += (inner !== "" && !inner.startsWith("<") && b === blocks[0] ? "\n" : "") + b;
       if (blocks.length > 0) li += "\n";
@@ -1413,13 +1653,19 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
     }
     const container =
       `<${l.type}${l.type === "ol" ? ` start="${l.startNum}"` : ""}${LA(l.start, e)}>` +
-      bodyParts.join("") + (l.type === "ul" ? "</ul>" : "</ol>");
+      bodyParts.join("") +
+      (l.type === "ul" ? "</ul>" : "</ol>");
     const par = listStack[listStack.length - 1];
-    if (par && par.openLi) { par.openLi.arr.splice(par.openLi.closeIdx, 0, container); par.openLi.closeIdx++; } // 子容器之后的块件排其后
+    if (par?.openLi) {
+      par.openLi.arr.splice(par.openLi.closeIdx, 0, container);
+      par.openLi.closeIdx++;
+    } // 子容器之后的块件排其后
     else if (par) par.segs.push(container);
     else out.push(container);
   };
-  const closeLists = (end: number) => { while (listStack.length) popList(end); };
+  const closeLists = (end: number) => {
+    while (listStack.length) popList(end);
+  };
   /** 非列表内容出现处收表：空行挂起过则以最后内容行为界，否则以当前行前一行；顺带清挂起 */
   const closeListsHere = () => {
     if (listStack.length) closeLists(blank ? lastListLine : i - 1);
@@ -1455,7 +1701,11 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
         li.arr[li.tagIdx] = li.arr[li.tagIdx].replace(/data-line-end="\d+"/, `data-line-end="${baseLine + paraEnd}"`);
         if (paraEnd > lastListLine) lastListLine = paraEnd;
       } else {
-        out.push((imgOnly ? `<p class="imgrow"${LA(paraStart, paraEnd)}>` : `<p${LA(paraStart, paraEnd)}>`) + renderInline(joined, defs) + "</p>");
+        out.push(
+          (imgOnly ? `<p class="imgrow"${LA(paraStart, paraEnd)}>` : `<p${LA(paraStart, paraEnd)}>`) +
+            renderInline(joined, defs) +
+            "</p>",
+        );
       }
       para = [];
       paraToLi = false;
@@ -1477,7 +1727,10 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       secN++;
       html = `<h${lv} id="sec-${secN}" data-sec="${secN}" data-sec-text="${escapeHtml(text)}"${LA(sLine, eLine)}>${inline(text)}</h${lv}>`;
     }
-    if (inItem) { emitBlock(html, sLine, eLine); return; }
+    if (inItem) {
+      emitBlock(html, sLine, eLine);
+      return;
+    }
     closeListsHere();
     out.push(html);
   };
@@ -1532,12 +1785,14 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
           ? `<div class="fmr"><span class="fmk">${escapeHtml(kv[1].trim())}</span><span class="fmv">${escapeHtml((kv[2] ?? "").trim())}</span></div>`
           : `<div class="fmp">${escapeHtml(l)}</div>`;
       });
-      out.push(`<div class="frontmatter"${LA(0, fmEnd)}><div class="fmh"${langAttr()}>${escapeHtml(RO.frontmatter)}</div>${rows.join("")}</div>`);
+      out.push(
+        `<div class="frontmatter"${LA(0, fmEnd)}><div class="fmh"${langAttr()}>${escapeHtml(RO.frontmatter)}</div>${rows.join("")}</div>`,
+      );
       i = fmEnd + 1;
       continue;
     }
     const kind = feed(line, i); // 行种类=路由权威；分支顺序与 Rust line_kinds 一致
-    if (docTop && FN && FN.starts.has(i)) {
+    if (docTop && FN?.starts.has(i)) {
       // 脚注定义块：不内联渲染；行照常喂状态机（Rust 视角它们是段落/项内容行），
       // 块内真任务的隐藏 data-task 占位打在定义位置（与 $$ 块同方案，勾选坐标系不漂）
       const info = FN.starts.get(i)!;
@@ -1553,7 +1808,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       // 围栏（第二档配对）：``` 与 ~~~ 都认，闭栏=同字符且长度 ≥ 开栏；未闭合吃到 EOF（旧策略保留）
       flushPara();
       const inItemF = itemBlock(line);
-      if (!inItemF) closeListsHere(); else blank = false;
+      if (!inItemF) closeListsHere();
+      else blank = false;
       const f0 = i;
       const lang = fenceInfo(line) || "text";
       const fInd = indentWidth(line); // CC 4.5（第五批）：内容行按开栏缩进 dedent（#131-133）
@@ -1604,7 +1860,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
     if (MATH_FENCE_RE.test(line)) {
       // $$…$$ 成块（易错点 #1/#2：行首行尾只含 $$ 才算界行；`a = $$x` 这类内嵌写法不进块态机）
       flushPara();
-      if (!itemBlock(line)) closeListsHere(); else blank = false;
+      if (!itemBlock(line)) closeListsHere();
+      else blank = false;
       const d0 = i;
       i++;
       const buf: string[] = [];
@@ -1617,18 +1874,26 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       const dEnd = i < lines.length ? i : lines.length - 1; // 闭界行（未闭合到 EOF）
       // 未闭合的 $$ 吃到 EOF（与 ``` 未闭合同策略）；空块 → data-code="" 由 mathjax.ts 走退化分支
       emitBlock(mathBlockHtml("tex", buf.join("\n"), nested, LA(d0, dEnd)), d0, dEnd);
-      if (i < lines.length) { feed(lines[i], i); i++; } // 闭界行也喂状态机（Rust 视角它是段落行）
+      if (i < lines.length) {
+        feed(lines[i], i);
+        i++;
+      } // 闭界行也喂状态机（Rust 视角它是段落行）
       continue;
     }
     if (/^\s*$/.test(line)) {
-      flushPara();      // 项内延续正文到此为止（并进 <li>）
-      blank = true;     // 不关列表：下一行若仍是列表项 → 同一 <ol> 继续（loose list）；若否 → 各分支经 closeListsHere 以内容行收口
+      flushPara(); // 项内延续正文到此为止（并进 <li>）
+      blank = true; // 不关列表：下一行若仍是列表项 → 同一 <ol> 继续（loose list）；若否 → 各分支经 closeListsHere 以内容行收口
       // 注意：cmark 不按「连续两个空行」关列表（#262/#306 实证）——空行数只影响 loose，边界由列匹配裁决
       i++;
       continue;
     }
-    if (kind === "para" && listStack.length > 0 && curLi() != null && para.length === 0 &&
-        indentCol(line) >= listStack[listStack.length - 1].contentCol + 4) {
+    if (
+      kind === "para" &&
+      listStack.length > 0 &&
+      curLi() != null &&
+      para.length === 0 &&
+      indentCol(line) >= listStack[listStack.length - 1].contentCol + 4
+    ) {
       // S4（第六批）：比项内容列再深 ≥4 列、且非标记/ATX（kind 已排除）、无在积段落 → 项内缩进代码
       //（#254/264/270/286-290 族）。行仍逐行 feed 状态机——kind 是懒 Para，不占标题/任务序号，坐标不动。
       const cc = listStack[listStack.length - 1].contentCol;
@@ -1639,8 +1904,15 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
         let p = i;
         while (p < lines.length && /^\s*$/.test(lines[p])) p++;
         const raw2 = p < lines.length ? lines[p] : undefined;
-        if (raw2 === undefined || indentCol(raw2) < cc + 4 || raw2.trimStart()[0] === "#" ||
-            afterListMarkerIdx(raw2) >= 0 || fenceOpen(raw2) !== null || /^<[!?/A-Za-z]/.test(raw2.trimStart())) break;
+        if (
+          raw2 === undefined ||
+          indentCol(raw2) < cc + 4 ||
+          raw2.trimStart()[0] === "#" ||
+          afterListMarkerIdx(raw2) >= 0 ||
+          fenceOpen(raw2) !== null ||
+          /^<[!?/A-Za-z]/.test(raw2.trimStart())
+        )
+          break;
         for (; i < p; i++) buf.push("");
         buf.push(stripIndentCols(lines[i], cc));
         feed(lines[i], i);
@@ -1680,7 +1952,10 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       const declMode = !cmtMode && /^ {0,3}<[!?]/.test(line);
       const t1 = !cmtMode && !declMode ? /^ {0,3}<(script|pre|style|textarea|svg)(?![\w-])/i.exec(line) : null;
       let done = cmtMode ? line.includes("-->") : declMode ? line.includes(">") : false;
-      if (t1) { const endTag = new RegExp("</" + t1[1] + ">", "i"); done = endTag.test(line); }
+      if (t1) {
+        const endTag = new RegExp("</" + t1[1] + ">", "i");
+        done = endTag.test(line);
+      }
       const buf: string[] = [line]; // 本行已在循环顶 feed 过，不再重复
       i++;
       const blankEnd = !cmtMode && !declMode && !t1; // 只有类型 6/7 以空行收块
@@ -1707,8 +1982,13 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       // 后续块/正文按普通 Markdown 解析，最后由孤立闭标签块收口——三段拼接后由浏览器完成嵌套。
       if (!cmtMode && !declMode && !t1) {
         const om = /^ {0,3}<([A-Za-z][A-Za-z0-9-]*)([^<>]*)>/.exec(line);
-        if (om && isAllowedTag(om[1]) && !VOID_TAGS.test(om[1]) && !/\/\s*$/.test(om[2])
-          && !new RegExp("</" + om[1] + "[\\s>]", "i").test(code)) {
+        if (
+          om &&
+          isAllowedTag(om[1]) &&
+          !VOID_TAGS.test(om[1]) &&
+          !/\/\s*$/.test(om[2]) &&
+          !new RegExp("</" + om[1] + "[\\s>]", "i").test(code)
+        ) {
           let frag = sanitizeBlockTokens(code);
           const fm = /<[A-Za-z][A-Za-z0-9-]*(?=[\s>])/.exec(frag);
           if (fm) frag = frag.slice(0, fm.index + fm[0].length) + LA(hb0, i - 1) + frag.slice(fm.index + fm[0].length);
@@ -1716,7 +1996,10 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
           continue;
         }
         const cm = /^ {0,3}<\/([A-Za-z][A-Za-z0-9-]*)[^<>]*>[ \t]*$/.exec(code);
-        if (cm && isAllowedTag(cm[1])) { out.push(`</${cm[1].toLowerCase()}>`); continue; }
+        if (cm && isAllowedTag(cm[1])) {
+          out.push(`</${cm[1].toLowerCase()}>`);
+          continue;
+        }
       }
       let rendered: string;
       if (declMode && /^ {0,3}<[!?][^<>]*>/.test(code)) {
@@ -1788,7 +2071,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       flushPara();
       // 第三档 audit 5.2-h：缩进到项内容列（≥2）的表格属于当前 <li>，与项内标题同路
       const inItemTbl = listStack.length > 0 && curLi() != null && indentCol(line) >= 2;
-      if (inItemTbl) blank = false; else closeListsHere();
+      if (inItemTbl) blank = false;
+      else closeListsHere();
       const t0 = i;
       const header = tHdr;
       // GFM 对齐（需求方 2026-11-21：|:---:| 居中要生效）：分隔行 `:---`=左、`---:`=右、`:---:`=中。
@@ -1833,7 +2117,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
     if (kind === "quote") {
       // 引用块（第二档起按行种类触发：≥4 列的 "> x" 在 Rust 是缩进代码/懒延续，不再是引用）
       flushPara();
-      if (!itemBlock(line)) closeListsHere(); else blank = false;
+      if (!itemBlock(line)) closeListsHere();
+      else blank = false;
       const q0 = i;
       const buf: string[] = [lines[i].replace(/^\s*>\s?/, "")]; // 顶行已 feed，循环从下一行起
       i++;
@@ -1854,7 +2139,12 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       }
       // 引用行逐行 1:1：整块范围 [q0, i-1]；Callout 正文从第二行起（首行是 [!TYPE] 标记行）
       const co = parseCallout(buf, defs, true, LA(q0, i - 1), baseLine + q0 + 1);
-      emitBlock(co ?? `<blockquote${LA(q0, i - 1)}>` + renderBlocks(buf.join("\n"), defs, true, baseLine + q0) + "</blockquote>", q0, i - 1);
+      emitBlock(
+        co ??
+          `<blockquote${LA(q0, i - 1)}>` + renderBlocks(buf.join("\n"), defs, true, baseLine + q0) + "</blockquote>",
+        q0,
+        i - 1,
+      );
       continue;
     }
     // 空列表项（第三档 audit 5.2-b）：标记后内容可缺省，`-` 独占一行 = 空项
@@ -1865,8 +2155,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       // 延续判据（第三档 audit 5.4-c/f）：无序=项目符号字符，有序=分隔符（. 或 )）；
       // 同类型但符号/分隔符变化 → 收容器开新表（CC 5.4 例 246/248）
       const markChar = type === "ul" ? li[2] : li[2].slice(-1);
-      const markerCol = indentWidth(li[1]);                       // S3：列模型——标记起始列
-      const mEnd = markerCol + li[2].length;                      // 标记本体右边界（标记全 ASCII，字符数=列宽；indentWidth 只数空白，误用致内容列少算）
+      const markerCol = indentWidth(li[1]); // S3：列模型——标记起始列
+      const mEnd = markerCol + li[2].length; // 标记本体右边界（标记全 ASCII，字符数=列宽；indentWidth 只数空白，误用致内容列少算）
       const afterMarker = line.slice(li[1].length + li[2].length);
       const spAfter = /^[ \t]*/.exec(afterMarker)![0];
       const hasContent = afterMarker.length > spAfter.length;
@@ -1885,7 +2175,7 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
         text = tm[2];
       }
       const afterBlank = blank; // 本项前是否隔着空行（loose 判据，audit 5.2-d）
-      blank = false;   // 空行后的列表项：同一列表继续（loose list 正是此前编号恒 1 的成因）
+      blank = false; // 空行后的列表项：同一列表继续（loose list 正是此前编号恒 1 的成因）
       // cmark 列匹配（第六批 S3）：先关「首标记列比本行更靠右」的深层容器；再按列位分派——
       //  m ≥ 内容列 → 子容器嵌套；m ∈ [容器列, 容器列+4) → 同容器兄弟项；
       //  m ∈ [容器列+4, 内容列) → 越界低列：CC 判为**当前项懒延续文本**（#312 尾项形态）；
@@ -1894,10 +2184,14 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       let cont: LEntry | undefined = listStack[listStack.length - 1];
       let asLazyText = false;
       if (cont) {
-        if (markerCol >= cont.contentCol) cont = undefined;                 // 更深 → push 子容器
-        else if (markerCol >= cont.markerCol + 4) asLazyText = true;        // 越界且未及内容列
-        else if (cont.type !== type || cont.marker !== markChar) { popList(lastListLine); cont = undefined; }
-        else cont.contentCol = contentCol;                                  // 兄弟项：内容列随本项刷新
+        if (markerCol >= cont.contentCol)
+          cont = undefined; // 更深 → push 子容器
+        else if (markerCol >= cont.markerCol + 4)
+          asLazyText = true; // 越界且未及内容列
+        else if (cont.type !== type || cont.marker !== markChar) {
+          popList(lastListLine);
+          cont = undefined;
+        } else cont.contentCol = contentCol; // 兄弟项：内容列随本项刷新
       }
       // <li> 三段式输出（开标签/正文/闭标签）：落在**当前列表自己的 segs**里，
       // loose 延续正文与子容器都插到闭标签前；行锚尾随正文扩到末行
@@ -1929,9 +2223,26 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
         let prefix = "";
         for (let z = listStack.length - 1; z >= 0; z--) {
           const p = listStack[z];
-          if (p.type === "ol" && p.curDisp !== "") { prefix = p.curDisp; break; }
+          if (p.type === "ol" && p.curDisp !== "") {
+            prefix = p.curDisp;
+            break;
+          }
         }
-        listStack.push({ type, markerCol, contentCol, start: i, startNum, segs: [], openLi: null, loose: false, pendingBlank: false, marker: markChar, seq: -1, curDisp: "", prefix });
+        listStack.push({
+          type,
+          markerCol,
+          contentCol,
+          start: i,
+          startNum,
+          segs: [],
+          openLi: null,
+          loose: false,
+          pendingBlank: false,
+          marker: markChar,
+          seq: -1,
+          curDisp: "",
+          prefix,
+        });
       }
       // 空行分开的兄弟项 → 当前容器整表转 loose（CC 5.4：一项 loose 全表 loose）。
       // 归属判定（#319）：空行只染「空行前最后一块内容所在的容器」——空行若发生在嵌套子表
@@ -1956,11 +2267,15 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
         const hh = headingMatch(text);
         if (hh && /^#{1,6}(\s|$)/.test(text)) {
           pushLi(LA(i, i), `<h${hh.level}${LA(i, i)}>${inline(hh.text)}</h${hh.level}>`);
-          lastListLine = i; i++; continue;
+          lastListLine = i;
+          i++;
+          continue;
         }
         if (isHrLine(text.trim())) {
           pushLi(LA(i, i), `<hr${LA(i, i)}>`);
-          lastListLine = i; i++; continue;
+          lastListLine = i;
+          i++;
+          continue;
         }
         // S6：标记后紧跟另一标记（`- - foo`/`1. - 2. foo`，#298/299）→ 同行嵌套列表逐层剥
         const nm = /^([-*+]|\d+[.)])(?:[ \t]+([\s\S]*))?$/.exec(text);
@@ -1970,8 +2285,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
           for (;;) {
             const g = /^([-*+]|\d+[.)])(?:[ \t]+([\s\S]*))?$/.exec(rem);
             if (!g) break;
-            const t = /[-*+]/.test(g[1]) ? "ul" as const : "ol" as const;
-            chain.push({ t, n: t === "ol" ? (parseInt(g[1], 10) || 1) : 1 });
+            const t = /[-*+]/.test(g[1]) ? ("ul" as const) : ("ol" as const);
+            chain.push({ t, n: t === "ol" ? parseInt(g[1], 10) || 1 : 1 });
             rem = g[2] ?? "";
           }
           if (chain.length > 0) {
@@ -1981,13 +2296,16 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
               inner = `<${t}${t === "ol" && n !== 1 ? ` start="${n}"` : ""}${LA(i, i)}><li${LA(i, i)}>${inner}</li></${t}>`;
             }
             pushLi(LA(i, i), inner);
-            lastListLine = i; i++; continue;
+            lastListLine = i;
+            i++;
+            continue;
           }
         }
       }
       if (task !== null) {
         const cbx = (clickable: boolean, t: boolean) =>
-          `<span class="cbx${t ? " done" : ""}"` + langAttr() +
+          `<span class="cbx${t ? " done" : ""}"` +
+          langAttr() +
           (clickable
             ? ` role="checkbox" tabindex="0" aria-checked="${t}" title="${escapeHtml(RO.taskToggle)}"`
             : ` aria-hidden="true" title="${escapeHtml(RO.taskNestedDisabled)}"`) +
@@ -1995,9 +2313,15 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
         if (nested) {
           // 引用块/提示块内的任务：只显示不可勾选（Rust toggle_task 不认引用前缀行，
           // 若给出可点击复选框会按错误序号改写别的行——静默损坏源文件，CON-01）
-          pushLi(` class="${task ? "done" : "task"}"${LA(i, i)}`, cbx(false, task) + `<span class="tline">${inline(text)}</span>`);
+          pushLi(
+            ` class="${task ? "done" : "task"}"${LA(i, i)}`,
+            cbx(false, task) + `<span class="tline">${inline(text)}</span>`,
+          );
         } else {
-          pushLi(` class="${task ? "done" : "task"}"${LA(i, i)} data-task="1"`, cbx(true, task) + `<span class="tline">${inline(text)}</span>`);
+          pushLi(
+            ` class="${task ? "done" : "task"}"${LA(i, i)} data-task="1"`,
+            cbx(true, task) + `<span class="tline">${inline(text)}</span>`,
+          );
         }
       } else {
         pushLi(LA(i, i), inline(text));
@@ -2010,7 +2334,7 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
   }
   flushPara();
   if (listStack.length) closeLists(blank ? lastListLine : Math.max(lastListLine, lines.length - 1));
-  if (docTop && FN && FN.num.size) {
+  if (docTop && FN?.num.size) {
     // 脚注汇总节（GitHub 样式）：只列被引用的定义、按首次引用编号；体内嵌渲染不占 data-sec，
     // 任务不可勾选——可勾选序号的坐标系占位已打在正文里定义块的位置（与 $$ 隐藏占位同方案）。
     const f = FN;
@@ -2051,7 +2375,7 @@ export function mdToHtml(src: string, opts?: Partial<RenderOptions>): string {
     const body = renderBlocks(normalizeInput(src.split(ESCAPED).join("")), new Map());
     return body === "" ? "" : body + "\n";
   } finally {
-    RO = prev;   // 嵌套/外部调用交错也不串文案
+    RO = prev; // 嵌套/外部调用交错也不串文案
   }
 }
 

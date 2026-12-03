@@ -1,9 +1,10 @@
 /* 阅读标注书签重定位（方案 2026-11-30 §5.3）：行号 1 起；定位顺序
  * 原行命中（含跨行选区）→ 全文唯一 quote → 上文+quote+下文 → 失效；
  * 2026-12-01 需求方定夺：不按标题/章节兜底，直接取选择文本和所在行号。 */
-import test from "node:test";
+
 import assert from "node:assert/strict";
-import { bmkNorm, newRangeBookmark, resolveBookmarks, type BlockView } from "../../src/lib/bookmarks.ts";
+import test from "node:test";
+import { type BlockView, bmkNorm, newRangeBookmark, resolveBookmarks } from "../../src/lib/bookmarks.ts";
 import type { BookmarkFile } from "../../src/lib/types.ts";
 
 const blocks: BlockView[] = [

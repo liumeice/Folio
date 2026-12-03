@@ -1,24 +1,30 @@
 /* 跨组件共享的动作（标题栏菜单、快捷键、按钮都调这里） */
-import { api } from "./api";
+
 import type { ImageRef } from "./api";
+import { api } from "./api";
+import { leafNameOf, validateDirName, validateFileName } from "./filename";
+import { detectContentLang } from "./i18n/detect.ts";
+import { formatNumber } from "./i18n/format.ts";
+import { locale, type MessageKey, t, tp } from "./i18n/index.ts";
+import { pdfExportName } from "./pdfname";
 import type { Store } from "./store";
 import type { DocMeta, FormatOptions, FormatResult } from "./types";
 import * as ui from "./ui";
-import { pdfExportName } from "./pdfname";
-import { leafNameOf, validateDirName, validateFileName } from "./filename";
-import { t, tp, locale, type MessageKey } from "./i18n/index.ts";
-import { formatNumber } from "./i18n/format.ts";
-import { detectContentLang } from "./i18n/detect.ts";
 
 /** 选择统一入口：2026-11-17 起恢复 Windows 原生系统对话框（tauri-plugin-dialog），
  *  替代 2026-11-16 的应用内 PickDialog；文件模式多选，目录模式单选目录。
  *  浏览器回退层仍走遗留 input（浏览器自身行为，mock 也没有磁盘树）。 */
 export async function pickPaths(mode: "files" | "dir"): Promise<string[] | null> {
   if (mode === "files") {
-    if (api.isTauriRuntime()) { const ps = await api.pickFiles(); return ps.length ? ps : null; }
-    const p = await api.pickFile(); return p ? [p] : null;
+    if (api.isTauriRuntime()) {
+      const ps = await api.pickFiles();
+      return ps.length ? ps : null;
+    }
+    const p = await api.pickFile();
+    return p ? [p] : null;
   }
-  const d = await api.pickFolder(); return d ? [d] : null;
+  const d = await api.pickFolder();
+  return d ? [d] : null;
 }
 
 /** 文件→新建文档：创建内存草稿（应用数据目录 drafts/，不进库不进树），打开并直接进编辑。
@@ -38,15 +44,22 @@ export async function newDoc(s: Store) {
 
 export async function pickAndOpen(s: Store) {
   const ps = await pickPaths("files");
-  if (!ps || !ps.length) return;
+  if (!ps?.length) return;
   let list = ps;
   let clipped = false;
-  if (ps.length > 100) { list = ps.slice(0, 100); clipped = true; }   // FR-1.2 批量上限
+  if (ps.length > 100) {
+    list = ps.slice(0, 100);
+    clipped = true;
+  } // FR-1.2 批量上限
   // 反序逐个走「打开」漏斗：其余登记 + 进历史，最后打开的第一个即当前展示
   for (const p of [...list].reverse()) {
-    try { await s.openPath(p); } catch (e) { s.toast(t("act.openFailed") + String(e)); }
+    try {
+      await s.openPath(p);
+    } catch (e) {
+      s.toast(t("act.openFailed") + String(e));
+    }
   }
-  s.setSide("outline");   // 2026-11-16：打开文件后自动切到大纲面板（与打开文件夹→文档库对称）
+  s.setSide("outline"); // 2026-11-16：打开文件后自动切到大纲面板（与打开文件夹→文档库对称）
   if (clipped) s.toast(t("app.toast.manyFiles", { count: formatNumber(100) }));
   if (list.length > 1) s.toast(tp("act.openedDocs", list.length, { count: formatNumber(list.length) }));
 }
@@ -57,13 +70,13 @@ export async function pickAndOpen(s: Store) {
  *  - 阅读态：先按当前内存正文格式化，确有变化才进入编辑态展示结果（无变化不打扰模式）；
  *  - 只改内存、绝不写盘（手动保存纪律）；大纲/统计按格式化后文本立即换新。 */
 const FORMAT_OPTIONS: FormatOptions = {
-  eol: "preserve",          // 保持原文件 CRLF/LF
-  maxBlankLines: 1,         // 连续空行压到 1 条
-  normalizeHeadings: true,  // ##标题 → ## 标题
-  normalizeLists: true,     // -item / 1.item / - [x]done 补空格
-  normalizeQuotes: true,    // >quote → > quote
-  normalizeFences: true,    // 围栏语言小写 + 未闭合补闭合
-  trimTableCells: true,     // 表格单元格首尾空白
+  eol: "preserve", // 保持原文件 CRLF/LF
+  maxBlankLines: 1, // 连续空行压到 1 条
+  normalizeHeadings: true, // ##标题 → ## 标题
+  normalizeLists: true, // -item / 1.item / - [x]done 补空格
+  normalizeQuotes: true, // >quote → > quote
+  normalizeFences: true, // 围栏语言小写 + 未闭合补闭合
+  trimTableCells: true, // 表格单元格首尾空白
   ensureFinalNewline: true, // 文末恰好一个换行
 };
 
@@ -89,13 +102,17 @@ let formatBusy = false;
 function warnText(code: string): string {
   const k = `format.warn.${code}` as MessageKey;
   const m = t(k);
-  if (m === k && import.meta.env?.DEV && typeof console !== "undefined") console.warn("[format] unknown warning code:", code);
+  if (m === k && import.meta.env?.DEV && typeof console !== "undefined")
+    console.warn("[format] unknown warning code:", code);
   return m === k ? code : m;
 }
 const warnJoin = (ws: string[]): string => ws.map(warnText).join(t("format.warnSep"));
 
 export async function formatDocument(s: Store) {
-  if (formatBusy) { s.toast(t("format.busy")); return; }
+  if (formatBusy) {
+    s.toast(t("format.busy"));
+    return;
+  }
   formatBusy = true;
   try {
     await runFormat(s);
@@ -106,12 +123,18 @@ export async function formatDocument(s: Store) {
 
 async function runFormat(s: Store) {
   const cur = s.current();
-  if (!cur) { s.toast(t("format.noDoc")); return; }
+  if (!cur) {
+    s.toast(t("format.noDoc"));
+    return;
+  }
   const docId = cur.meta.id;
   const inEdit = s.mode() === "edit";
   // v1.1：会话期（编辑或预览）都从编辑器读草稿，格式化不吃磁盘旧文
-  const bridge = (inEdit || s.editorSessionAlive()) ? ui.getEditorBridge() : null;
-  if (inEdit && !bridge) { s.toast(t("format.editorNotReady")); return; }
+  const bridge = inEdit || s.editorSessionAlive() ? ui.getEditorBridge() : null;
+  if (inEdit && !bridge) {
+    s.toast(t("format.editorNotReady"));
+    return;
+  }
   const src = bridge ? bridge.docText() : cur.src;
 
   let r: FormatResult;
@@ -121,7 +144,7 @@ async function runFormat(s: Store) {
     s.toast(t("format.failed") + ui.fmtErr(e));
     return;
   }
-  if (s.current()?.meta.id !== docId) return;   // 格式化期间已切换文档：结果作废
+  if (s.current()?.meta.id !== docId) return; // 格式化期间已切换文档：结果作废
   if (!r.changed) {
     // 完善性检查 §7.2：警告可能多条（围栏补闭合、$$ 未闭合等），合并展示而不是只显示第一条
     s.toast(r.warnings.length ? warnJoin(r.warnings) : t("format.alreadyClean"), r.warnings.length ? 3200 : undefined);
@@ -130,10 +153,19 @@ async function runFormat(s: Store) {
 
   if (inEdit) {
     // 格式化期间用户可能继续输入或退出编辑：两者都放弃本次结果，绝不覆盖现场
-    if (s.mode() !== "edit") { s.toast(t("format.leftEdit")); return; }
+    if (s.mode() !== "edit") {
+      s.toast(t("format.leftEdit"));
+      return;
+    }
     const b = ui.getEditorBridge();
-    if (!b) { s.toast(t("format.editorNotReady")); return; }
-    if (b.docText() !== src) { s.toast(t("format.changedDuring")); return; }
+    if (!b) {
+      s.toast(t("format.editorNotReady"));
+      return;
+    }
+    if (b.docText() !== src) {
+      s.toast(t("format.changedDuring"));
+      return;
+    }
     b.replaceAll(r.text);
   } else {
     // 阅读态：确有变化才进编辑态——结果可见，且 Ctrl+Z 能整体撤销
@@ -158,10 +190,19 @@ async function runFormat(s: Store) {
  *  结果以一次事务替换选区，Ctrl+Z 一步撤销。格式化期间的并发守卫与整篇一致。 */
 export async function formatSelectionOrDocument(s: Store) {
   const b = ui.getEditorBridge();
-  if (!b) { s.toast(t("format.editorNotReady")); return; }
+  if (!b) {
+    s.toast(t("format.editorNotReady"));
+    return;
+  }
   const sel = b.getSelection();
-  if (!sel) { await formatDocument(s); return; }
-  if (formatBusy) { s.toast(t("format.busy")); return; }
+  if (!sel) {
+    await formatDocument(s);
+    return;
+  }
+  if (formatBusy) {
+    s.toast(t("format.busy"));
+    return;
+  }
   formatBusy = true;
   try {
     await runFormatSelection(s, sel);
@@ -172,10 +213,16 @@ export async function formatSelectionOrDocument(s: Store) {
 
 async function runFormatSelection(s: Store, sel: { from: number; to: number; text: string }) {
   const cur = s.current();
-  if (!cur) { s.toast(t("format.noDoc")); return; }
+  if (!cur) {
+    s.toast(t("format.noDoc"));
+    return;
+  }
   const docId = cur.meta.id;
   const b0 = ui.getEditorBridge();
-  if (!b0) { s.toast(t("format.editorNotReady")); return; }
+  if (!b0) {
+    s.toast(t("format.editorNotReady"));
+    return;
+  }
   const full = b0.docText();
   let r: FormatResult;
   try {
@@ -184,10 +231,16 @@ async function runFormatSelection(s: Store, sel: { from: number; to: number; tex
     s.toast(t("format.failed") + ui.fmtErr(e));
     return;
   }
-  if (s.current()?.meta.id !== docId) return;            // 切换文档：结果作废
-  if (s.mode() !== "edit") { s.toast(t("format.leftEdit")); return; }
+  if (s.current()?.meta.id !== docId) return; // 切换文档：结果作废
+  if (s.mode() !== "edit") {
+    s.toast(t("format.leftEdit"));
+    return;
+  }
   const b = ui.getEditorBridge();
-  if (!b || b.docText() !== full) { s.toast(t("format.changedDuring")); return; }
+  if (!b || b.docText() !== full) {
+    s.toast(t("format.changedDuring"));
+    return;
+  }
   if (!r.changed) {
     s.toast(r.warnings.length ? warnJoin(r.warnings) : t("format.alreadyClean"), r.warnings.length ? 3200 : undefined);
     return;
@@ -206,16 +259,22 @@ const sameDir = (a: string, b: string) =>
  *  取消/✕/点遮罩/Esc 都零副作用（旧库继续开着）。文案白话口径见 UI 规范 v1.1 §8.6。 */
 export async function pickFolderAndScan(s: Store) {
   const ps = await pickPaths("dir");
-  if (!ps || !ps.length) return;
+  if (!ps?.length) return;
   let dir = ps[0].replace(/[\\/]+$/, "") || ps[0];
-  if (/^[A-Za-z]:$/.test(dir)) dir += "\\";   // 裸盘符必须带分隔符："D:" 是驱动器相对路径的毒源（v5 迁移的教训）
+  if (/^[A-Za-z]:$/.test(dir)) dir += "\\"; // 裸盘符必须带分隔符："D:" 是驱动器相对路径的毒源（v5 迁移的教训）
   const cur = s.roots()[0] ?? null;
   let n = 0;
-  try { n = await api.mdCount(dir); } catch { /* 计数失败不拦确认 */ }
+  try {
+    n = await api.mdCount(dir);
+  } catch {
+    /* 计数失败不拦确认 */
+  }
   if (cur && !sameDir(cur, dir)) {
     const cn = s.docs().filter((d) => d.inLibrary && !d.builtin).length;
     const ok = await ui.ask({
-      icon: "i-folder-open", title: t("act.switchFolder.title"), sub: t("act.switchFolder.sub"),
+      icon: "i-folder-open",
+      title: t("act.switchFolder.title"),
+      sub: t("act.switchFolder.sub"),
       rows: [
         [t("act.switchFolder.rowCur"), t("act.switchFolder.curValue", { name: cur, count: formatNumber(cn) })],
         [t("act.switchFolder.rowTarget"), t("act.switchFolder.targetValue", { name: dir, count: formatNumber(n) })],
@@ -226,50 +285,67 @@ export async function pickFolderAndScan(s: Store) {
     });
     if (!ok) return;
   }
-  ui.setScanBusy(dir);   // 扫描进行中顶部小卡（需求方 2026-11-18 定稿「仅顶部小卡」；扫描走 Rust 后台线程，动画不停）
+  ui.setScanBusy(dir); // 扫描进行中顶部小卡（需求方 2026-11-18 定稿「仅顶部小卡」；扫描走 Rust 后台线程，动画不停）
   try {
     const r = await api.scanFolder(dir);
     s.saveSettings({ libraryRoot: dir });
     await s.refreshDocs();
-    s.setSide("library");   // 2026-11-16：打开/切换文件夹后自动切到文档库面板，让结果立刻可见
+    s.setSide("library"); // 2026-11-16：打开/切换文件夹后自动切到文档库面板，让结果立刻可见
     // PERF-01：截断口径真实化——truncated>0 时明说"还有多少没登记"，不再让 UI 宣称假数字
     const truncNote = r.truncated
       ? t("act.scan.truncated", { indexed: formatNumber(r.total - r.truncated), truncated: formatNumber(r.truncated) })
       : "";
     // 扫描成功通知停留 1s（需求方 2026-11-18）：刚完成大扫描，视线要回到内容上，一句话扫过即可
     if (r.prevRoot) {
-      s.toast(t("act.scan.switched", {
-        name: leaf(r.root), total: formatNumber(r.total),
-        trunc: r.truncated ? t("act.scan.truncFlag") : "",
-        prev: leaf(r.prevRoot), demoted: formatNumber(r.prevDemoted),
-      }), 1000);
+      s.toast(
+        t("act.scan.switched", {
+          name: leaf(r.root),
+          total: formatNumber(r.total),
+          trunc: r.truncated ? t("act.scan.truncFlag") : "",
+          prev: leaf(r.prevRoot),
+          demoted: formatNumber(r.prevDemoted),
+        }),
+        1000,
+      );
     } else if (cur && sameDir(cur, dir)) {
-      s.toast(t("side.library.rescanResult", {
-        name: leaf(dir), inserted: formatNumber(r.inserted), updated: formatNumber(r.updated),
-        unchanged: formatNumber(r.unchanged), removed: formatNumber(r.removed),
-      })
-        + (r.skipped ? t("side.library.rescanSkipped", { count: formatNumber(r.skipped) }) : "") + truncNote, 1000);
+      s.toast(
+        t("side.library.rescanResult", {
+          name: leaf(dir),
+          inserted: formatNumber(r.inserted),
+          updated: formatNumber(r.updated),
+          unchanged: formatNumber(r.unchanged),
+          removed: formatNumber(r.removed),
+        }) +
+          (r.skipped ? t("side.library.rescanSkipped", { count: formatNumber(r.skipped) }) : "") +
+          truncNote,
+        1000,
+      );
     } else {
       s.toast(t("act.scan.opened", { name: leaf(dir), total: formatNumber(r.total), trunc: truncNote }), 1000);
     }
   } catch (e) {
     s.toast(t("act.scan.failed") + ui.fmtErr(e));
   } finally {
-    ui.setScanBusy(null);   // 统计通知（成功口径含篇数/失败原因）此刻接管，小卡退场
+    ui.setScanBusy(null); // 统计通知（成功口径含篇数/失败原因）此刻接管，小卡退场
   }
 }
 
 export async function quitApp(s: Store) {
   // UI-02 全链路：先同步等待阅读位置落盘（此前只在 beforeunload 里 void 异步刷，关窗时未必写完），
   // 再做脏检查。标题栏 ✕ / 菜单退出 / Alt+F4（经 Rust CloseRequested 广播）现在共用这一条路径。
-  try { await s.flushPosition(); } catch { /* 位置写盘失败不拦退出 */ }
-  await s.flushSettings();   // 设置滑杆的防抖写入在退出前必须落地
+  try {
+    await s.flushPosition();
+  } catch {
+    /* 位置写盘失败不拦退出 */
+  }
+  await s.flushSettings(); // 设置滑杆的防抖写入在退出前必须落地
   if (s.dirty()) {
     // 三钮形态（需求方 2026-11-18）：「取消」= 关对话框回主界面；「放弃保存」= 不写盘直接退；
     // 「保存退出」= 先落盘再退。Esc / ✕ / 点遮罩空白恒=取消，零副作用。
     // 保存失败或冲突框里点了取消 ⇒ 不退出（退出不能吃掉内容，§6.8 同根纪律）。
     const r = await ui.ask({
-      icon: "i-info", title: t("act.quit.title"),
+      icon: "i-info",
+      title: t("act.quit.title"),
       note: t("act.quit.note"),
       notePlain: true,
       buttons: [
@@ -277,8 +353,9 @@ export async function quitApp(s: Store) {
         { label: t("act.quit.save"), value: "save", primary: true },
       ],
     });
-    if (r === "save") { if (!(await s.save())) return; }
-    else if (r !== "discard") return;
+    if (r === "save") {
+      if (!(await s.save())) return;
+    } else if (r !== "discard") return;
   }
   if (s.isTauri) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -299,22 +376,27 @@ export async function quitApp(s: Store) {
 export async function openGuide(s: Store) {
   const isGuide = (p: string) => /(^|[\\/])guide\.md$/i.test(p);
   const g = s.docs().find((d) => d.builtin && isGuide(d.path)) ?? s.docs().find((d) => isGuide(d.path));
-  if (g) { await s.openPath(g.path); return; }
+  if (g) {
+    await s.openPath(g.path);
+    return;
+  }
   await s.openSlug("guide");
 }
 
 export function copyDeepLink(s: Store) {
   const cur = s.current();
-  if (!cur) { s.toast(t("side.status.noDoc")); return; }
+  if (!cur) {
+    s.toast(t("side.status.noDoc"));
+    return;
+  }
   // 显示与复制都用可读原文（§10.9 v1.1）：中文 slug/标题不 percent 编码——
   // 消费端 parse_folio 本就 percent-decode（不编码时解码是恒等），粘贴进浏览器由浏览器自动编码。
   const link = "folio://open?doc=" + cur.meta.slug;
   const sec = s.activeSec();
-  const full = sec != null && cur.outline[sec - 1]
-    ? link + "&sec=" + cur.outline[sec - 1].text
-    : link;
-  navigator.clipboard?.writeText(full)
-    .then(() => ui.showCopied(t("side.status.linkCopied"), full))   // 中央浮层 2s 自隐（不再贴状态栏弹 toast）
+  const full = sec != null && cur.outline[sec - 1] ? link + "&sec=" + cur.outline[sec - 1].text : link;
+  navigator.clipboard
+    ?.writeText(full)
+    .then(() => ui.showCopied(t("side.status.linkCopied"), full)) // 中央浮层 2s 自隐（不再贴状态栏弹 toast）
     .catch(() => s.toast(t("act.clipboardUnavailable") + full));
 }
 
@@ -342,7 +424,10 @@ export async function confirmBox(msg: string, title = "Folio"): Promise<boolean>
 
 /** 在系统文件管理器中打开所在目录（FR-10.2） */
 export async function revealInFolder(path: string, s: Store) {
-  if (!api.isTauriRuntime()) { s.toast(t("act.reveal.browserDemo")); return; }
+  if (!api.isTauriRuntime()) {
+    s.toast(t("act.reveal.browserDemo"));
+    return;
+  }
   try {
     const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
     await revealItemInDir(path);
@@ -359,8 +444,11 @@ export async function revealInFolder(path: string, s: Store) {
 export async function renameFile(s: Store, meta: DocMeta, newName: string): Promise<boolean> {
   const name = newName.trim();
   const bad = validateFileName(name);
-  if (bad) { s.toast(t(`filename.error.${bad}` as MessageKey)); return false; }
-  if (name === meta.fileName) return true;   // 完全同名 = 空操作（只改大小写不算）
+  if (bad) {
+    s.toast(t(`filename.error.${bad}` as MessageKey));
+    return false;
+  }
+  if (name === meta.fileName) return true; // 完全同名 = 空操作（只改大小写不算）
   try {
     const next = await api.renameDoc(meta.path, name);
     s.applyRenamed(meta.path, next);
@@ -379,8 +467,11 @@ export async function renameFile(s: Store, meta: DocMeta, newName: string): Prom
 export async function renameFolder(s: Store, oldPath: string, newName: string): Promise<boolean> {
   const name = newName.trim();
   const bad = validateDirName(name);
-  if (bad) { s.toast(t(`filename.error.${bad}` as MessageKey)); return false; }
-  if (name === leafNameOf(oldPath)) return true;   // 完全同名 = 空操作（只改大小写不算）
+  if (bad) {
+    s.toast(t(`filename.error.${bad}` as MessageKey));
+    return false;
+  }
+  if (name === leafNameOf(oldPath)) return true; // 完全同名 = 空操作（只改大小写不算）
   try {
     const next = await api.renameDir(oldPath, name);
     s.applyRenamedFolder(oldPath, next);
@@ -400,29 +491,48 @@ export async function renameFolder(s: Store, oldPath: string, newName: string): 
  * 正文=屏幕所见（含未保存草稿）；取消保存对话框=零副作用。版式在 app.css `@media print`。 */
 export async function exportPdf(s: Store) {
   const cur = s.current();
-  if (!cur) { s.toast(t("act.export.noDoc")); return; }
-  if (ui.exportBusy()) { s.toast(t("act.export.busy")); return; }
+  if (!cur) {
+    s.toast(t("act.export.noDoc"));
+    return;
+  }
+  if (ui.exportBusy()) {
+    s.toast(t("act.export.busy"));
+    return;
+  }
   if (s.mode() === "edit") {
     s.toggleEdit();
     await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   }
-  if (!ui.getArticleHtml()) { s.toast(t("act.export.notDisplayed")); return; }
-  if (ui.articlePendingFigures()) { s.toast(t("act.export.diagramsPending")); return; }
+  if (!ui.getArticleHtml()) {
+    s.toast(t("act.export.notDisplayed"));
+    return;
+  }
+  if (ui.articlePendingFigures()) {
+    s.toast(t("act.export.diagramsPending"));
+    return;
+  }
   ui.clearHits();
   let target: string | null = null;
-  try { target = await api.pickSavePath(pdfExportName(cur.meta.fileName)); }
-  catch (e) { s.toast(t("act.export.failed") + ui.fmtErr(e)); return; }
-  if (!target) return;                                        // 用户取消
-  if (!/\.pdf$/i.test(target)) target += ".pdf";              // 对话框里删了后缀也兜住
+  try {
+    target = await api.pickSavePath(pdfExportName(cur.meta.fileName));
+  } catch (e) {
+    s.toast(t("act.export.failed") + ui.fmtErr(e));
+    return;
+  }
+  if (!target) return; // 用户取消
+  if (!/\.pdf$/i.test(target)) target += ".pdf"; // 对话框里删了后缀也兜住
   ui.setExportBusy(true);
   const prevTitle = document.title;
   try {
-    await ui.waitArticleStable();                             // 长文档初排渐进：截在半途会缺后半正文
-    if (ui.articlePendingFigures()) { s.toast(t("act.export.diagramsPending")); return; }
+    await ui.waitArticleStable(); // 长文档初排渐进：截在半途会缺后半正文
+    if (ui.articlePendingFigures()) {
+      s.toast(t("act.export.diagramsPending"));
+      return;
+    }
     await ui.primeArticleImages();
-    document.title = cur.meta.title;                          // PDF 书签根节点取 <title>——洗净文件名尾巴
-    await api.exportPdf(target, ui.viewBgHex());              // 页边距衬底 = 阅读窗底色（边框随主题）
-    ui.showCopied(t("act.export.pdfDone"), target);            // 中央浮层（铁律：不贴窗口底沿）
+    document.title = cur.meta.title; // PDF 书签根节点取 <title>——洗净文件名尾巴
+    await api.exportPdf(target, ui.viewBgHex()); // 页边距衬底 = 阅读窗底色（边框随主题）
+    ui.showCopied(t("act.export.pdfDone"), target); // 中央浮层（铁律：不贴窗口底沿）
   } catch (e) {
     s.toast(t("act.export.failed") + ui.fmtErr(e));
   } finally {
@@ -456,17 +566,24 @@ ul li::marker{color:#EA580C}hr{border:none;height:1px;background:#CFD7E3;margin:
  * 浏览器回退层没有磁盘目录概念：维持 blob 下载、图片留原链（mock 非产品行为）。 */
 export async function exportHtml(s: Store) {
   const cur = s.current();
-  if (!cur) { s.toast(t("act.export.noDoc")); return; }
+  if (!cur) {
+    s.toast(t("act.export.noDoc"));
+    return;
+  }
   ui.clearHits();
   const body0 = ui.getArticleHtml();
-  if (!body0) { s.toast(t("act.export.notDisplayed")); return; }
+  if (!body0) {
+    s.toast(t("act.export.notDisplayed"));
+    return;
+  }
   // P5（设计 §4.8.1）：导出语言 = 正文判定 ?? 当前 UI 语言；<html> 与 <article> 同一 lang。
   // 品牌尾注走 t("export.html.title")（Folio 导出 / Exported with Folio）。
   const docLang = detectContentLang(cur.src) ?? locale();
   const wrap = (inner: string) =>
     `<!DOCTYPE html><html lang="${docLang}"><head><meta charset="UTF-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1.0"><title>` +
-    cur.meta.title.replace(/</g, "&lt;") + ` · ${t("export.html.title")}</title><style>${EXPORT_CSS}</style></head>` +
+    cur.meta.title.replace(/</g, "&lt;") +
+    ` · ${t("export.html.title")}</title><style>${EXPORT_CSS}</style></head>` +
     `<body><article lang="${docLang}">${inner}</article></body></html>`;
   const name = cur.meta.fileName.replace(/\.(md|markdown|txt)$/i, ".html");
 
@@ -481,42 +598,56 @@ export async function exportHtml(s: Store) {
     return;
   }
 
-  if (ui.exportBusy()) { s.toast(t("act.export.busy")); return; }
+  if (ui.exportBusy()) {
+    s.toast(t("act.export.busy"));
+    return;
+  }
   let target: string | null = null;
-  try { target = await api.pickSavePath(name, "html"); }
-  catch (e) { s.toast(t("act.export.failed") + ui.fmtErr(e)); return; }
-  if (!target) return;                                        // 用户取消
-  if (!/\.html?$/i.test(target)) target += ".html";           // 对话框里删了后缀也兜住
+  try {
+    target = await api.pickSavePath(name, "html");
+  } catch (e) {
+    s.toast(t("act.export.failed") + ui.fmtErr(e));
+    return;
+  }
+  if (!target) return; // 用户取消
+  if (!/\.html?$/i.test(target)) target += ".html"; // 对话框里删了后缀也兜住
   ui.setExportBusy(true);
   try {
-    await ui.waitArticleStable();                             // 长文初排渐进：截在半途会缺后半正文/图表（与 PDF 同判据）
+    await ui.waitArticleStable(); // 长文初排渐进：截在半途会缺后半正文/图表（与 PDF 同判据）
     const holder = document.createElement("div");
     holder.innerHTML = ui.getArticleHtml() || body0;
     const imgs = [...holder.querySelectorAll<HTMLImageElement>("img")];
     const refs: ImageRef[] = [];
     for (const img of imgs) {
-      if (img.classList.contains("img-missing")) continue;    // 屏幕已裂的图不复制死文件
+      if (img.classList.contains("img-missing")) continue; // 屏幕已裂的图不复制死文件
       if (img.dataset.folioLocal) refs.push({ source: img.dataset.folioLocal, kind: "file" });
-      else if (/^https?:/i.test(img.getAttribute("src") || "")) refs.push({ source: img.getAttribute("src")!, kind: "url" });
+      else if (/^https?:/i.test(img.getAttribute("src") || ""))
+        refs.push({ source: img.getAttribute("src")!, kind: "url" });
     }
     const map = await api.exportImages(target, refs);
-    let ok = 0, kept = 0;
+    let ok = 0,
+      kept = 0;
     for (const img of imgs) {
       const src = img.getAttribute("src") || "";
       const local = img.dataset.folioLocal || "";
-      delete img.dataset.folioLocal;                          // 导出文件里不留内部痕迹
+      delete img.dataset.folioLocal; // 导出文件里不留内部痕迹
       if (img.classList.contains("img-missing")) continue;
       const key = local || (/^https?:/i.test(src) ? src : "");
-      if (!key) continue;                                     // data:/blob: 内联图原样随文
+      if (!key) continue; // data:/blob: 内联图原样随文
       const nm = map[key];
-      if (nm) { img.setAttribute("src", "images/" + nm); ok++; }
-      else kept++;                                            // 落盘失败→保留原始 src 兜底
+      if (nm) {
+        img.setAttribute("src", "images/" + nm);
+        ok++;
+      } else kept++; // 落盘失败→保留原始 src 兜底
     }
     await api.writeFile(target, wrap(ui.cleanExportHtml(holder.innerHTML)));
     const tail = refs.length
-      ? t("act.export.images", { ok: formatNumber(ok), kept: kept ? t("act.export.imagesKept", { kept: formatNumber(kept) }) : "" })
+      ? t("act.export.images", {
+          ok: formatNumber(ok),
+          kept: kept ? t("act.export.imagesKept", { kept: formatNumber(kept) }) : "",
+        })
       : "";
-    ui.showCopied(t("act.export.htmlDone") + tail, target);     // 中央浮层（铁律：不贴窗口底沿）
+    ui.showCopied(t("act.export.htmlDone") + tail, target); // 中央浮层（铁律：不贴窗口底沿）
   } catch (e) {
     s.toast(t("act.export.failed") + ui.fmtErr(e));
   } finally {

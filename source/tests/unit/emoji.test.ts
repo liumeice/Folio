@@ -1,8 +1,9 @@
 /* GFM emoji 短代码的纯文本叶子契约：替换、别名、未知保留、大小写边界。 */
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { EMOJI, applyEmojis } from "../../src/lib/emoji.ts";
+import { test } from "node:test";
+import { applyEmojis, EMOJI } from "../../src/lib/emoji.ts";
 
 test("EMOJI 表：键为无冒号短代码，值非空", () => {
   const keys = Object.keys(EMOJI);
@@ -39,7 +40,22 @@ test("applyEmojis：已转义文本中的短代码仍可替换", () => {
 test("短代码命名：平台标准名在场，自造名不回流", () => {
   for (const k of ["mega", "cherries", "fox_face", "panda_face", "jigsaw", "musical_keyboard"])
     assert.ok(EMOJI[k], `缺少平台标准短代码 ${k}`);
-  for (const k of ["megaphone", "cherry", "puzzle", "piano", "subway", "target", "gear2", "chess_king", "prohibited", "bulb2", "rocket2", "wrench2", "keyboard_question", "star_circle"])
+  for (const k of [
+    "megaphone",
+    "cherry",
+    "puzzle",
+    "piano",
+    "subway",
+    "target",
+    "gear2",
+    "chess_king",
+    "prohibited",
+    "bulb2",
+    "rocket2",
+    "wrench2",
+    "keyboard_question",
+    "star_circle",
+  ])
     assert.equal(EMOJI[k], undefined, `自造短代码 ${k} 不应存在`);
 });
 
