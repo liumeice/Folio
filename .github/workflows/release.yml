@@ -3,7 +3,9 @@ name: Release
 on:
   push: { tags: ["v*"] }
 permissions: { contents: write }
-concurrency: { group: release-${{ github.ref }}, cancel-in-progress: false }
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 env:
   CARGO_INCREMENTAL: "0"
   FOLIO_COMMIT: ${{ github.sha }}
