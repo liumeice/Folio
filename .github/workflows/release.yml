@@ -75,6 +75,7 @@ jobs:
           {
             echo "body<<EOF"
             cat "$file"
+            echo
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
