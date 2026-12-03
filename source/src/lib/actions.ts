@@ -10,6 +10,7 @@ import { pdfExportName } from "./pdfname";
 import type { Store } from "./store";
 import type { DocMeta, FormatOptions, FormatResult } from "./types";
 import * as ui from "./ui";
+import { checkForUpdate, classifyUpdateError, UPDATE_LAST_CHECK_KEY } from "./updater";
 
 /** 选择统一入口：2026-11-17 起恢复 Windows 原生系统对话框（tauri-plugin-dialog），
  *  替代 2026-11-16 的应用内 PickDialog；文件模式多选，目录模式单选目录。
@@ -381,6 +382,33 @@ export async function openGuide(s: Store) {
     return;
   }
   await s.openSlug("guide");
+}
+
+/** 「帮助 → 检查更新」：发现新版本弹提醒框；无更新/失败用 toast 反馈。
+ *  已发现版本时直接回到提醒框，不重复联网；下载/安装由 UpdatePrompt 负责。 */
+export async function checkForUpdates(s: Store) {
+  if (ui.updateBusy()) return;
+  if (ui.updateAvailable()) {
+    ui.setUpdatePromptOpen(true);
+    return;
+  }
+  ui.setUpdateBusy(true);
+  try {
+    const version = await checkForUpdate();
+    localStorage.setItem(UPDATE_LAST_CHECK_KEY, String(Date.now()));
+    if (version) {
+      ui.setUpdateAvailable(version);
+      ui.setUpdatePromptOpen(true);
+    } else {
+      ui.setUpdateAvailable(null);
+      s.toast(t("about.update.latest"));
+    }
+  } catch (e) {
+    const kind = classifyUpdateError(e);
+    s.toast(kind === "signature" ? t("about.update.signatureFailed") : t("about.update.failed"));
+  } finally {
+    ui.setUpdateBusy(false);
+  }
 }
 
 export function copyDeepLink(s: Store) {

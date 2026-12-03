@@ -34,6 +34,7 @@ import {
   KeysModal,
   PropsModal,
   ScanBusy,
+  UpdatePrompt,
 } from "./components/Overlays";
 import SearchPalette from "./components/SearchPalette";
 import SettingsPanel from "./components/SettingsPanel";
@@ -529,6 +530,7 @@ export default function App() {
         <SearchPalette />
         <KeysModal />
         <AboutModal />
+        <UpdatePrompt />
         <PropsModal />
         <ImgBox />
         <HitNav />

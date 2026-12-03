@@ -131,32 +131,6 @@ export function AboutModal() {
       window.open(url, "_blank", "noopener");
     }
   }
-  async function openLogDir() {
-    const dir = await api.logDir();
-    if (!dir) {
-      s.toast(t("about.logDir.failed"));
-      return;
-    }
-    await revealInFolder(dir, s);
-  }
-  async function checkUpdates() {
-    if (ui.updateBusy()) return;
-    ui.setUpdateBusy(true);
-    try {
-      const started = await checkAndInstall((phase, detail) => {
-        if (phase === "downloading") s.toast(t("about.update.downloading", { version: detail ?? "" }));
-      });
-      if (!started) {
-        ui.setUpdateAvailable(null);
-        s.toast(t("about.update.latest"));
-      }
-    } catch (e) {
-      const kind = classifyUpdateError(e);
-      s.toast(kind === "signature" ? t("about.update.signatureFailed") : t("about.update.failed"));
-    } finally {
-      ui.setUpdateBusy(false);
-    }
-  }
   const close = () => ui.setAboutOpen(false);
   return (
     <OverlayShell id="about-overlay" mid open={ui.aboutOpen()} onClose={close}>
@@ -229,36 +203,6 @@ export function AboutModal() {
                 <small>{t("about.netdisk.desc")}</small>
               </span>
             </button>
-            <Show when={isTauri}>
-              <button type="button" class="support-card" onClick={() => void openLogDir()}>
-                <span class="support-icon">
-                  <svg class="ico">
-                    <use href="#i-folder-open" />
-                  </svg>
-                </span>
-                <span class="support-text">
-                  <b>{t("about.logDir.title")}</b>
-                  <small>{t("about.logDir.desc")}</small>
-                </span>
-              </button>
-            </Show>
-            <Show when={isTauri}>
-              <button type="button" class="support-card" onClick={() => void checkUpdates()} disabled={ui.updateBusy()}>
-                <span class="support-icon">
-                  <svg class="ico">
-                    <use href="#i-refresh" />
-                  </svg>
-                </span>
-                <span class="support-text">
-                  <b>
-                    {ui.updateAvailable()
-                      ? t("about.update.install", { version: ui.updateAvailable()! })
-                      : t("about.update.check")}
-                  </b>
-                  <small>{ui.updateAvailable() ? t("about.update.installDesc") : t("about.update.checkDesc")}</small>
-                </span>
-              </button>
-            </Show>
           </div>
           <Show when={!isTauri}>
             <div class="about-note">{t("about.browserPreview")}</div>
@@ -280,6 +224,106 @@ export function AboutModal() {
         </footer>
       </section>
     </OverlayShell>
+  );
+}
+
+/* 发现新版本提醒（2026-12-03）：启动静默检查或关于页手动检查命中后弹出。
+ * 「暂不升级」只关闭本次提醒，24h 节流或下次手动检查会再次提醒；
+ * 「马上升级」下载 + 安装 + 重启，进行中禁用两个按钮并保留弹窗。 */
+export function UpdatePrompt() {
+  const s = useStore();
+  const [error, setError] = createSignal<string | null>(null);
+  const [status, setStatus] = createSignal<string | null>(null);
+  const version = () => ui.updateAvailable() ?? "";
+  const later = () => {
+    if (ui.updateBusy()) return;
+    setError(null);
+    setStatus(null);
+    ui.setUpdatePromptOpen(false);
+  };
+  async function upgrade() {
+    if (ui.updateBusy()) return;
+    setError(null);
+    setStatus(null);
+    ui.setUpdateBusy(true);
+    try {
+      const started = await checkAndInstall((phase, detail) => {
+        if (phase === "downloading") setStatus(t("about.update.downloading", { version: detail ?? version() }));
+      });
+      if (!started) {
+        ui.setUpdateAvailable(null);
+        ui.setUpdatePromptOpen(false);
+        s.toast(t("about.update.latest"));
+      }
+    } catch (e) {
+      setStatus(null);
+      const kind = classifyUpdateError(e);
+      setError(kind === "signature" ? t("about.update.signatureFailed") : t("update.prompt.failed"));
+    } finally {
+      ui.setUpdateBusy(false);
+    }
+  }
+  return (
+    <Show when={ui.updatePromptOpen()}>
+      <OverlayShell id="update-overlay" mid open onClose={later}>
+        <section class="modal update-modal" role="dialog" aria-modal="true" aria-labelledby="update-title">
+          <header class="modal-h">
+            <span class="mi2">
+              <svg class="ico ico-18">
+                <use href="#i-download" />
+              </svg>
+            </span>
+            <div style={{ "min-width": "0" }}>
+              <div class="mt" id="update-title">
+                {t("update.prompt.title")}
+              </div>
+              <div class="md2">{t("update.prompt.sub", { current: APP_VERSION, version: version() })}</div>
+            </div>
+            <span class="sp" />
+            <button
+              type="button"
+              class="x"
+              aria-label={t("update.prompt.later")}
+              title={t("update.prompt.later")}
+              disabled={ui.updateBusy()}
+              onClick={later}
+            >
+              <svg class="ico ico-14">
+                <use href="#i-x" />
+              </svg>
+            </button>
+          </header>
+          <div class="modal-b">
+            <p class="update-desc">{t("update.prompt.desc")}</p>
+            <Show when={status()}>
+              <div class="update-status">{status()}</div>
+            </Show>
+            <Show when={error()}>
+              <div class="update-error" role="alert">
+                {error()}
+              </div>
+            </Show>
+            <div class="ask-note">{t("update.prompt.note")}</div>
+          </div>
+          <footer class="modal-f">
+            <span class="sp" />
+            <span class="mfb">
+              <button
+                class="btn"
+                ref={(el) => queueMicrotask(() => el.focus())}
+                disabled={ui.updateBusy()}
+                onClick={later}
+              >
+                {t("update.prompt.later")}
+              </button>
+              <button class="btn primary" disabled={ui.updateBusy()} onClick={() => void upgrade()}>
+                {ui.updateBusy() ? t("update.prompt.upgrading") : t("update.prompt.upgrade")}
+              </button>
+            </span>
+          </footer>
+        </section>
+      </OverlayShell>
+    </Show>
   );
 }
 

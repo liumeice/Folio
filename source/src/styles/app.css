@@ -859,9 +859,25 @@ svg{display:block}
 .modal-h .sp{flex:1}
 .modal-h .x{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--text-3);cursor:pointer}
 .modal-h .x:hover{background:var(--bg-hover);color:var(--text)}
+/* 关闭按钮在提醒类弹窗里用真正的 button，清掉浏览器默认边框/底色 */
+.modal-h button.x{border:0;padding:0;font:inherit;background:transparent}
+.modal-h button.x:hover{background:var(--bg-hover);color:var(--text)}
+.modal-h button.x:disabled{opacity:.4;cursor:default;background:transparent}
 .modal-b{padding:18px;max-height:60vh;overflow:auto}
 .modal-f{display:flex;align-items:center;gap:10px;padding:14px 18px;border-top:1px solid var(--line);background:var(--bg-chrome)}
 .modal-f .sp{flex:1}
+/* 发现新版本提醒：压在关于页等普通弹层之上 */
+#update-overlay{z-index:320}
+.update-modal{width:min(480px,94vw)}
+/* 更新图标直出，不套强调色底板 */
+.update-modal .modal-h .mi2{background:transparent;border-radius:0}
+.update-desc{margin:0;font-size:12.5px;line-height:1.8;color:var(--text-2)}
+/* 「暂不升级」说明不要外框，只保留弱化文字 */
+.update-modal .ask-note{border:0;padding:0;margin-top:10px;background:none;line-height:1.7}
+.update-status{margin-top:10px;font-size:11.5px;color:var(--accent)}
+.update-error{margin-top:10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line));
+  border-radius:var(--r-2);background:color-mix(in srgb,var(--warn) 6%,transparent);
+  font-size:11.5px;line-height:1.7;color:var(--warn)}
 .krow{display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--text-2)}
 
 /* ── 关于对话框标签行（对齐原型 .about-stack；原 .about-tags 无样式定义，属死类）── */

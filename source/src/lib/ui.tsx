@@ -268,8 +268,9 @@ export function registerArticle(el: HTMLElement | null) {
 
 /* ── 导出 PDF（FR-13.2）：在途互斥标记（同时驱动中央浮层）与打印前的正文就绪检查 ── */
 export const [exportBusy, setExportBusy] = createSignal(false);
-/** 自动更新：发现的版本号与手动检查忙碌态（关于页读取） */
+/** 自动更新：发现的版本号、更新提醒弹窗与下载/安装忙碌态（关于页读取） */
 export const [updateAvailable, setUpdateAvailable] = createSignal<string | null>(null);
+export const [updatePromptOpen, setUpdatePromptOpen] = createSignal(false);
 export const [updateBusy, setUpdateBusy] = createSignal(false);
 
 /* ── 打开文件夹扫描进行中浮层（需求方 2026-11-18 样例定稿「仅顶部小卡」）──
@@ -327,6 +328,7 @@ export function waitArticleStable(sampleMs = 350, need = 3, maxMs = 15000): Prom
  * 就绝不能走丢弃未保存内容的路径（此前漏了 settingsOpen 导致「按 Esc 想关设置，内容没了」） */
 export function anyOverlayOpen() {
   return (
+    updatePromptOpen() ||
     searchOpen() ||
     keysOpen() ||
     aboutOpen() ||
@@ -341,6 +343,11 @@ export function anyOverlayOpen() {
 }
 
 export function closeTopOverlay(): boolean {
+  // 更新提醒置于最上层；升级进行中不允许用 Esc 藏掉进度
+  if (updatePromptOpen()) {
+    if (!updateBusy()) setUpdatePromptOpen(false);
+    return true;
+  }
   if (menuOpen()) {
     setMenuOpen(null);
     return true;

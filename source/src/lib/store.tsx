@@ -337,7 +337,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
           localStorage.setItem(UPDATE_LAST_CHECK_KEY, String(Date.now()));
           if (version) {
             ui.setUpdateAvailable(version);
-            toast(t("toast.update.available", { version }));
+            ui.setUpdatePromptOpen(true);
           }
         })
         .catch(() => {

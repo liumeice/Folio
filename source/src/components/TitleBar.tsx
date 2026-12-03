@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import {
+  checkForUpdates,
   copyDeepLink,
   exportHtml,
   exportPdf,
@@ -119,6 +120,12 @@ export default function TitleBar() {
       items: [
         { act: "guide", label: t("app.menu.help.guide"), icon: "i-md" },
         { act: "keys", label: t("app.menu.help.keys"), kbd: "Ctrl /", icon: "i-md" },
+        {
+          act: "check-updates",
+          label: t("app.menu.help.checkUpdates"),
+          icon: "i-refresh",
+          enabled: () => !ui.updateBusy(),
+        },
         { sep: true },
         { act: "about", label: t("app.menu.help.about"), icon: "i-info" },
       ],
@@ -216,6 +223,9 @@ export default function TitleBar() {
         break;
       case "keys":
         ui.setKeysOpen(true);
+        break;
+      case "check-updates":
+        void checkForUpdates(s);
         break;
       case "about":
         ui.setAboutOpen(true);
