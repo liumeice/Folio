@@ -49,6 +49,18 @@ jobs:
           node scripts/check-versions.mjs
           cargo metadata --format-version 1 --locked > /dev/null
 
+      - name: Find existing release
+        # 已有正式 release 时复用其 id；否则 tauri-action 按 tag 新建 draft。
+        id: existing
+        shell: bash
+        working-directory: .
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          id=$(gh release list --limit 100 --json tagName,id \
+            --jq ".[] | select(.tagName == \"${GITHUB_REF_NAME}\") | .id" | head -n1)
+          echo "id=${id}" >> "$GITHUB_OUTPUT"
+          echo "existing release id: ${id:-<none>}"
+
       - name: Read release notes
         id: notes
         shell: bash
@@ -83,6 +95,7 @@ jobs:
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         with:
           projectPath: source
+          releaseId: ${{ steps.existing.outputs.id }}
           tagName: ${{ github.ref_name }}
           releaseName: "Folio ${{ github.ref_name }}"
           releaseDraft: true
