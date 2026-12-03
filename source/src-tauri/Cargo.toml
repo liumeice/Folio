@@ -33,7 +33,7 @@ base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "system-proxy"] }
 tokio = { version = "1", features = ["rt", "fs"] }
 # 外部修改刷新（2026-11-27 方案）：监听活动文档所在目录
-notify = "7"
+notify = "9"
 folio-core.workspace = true
 folio-db.workspace = true
 folio-fs.workspace = true
