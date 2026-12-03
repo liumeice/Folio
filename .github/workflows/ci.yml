@@ -31,7 +31,21 @@ jobs:
       - run: npm run check:i18n
       - run: npm run check:ipc
       - run: npm run check:biome
-      - run: npm test
+      - name: Run tests
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/folio-test.log"
+      - name: Test failure summary
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "### npm test failure"
+            echo '```'
+            tail -200 "$RUNNER_TEMP/folio-test.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: npm run build
       - run: npm run check:bundle
       - run: npm run test:e2e
