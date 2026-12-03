@@ -106,6 +106,14 @@ export function AboutModal() {
       window.open(url, "_blank", "noopener");
     }
   }
+  async function openLogDir() {
+    const dir = await api.logDir();
+    if (!dir) {
+      s.toast(t("about.logDir.failed"));
+      return;
+    }
+    await revealInFolder(dir, s);
+  }
   const close = () => ui.setAboutOpen(false);
   return (
     <OverlayShell id="about-overlay" mid open={ui.aboutOpen()} onClose={close}>
@@ -155,6 +163,15 @@ export function AboutModal() {
                 <small>{t("about.netdisk.desc")}</small>
               </span>
             </button>
+            <Show when={isTauri}>
+              <button type="button" class="support-card" onClick={() => void openLogDir()}>
+                <span class="support-icon"><svg class="ico"><use href="#i-folder-open" /></svg></span>
+                <span class="support-text">
+                  <b>{t("about.logDir.title")}</b>
+                  <small>{t("about.logDir.desc")}</small>
+                </span>
+              </button>
+            </Show>
           </div>
           <Show when={!isTauri}>
             <div class="about-note">{t("about.browserPreview")}</div>

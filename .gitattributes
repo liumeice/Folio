@@ -23,6 +23,8 @@
 *.svg   text eol=lf
 # shell/脚本类必须 LF：CRLF 会让 release.sh / bump-build.cjs 在部分解释器下报错
 *.sh    text eol=lf
+# Windows 批处理必须 CRLF：cmd.exe 对 LF-only 的 goto/label 解析会出问题
+*.cmd   text eol=crlf
 *.cjs   text eol=lf
 
 # 二进制：禁换行转换、禁文本 diff

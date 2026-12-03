@@ -68,9 +68,9 @@ const rules = topLevelRules(css);
 function displayFor(classes: string[]): string | null {
   const set = new Set(classes);
   let best: { weight: number; index: number; value: string } | null = null;
-  rules.forEach((rule, index) => {
+  for (const [index, rule] of rules.entries()) {
     // 复合类选择器：形如 .a.b.c（不含空格、伪类、属性选择器）
-    if (!/^(?:\.[A-Za-z0-9_-]+)+$/.test(rule.selector.trim())) return;
+    if (!/^(?:\.[A-Za-z0-9_-]+)+$/.test(rule.selector.trim())) continue;
     for (const part of rule.selector.split(",")) {
       const sel = part.trim();
       if (!/^(?:\.[A-Za-z0-9_-]+)+$/.test(sel)) continue;
@@ -83,7 +83,7 @@ function displayFor(classes: string[]): string | null {
         best = { weight: names.length, index, value };
       }
     }
-  });
+  }
   return best?.value ?? null;
 }
 

@@ -4,15 +4,14 @@
 pub mod commands;
 pub mod watcher;
 
-use folio_core::{
-    DocFull, DocMeta, Position, RecentDoc, RecentReport, ScanReport, SearchHit, SearchQuery, Settings,
-};
+use folio_core::{DocFull, DocMeta, Position, RecentDoc, RecentReport, ScanReport, SearchHit, SearchQuery, Settings};
 use folio_db::Db;
 use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
 #[cfg(desktop)]
 use tauri::{PhysicalPosition, PhysicalSize};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 pub struct AppState {
     db: Arc<Db>,
@@ -22,6 +21,49 @@ pub struct AppState {
     exporting: std::sync::atomic::AtomicBool,
     /// 外部修改监听：同一时刻只盯当前活动文档，切页签/关文档时替换或清空
     watcher: Mutex<Option<watcher::DocWatcher>>,
+}
+
+/// 崩溃日志目录（setup 里由 app_log_dir 初始化；panic hook 可能早于 setup 触发，
+/// 此时只写 log，不落 crash 文件）。
+static CRASH_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const COMMIT: &str = match option_env!("FOLIO_COMMIT") {
+    Some(c) => c,
+    None => "unknown",
+};
+
+/// 安装 panic hook：日志与 crash 文件只记消息/位置/线程/版本，不记文档正文或完整目录。
+/// MSVC 的符号在 .pdb；用户机没有 pdb 时 backtrace 只有地址/`<unknown>`，
+/// 发布侧把 .pdb 作为 release 附件供离线符号化（方案 D8/C9）。
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".into());
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(|s| s.as_str()))
+            .unwrap_or("<non-string panic>");
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("<unnamed>");
+        let bt = std::backtrace::Backtrace::force_capture();
+        log::error!("panic at {loc} thread={name}: {msg}\n{bt}");
+        if let Some(dir) = CRASH_DIR.get() {
+            let ts =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(
+                dir.join(format!("crash-{ts}.log")),
+                format!(
+                    "version={VERSION} commit={COMMIT}\nos={}\nlocation={loc}\nthread={name}\n{msg}\n\n{bt}",
+                    std::env::consts::OS
+                ),
+            );
+        }
+    }));
 }
 
 fn errstr<E: std::fmt::Display>(e: E) -> String {
@@ -130,22 +172,19 @@ fn parse_folio(url: &str) -> Option<OpenRequest> {
                 }
             }
         }
-    } else if let Some(slug) = head.strip_prefix("doc/") {
-        req.slug = Some(urldecode(slug));
     } else {
-        return None;
+        let slug = head.strip_prefix("doc/")?;
+        req.slug = Some(urldecode(slug));
     }
     (req.slug.is_some() || req.path.is_some()).then_some(req)
 }
 
 fn emit_open_request(app: &AppHandle, raw: &str) {
+    log::info!("open request: {}", if raw.starts_with("folio://") { "deep-link" } else { "file" });
     if let Some(req) = parse_folio(raw) {
         let _ = app.emit("folio-open", req);
     } else if folio_fs::is_supported(std::path::Path::new(raw)) {
-        let _ = app.emit(
-            "folio-open",
-            OpenRequest { slug: None, path: Some(raw.to_string()), sec: None },
-        );
+        let _ = app.emit("folio-open", OpenRequest { slug: None, path: Some(raw.to_string()), sec: None });
     }
 }
 
@@ -157,10 +196,7 @@ fn emit_open_request(app: &AppHandle, raw: &str) {
 /// 避免 VACUUM/FTS optimize 长事务占写锁期间把用户操作憋死（2026-11-19 垃圾桶假死回归）。
 static LAST_DB_USE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 async fn spawn_db<T: Send + 'static>(
@@ -169,10 +205,7 @@ async fn spawn_db<T: Send + 'static>(
 ) -> Result<T, CommandError> {
     LAST_DB_USE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
     let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || f(&db))
-        .await
-        .map_err(join_err)?
-        .map_err(CommandError::from_core)
+    tauri::async_runtime::spawn_blocking(move || f(&db)).await.map_err(join_err)?.map_err(CommandError::from_core)
 }
 
 #[tauri::command]
@@ -193,8 +226,8 @@ pub(crate) fn is_draft_path(app: &AppHandle, raw: &str) -> bool {
 #[tauri::command]
 async fn open_doc(app: AppHandle, path: String, state: State<'_, AppState>) -> Result<DocFull, CommandError> {
     reject_dotdot(&path)?; // SEC-02：词法越权门槛（详见 guarded_path 注释）
-    // v3：打开单个文件不再入库。是否库成员按已登记库根判定；打开历史由 doc_full 统一记。
-    // 草稿例外：未保存的新建文档不写打开历史（另存为走真实路径后正常记录）。
+                           // v3：打开单个文件不再入库。是否库成员按已登记库根判定；打开历史由 doc_full 统一记。
+                           // 草稿例外：未保存的新建文档不写打开历史（另存为走真实路径后正常记录）。
     let record = !is_draft_path(&app, &path);
     spawn_db(&state, move |db| {
         let p = std::path::Path::new(&path);
@@ -210,7 +243,13 @@ async fn open_by_slug(slug: String, state: State<'_, AppState>) -> Result<DocFul
 }
 
 #[tauri::command]
-async fn save_doc(path: String, content: String, force: Option<bool>, encoding: Option<String>, state: State<'_, AppState>) -> Result<DocFull, CommandError> {
+async fn save_doc(
+    path: String,
+    content: String,
+    force: Option<bool>,
+    encoding: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<DocFull, CommandError> {
     reject_dotdot(&path)?; // SEC-02
     let enc = encoding.unwrap_or_default();
     spawn_db(&state, move |db| commands::save(db, &path, &content, force.unwrap_or(false), &enc)).await
@@ -301,10 +340,7 @@ async fn format_markdown(
         // 纯计算，不产错误；仅 JoinError 走下方 internal 映射
         let (word_count, head_count, sec_count) = folio_core::markdown::stats(&r.text);
         // 标题口径与 folio-db 的登记逻辑一致：首个行首 "# " 行（不跳围栏，保持既有行为）
-        let title = r
-            .text
-            .lines()
-            .find_map(|l| l.trim_start().strip_prefix("# ").map(|s| s.trim().to_string()));
+        let title = r.text.lines().find_map(|l| l.trim_start().strip_prefix("# ").map(|s| s.trim().to_string()));
         FormatReply {
             outline: commands::outline_of(&r.text),
             text: r.text,
@@ -374,10 +410,7 @@ const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
 /// 只拒绝词法 `..` 分量（不做 canonicalize——登记键存的是用户可见路径，
 /// 规范化会改写出 `\\?\` 前缀导致同文件两个登记键，这里刻意保守）。
 pub(crate) fn reject_dotdot(raw: &str) -> std::result::Result<(), CommandError> {
-    if std::path::Path::new(raw)
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
+    if std::path::Path::new(raw).components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         // P4a：文案不再走错误串——code 供前端查 `error.invalid_path`，detail 只进日志
         return Err(CommandError {
             code: "invalid_path",
@@ -408,7 +441,7 @@ fn pdf_print_params_json() -> String {
     let mut m = serde_json::Map::new();
     let ins = |mm: f64| mm / 25.4; // 毫米 → 英寸
     m.insert("printBackground".into(), true.into());
-    m.insert("paperWidth".into(), (8.27f64).into());  // A4 8.27in
+    m.insert("paperWidth".into(), (8.27f64).into()); // A4 8.27in
     m.insert("paperHeight".into(), (11.69f64).into()); // A4 11.69in
     m.insert("marginTop".into(), ins(15.0).into());
     m.insert("marginBottom".into(), ins(15.0).into());
@@ -434,7 +467,9 @@ fn pcstr_in(buf: &mut Vec<u16>, s: &str) -> windows_core::PCWSTR {
 #[cfg(windows)]
 fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
     let h = s.strip_prefix('#')?;
-    if h.len() != 6 { return None; }
+    if h.len() != 6 {
+        return None;
+    }
     let r = u8::from_str_radix(&h[0..2], 16).ok()?;
     let g = u8::from_str_radix(&h[2..4], 16).ok()?;
     let b = u8::from_str_radix(&h[4..6], 16).ok()?;
@@ -459,10 +494,13 @@ async fn export_pdf(
     bg_color: Option<String>,
 ) -> Result<(), CommandError> {
     use base64::Engine as _;
+    let started = std::time::Instant::now();
+    log::info!("export_pdf start");
     if state.exporting.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return Err(CommandError::new("pdf_busy", "previous PDF export still in flight"));
     }
-    let win = app.get_webview_window("main")
+    let win = app
+        .get_webview_window("main")
         .ok_or_else(|| CommandError::new("pdf_window_missing", "webview window \"main\" not found"))?;
     let params = pdf_print_params_json();
     let (pr, pg, pb) = bg_color.as_deref().and_then(parse_hex_color).unwrap_or((255, 255, 255));
@@ -471,12 +509,15 @@ async fn export_pdf(
     // completed 回调稍后也在主线程触发，把 CDP 结果 JSON 经 tx 送回。
     let dispatch = win.with_webview(move |wv| {
         use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
-        use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_COLOR, ICoreWebView2Controller2};
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller2, COREWEBVIEW2_COLOR};
         use windows_core::Interface as _;
         let controller = wv.controller();
         let core = match unsafe { controller.CoreWebView2() } {
             Ok(c) => c,
-            Err(e) => { let _ = tx.send(Err(CommandError::new("pdf_print_call", format!("CoreWebView2 unavailable: {e}")))); return; }
+            Err(e) => {
+                let _ = tx.send(Err(CommandError::new("pdf_print_call", format!("CoreWebView2 unavailable: {e}"))));
+                return;
+            }
         };
         // 黑边框真凶（2026-11-17 二分实测坐实）：tauri.conf 的窗口底色 #080D18 被 wry 设为
         // WebView2 DefaultBackgroundColor；Chromium printToPDF(printBackground:true) 把这个
@@ -485,7 +526,13 @@ async fn export_pdf(
         // 屏幕侧零影响（应用自身始终铺满不露衬底）。
         let ctl2 = match controller.cast::<ICoreWebView2Controller2>() {
             Ok(c) => c,
-            Err(e) => { let _ = tx.send(Err(CommandError::new("pdf_print_call", format!("ICoreWebView2Controller2 cast failed: {e}")))); return; }
+            Err(e) => {
+                let _ = tx.send(Err(CommandError::new(
+                    "pdf_print_call",
+                    format!("ICoreWebView2Controller2 cast failed: {e}"),
+                )));
+                return;
+            }
         };
         let mut orig = COREWEBVIEW2_COLOR { A: 255, R: 255, G: 255, B: 255 };
         let _ = unsafe { ctl2.DefaultBackgroundColor(&mut orig) };
@@ -501,7 +548,10 @@ async fn export_pdf(
                 let _ = unsafe { ctl_h.SetDefaultBackgroundColor(orig_h) }; // 打印结束——还原窗口底色
                 let _ = match status {
                     Ok(()) => tx_cb.send(Ok(result_json)),
-                    Err(e) => tx_cb.send(Err(CommandError::new("pdf_print_call", format!("CDP Page.printToPDF status error: {e}")))),
+                    Err(e) => tx_cb.send(Err(CommandError::new(
+                        "pdf_print_call",
+                        format!("CDP Page.printToPDF status error: {e}"),
+                    ))),
                 };
                 Ok(())
             },
@@ -521,34 +571,47 @@ async fn export_pdf(
         return Err(CommandError::new("pdf_connect", "with_webview dispatch failed (main thread unavailable)"));
     }
     // 等回调（阻塞在 spawn_blocking 线程，不占 async 执行器）
-    let recv = tauri::async_runtime::spawn_blocking(move || rx.recv())
-        .await
-        .map_err(join_err)?;
+    let recv = tauri::async_runtime::spawn_blocking(move || rx.recv()).await.map_err(join_err)?;
     state.exporting.store(false, std::sync::atomic::Ordering::SeqCst);
-    let json = recv.map_err(|_| CommandError::new("pdf_timeout", "CDP printToPDF callback channel dropped without result"))??;
+    let json =
+        recv.map_err(|_| CommandError::new("pdf_timeout", "CDP printToPDF callback channel dropped without result"))??;
     // CDP 结果 {"data":"<base64>"}；解析失败/无 data 字段一律当错误
     let val: serde_json::Value = serde_json::from_str(&json)
         .map_err(|e| CommandError::new("pdf_parse", format!("CDP result JSON invalid: {e}")))?;
-    let b64 = val.get("data").and_then(|d| d.as_str())
+    let b64 = val
+        .get("data")
+        .and_then(|d| d.as_str())
         .ok_or_else(|| CommandError::new("pdf_no_data", "CDP result has no \"data\" field"))?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64)
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
         .map_err(|e| CommandError::new("pdf_parse", format!("base64 decode failed: {e}")))?;
     let p = guarded_path(&path)?;
-    tauri::async_runtime::spawn_blocking(move || -> std::result::Result<(), CommandError> {
-        if let Some(dir) = p.parent() { std::fs::create_dir_all(dir).map_err(io_err)?; }
+    let result = tauri::async_runtime::spawn_blocking(move || -> std::result::Result<(), CommandError> {
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir).map_err(io_err)?;
+        }
         std::fs::write(&p, &bytes).map_err(io_err)
     })
     .await
-    .map_err(join_err)?
+    .map_err(join_err)?;
+    match &result {
+        Ok(()) => log::info!("export_pdf done in {:?}", started.elapsed()),
+        Err(e) => log::error!("export_pdf failed code={} detail={}", e.code, e.detail),
+    }
+    result
 }
 
 /// 非 Windows 平台占位（本需求仅 Windows）；保持命令签名一致，运行时报错即可。
 #[cfg(not(windows))]
 #[tauri::command]
-async fn export_pdf(_app: AppHandle, _state: State<'_, AppState>, _path: String, _bg_color: Option<String>) -> Result<(), CommandError> {
+async fn export_pdf(
+    _app: AppHandle,
+    _state: State<'_, AppState>,
+    _path: String,
+    _bg_color: Option<String>,
+) -> Result<(), CommandError> {
     Err(CommandError::new("pdf_unsupported", "PDF export is implemented for Windows only"))
 }
-
 
 /// 导出等通用写出（路径由前端 save 对话框确定，FR-13.1）。
 /// encoding=Some("gbk/gb18030") 时按 GB18030 字节回写（另存为 GBK 文档保码页）；
@@ -556,8 +619,12 @@ async fn export_pdf(_app: AppHandle, _state: State<'_, AppState>, _path: String,
 #[tauri::command]
 async fn write_file(path: String, content: String, encoding: Option<String>) -> Result<(), CommandError> {
     let p = guarded_path(&path)?;
+    let is_html = p.extension().map(|e| e.eq_ignore_ascii_case("html")).unwrap_or(false);
+    if is_html {
+        log::info!("export_html write start");
+    }
     let enc = encoding.unwrap_or_else(|| "utf-8".to_string());
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let r = if enc == "utf-8" {
             folio_fs::write_text(&p, &content)
         } else {
@@ -572,7 +639,31 @@ async fn write_file(path: String, content: String, encoding: Option<String>) -> 
     })
     .await
     .map_err(join_err)?
-    .map_err(CommandError::from_core)
+    .map_err(CommandError::from_core);
+    if is_html {
+        match &result {
+            Ok(()) => log::info!("export_html write done"),
+            Err(e) => log::error!("export_html write failed code={} detail={}", e.code, e.detail),
+        }
+    }
+    result
+}
+
+/// 日志目录（关于/设置页「打开日志目录」用）。
+#[tauri::command]
+fn log_dir(app: AppHandle) -> Result<String, String> {
+    app.path().app_log_dir().map(|p| p.to_string_lossy().into_owned()).map_err(errstr)
+}
+
+/// 首启检测是否存在崩溃日志；只读不删，供 UI 提示用户去日志目录查看。
+#[tauri::command]
+fn take_crash_flag(app: AppHandle) -> bool {
+    let Ok(dir) = app.path().app_log_dir() else {
+        return false;
+    };
+    std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("crash-")))
+        .unwrap_or(false)
 }
 
 /// 导出 HTML 图片随行（FR-13.1，需求方 2026-11-17）：本地按路径复制、远程 Rust 侧下载
@@ -610,11 +701,7 @@ async fn read_file(path: String) -> Result<String, CommandError> {
 
 /// md 文档本地图片解析（FR-2.1）：返回磁盘绝对路径并动态放行 asset 协议
 #[tauri::command]
-async fn resolve_image(
-    app: AppHandle,
-    doc_path: String,
-    url: String,
-) -> Result<Option<String>, CommandError> {
+async fn resolve_image(app: AppHandle, doc_path: String, url: String) -> Result<Option<String>, CommandError> {
     let found = tauri::async_runtime::spawn_blocking(move || commands::resolve_image(&doc_path, &url))
         .await
         .map_err(join_err)?;
@@ -671,11 +758,7 @@ async fn search(query: SearchQuery, state: State<'_, AppState>) -> Result<Vec<Se
 }
 
 #[tauri::command]
-async fn save_position(
-    doc_id: i64,
-    position: Position,
-    state: State<'_, AppState>,
-) -> Result<(), CommandError> {
+async fn save_position(doc_id: i64, position: Position, state: State<'_, AppState>) -> Result<(), CommandError> {
     spawn_db(&state, move |db| commands::save_position(db, doc_id, &position)).await
 }
 
@@ -699,7 +782,9 @@ async fn set_settings(settings: Settings, state: State<'_, AppState>) -> Result<
 /// 返回本轮实际重写落盘的文件数（0 = 无需改动）。
 #[tauri::command]
 async fn sync_builtin_docs(app: AppHandle, state: State<'_, AppState>, locale: String) -> Result<usize, CommandError> {
-    let data_dir = app.path().app_data_dir()
+    let data_dir = app
+        .path()
+        .app_data_dir()
         .map_err(|e| CommandError::new("internal", format!("app_data_dir unavailable: {e}")))?;
     spawn_db(&state, move |db| Ok(commands::sync_builtin_docs(&data_dir, db, &locale))).await
 }
@@ -714,7 +799,13 @@ fn drain_pending(state: State<'_, AppState>) -> Vec<String> {
 #[tauri::command]
 fn path_kind(path: String) -> &'static str {
     let p = std::path::Path::new(&path);
-    if p.is_dir() { "dir" } else if p.is_file() { "file" } else { "missing" }
+    if p.is_dir() {
+        "dir"
+    } else if p.is_file() {
+        "file"
+    } else {
+        "missing"
+    }
 }
 
 // ── 应用内选择对话框的数据源（UI 规范 v1.1 §8.6：2026-11-16 起不再调起系统原生选择窗）──
@@ -749,22 +840,23 @@ async fn list_dir(path: String) -> Result<DirListingJson, CommandError> {
     Ok(DirListingJson {
         parent: l.parent,
         dirs: l.dirs.into_iter().map(|folio_fs::FsEntry(n, p)| FsEntryJson { name: n, path: p }).collect(),
-        files: l.files.into_iter().map(|f| FsFileJson { name: f.name, path: f.path, mtime: f.mtime, supported: f.supported }).collect(),
+        files: l
+            .files
+            .into_iter()
+            .map(|f| FsFileJson { name: f.name, path: f.path, mtime: f.mtime, supported: f.supported })
+            .collect(),
     })
 }
 
 /// 确认框「里面有 M 篇」的递归计数（只统计，不登记；上限 5 万防呆）
 #[tauri::command]
 async fn md_count(path: String) -> Result<usize, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || folio_fs::count_md(&path, 50_000))
-        .await
-        .map_err(join_err)
+    tauri::async_runtime::spawn_blocking(move || folio_fs::count_md(&path, 50_000)).await.map_err(join_err)
 }
 
-/// （new_doc 命令已删除，2026-11-16 审查整改 STD-01：前端零调用——新建走 new_doc_draft 草稿线。
-///  folio_fs::new_doc 仍被 new_doc_draft 复用。）
+// （new_doc 命令已删除，2026-11-16 审查整改 STD-01：前端零调用——新建走 new_doc_draft 草稿线。
+//  folio_fs::new_doc 仍被 new_doc_draft 复用。）
 
-/// 新建文档草稿：落在应用数据目录 drafts/（不进库不进树），首次保存后由 delete_scratch 清理
 /// 设置页「清空本地数据库」确认框所需信息：数据库文件完整路径与占用大小。
 /// 大小取 folio.db + folio.db-wal + folio.db-shm 之和（WAL 未 checkpoint 时数据在 -wal 里）。
 #[derive(Serialize)]
@@ -777,7 +869,9 @@ struct DbInfo {
 
 #[tauri::command]
 async fn db_info(app: AppHandle, state: State<'_, AppState>) -> Result<DbInfo, CommandError> {
-    let dir = app.path().app_data_dir()
+    let dir = app
+        .path()
+        .app_data_dir()
         .map_err(|e| CommandError::new("internal", format!("app_data_dir unavailable: {e}")))?;
     let path = dir.join("folio.db");
     let mut size = 0u64;
@@ -788,11 +882,9 @@ async fn db_info(app: AppHandle, state: State<'_, AppState>) -> Result<DbInfo, C
         }
     }
     let db = state.db.clone();
-    let docs = tauri::async_runtime::spawn_blocking(move || {
-        db.doc_count().map_err(CommandError::from_core)
-    })
-    .await
-    .map_err(join_err)??;
+    let docs = tauri::async_runtime::spawn_blocking(move || db.doc_count().map_err(CommandError::from_core))
+        .await
+        .map_err(join_err)??;
     Ok(DbInfo { path: path.display().to_string(), size, docs })
 }
 
@@ -805,11 +897,14 @@ async fn reset_database(state: State<'_, AppState>) -> Result<usize, CommandErro
         .map_err(join_err)?
 }
 
+/// 新建文档草稿：落在应用数据目录 drafts/（不进库不进树），首次保存后由 delete_scratch 清理
 #[tauri::command]
 async fn new_doc_draft(app: AppHandle, base: Option<String>) -> Result<String, CommandError> {
     // base 由前端按当前 UI 语言传入（多语言设计 §4.6.7）；缺省回退英文 Untitled
     let base = base.unwrap_or_else(|| "Untitled".into());
-    let dir = app.path().app_data_dir()
+    let dir = app
+        .path()
+        .app_data_dir()
         .map_err(|e| CommandError::new("internal", format!("app_data_dir unavailable: {e}")))?
         .join("drafts");
     let dir = dir.to_string_lossy().into_owned();
@@ -832,7 +927,9 @@ fn within_dir(root: &std::path::Path, p: &std::path::Path) -> bool {
 /// CON-04 修复：连带回收该路径的登记行（历史/进度/FTS），"最近打开"不再留指向死文件的条目。
 #[tauri::command]
 async fn delete_scratch(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<(), CommandError> {
-    let root = app.path().app_data_dir()
+    let root = app
+        .path()
+        .app_data_dir()
         .map_err(|e| CommandError::new("internal", format!("app_data_dir unavailable: {e}")))?
         .join("drafts");
     let db = state.db.clone();
@@ -873,9 +970,18 @@ async fn delete_scratch(app: AppHandle, state: State<'_, AppState>, path: String
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_hook();
     let initial: Vec<String> = std::env::args().skip(1).collect();
 
+    let log_plugin = tauri_plugin_log::Builder::new()
+        .level(if cfg!(debug_assertions) { log::LevelFilter::Debug } else { log::LevelFilter::Info })
+        .max_file_size(10_000_000)
+        .rotation_strategy(RotationStrategy::KeepSome(7))
+        .targets([Target::new(TargetKind::Stdout), Target::new(TargetKind::LogDir { file_name: Some("folio".into()) })])
+        .build();
+
     let mut builder = tauri::Builder::default()
+        .plugin(log_plugin)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // deep-link 插件必须在 setup 之前注册：setup 里 app.deep_link() 取其托管状态，
@@ -885,8 +991,13 @@ pub fn run() {
             // 启动即钳制几何，早于窗口首次可见的绘制帧，用户看不到跳变
             #[cfg(desktop)]
             clamp_window_to_work_area(app);
+            if let Ok(dir) = app.path().app_log_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = CRASH_DIR.set(dir);
+            }
             let data_dir = app.path().app_data_dir().map_err(errstr)?;
             let db = Arc::new(Db::open(&data_dir.join("folio.db")).map_err(errstr)?);
+            log::info!("db opened: folio.db");
             // 草稿遗留清扫（2026-11-16 需求定夺的收尾）：旧会话把未保存的「未命名文档」记进过
             // 最近打开——新开的草稿已不写历史（open_doc record=false），这里把历史行连带登记一并回收。
             {
@@ -911,7 +1022,8 @@ pub fn run() {
             // 再调 sync_builtin_docs 校正（幂等，且先于恢复打开文档，见 store.tsx 启动路径）。
             {
                 let lang = db.settings().map(|s| s.language).unwrap_or_else(|_| "auto".into());
-                commands::sync_builtin_docs(&data_dir, &db, &commands::resolve_builtin_locale(&lang));
+                let synced = commands::sync_builtin_docs(&data_dir, &db, &commands::resolve_builtin_locale(&lang));
+                log::info!("sync_builtin_docs: {synced}");
             }
             // P1-6：后台维护一轮库：FTS 段合并 → 膨胀 VACUUM（条件触发）→ WAL 收拢。
             // 2026-11-19 回归修复：旧实现固定启动 3s 后开工，大库上 optimize/VACUUM 会
@@ -973,10 +1085,7 @@ pub fn run() {
             {
                 use std::os::windows::process::CommandExt;
                 let ico = ["icons/folio-md-icon.ico", "folio-md-icon.ico"].iter().find_map(|rel| {
-                    app.path()
-                        .resolve(*rel, tauri::path::BaseDirectory::Resource)
-                        .ok()
-                        .filter(|p| p.exists())
+                    app.path().resolve(*rel, tauri::path::BaseDirectory::Resource).ok().filter(|p| p.exists())
                 });
                 if let Some(p) = ico {
                     let data = format!("{},0", p.display());
@@ -1060,6 +1169,8 @@ pub fn run() {
             md_count,
             new_doc_draft,
             db_info,
+            log_dir,
+            take_crash_flag,
             reset_database,
             delete_scratch,
             set_pinned,
@@ -1112,7 +1223,7 @@ mod tests {
     fn within_dir_requires_strict_containment() {
         use std::path::Path;
         let root = Path::new("C:\\app\\drafts");
-        assert!(within_dir(root, &Path::new("C:\\app\\drafts\\a.md")));
+        assert!(within_dir(root, Path::new("C:\\app\\drafts\\a.md")));
         assert!(!within_dir(root, Path::new("C:\\app\\drafts2\\a.md")), "同级前缀目录不算在内");
         assert!(!within_dir(root, root), "目录自身不许被当作草稿文件删除");
     }

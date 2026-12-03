@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bmkNorm, newRangeBookmark, resolveBookmarks, type BlockView } from "../../src/lib/bookmarks.ts";
-import type { BookmarkFile } from "../../src/types.ts";
+import type { BookmarkFile } from "../../src/lib/types.ts";
 
 const blocks: BlockView[] = [
   { line: 1, text: "第一章 总览" },

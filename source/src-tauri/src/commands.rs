@@ -1,6 +1,8 @@
 //! 命令层纯逻辑（无 tauri 依赖，可单测的形态；IO 全部 spawn_blocking 进这里）。
 use folio_core::markdown;
-use folio_core::{BookmarkFile, DocFull, DocMeta, OutlineItem, Position, Result, ScanReport, SearchHit, SearchQuery, SearchScope};
+use folio_core::{
+    BookmarkFile, DocFull, DocMeta, OutlineItem, Position, Result, ScanReport, SearchHit, SearchQuery, SearchScope,
+};
 use folio_db::{Db, DocUpsert};
 use folio_fs as fs;
 use folio_search::{plan, Plan};
@@ -146,10 +148,7 @@ fn cached_sections(meta: &folio_core::DocMeta) -> Option<Arc<Vec<folio_search::S
 
 /// unix 秒。与 documents.mtime / positions.updated_at / recents.opened_at 同一单位口径。
 pub fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// 所有「打开」的唯一漏斗（open_doc / open_by_slug / 深链 / 拖拽 / 历史后退都走这里）：
@@ -225,12 +224,10 @@ pub fn save(db: &Arc<Db>, path: &str, content: &str, force: bool, encoding: &str
     }
     fs::write_md_enc(&p, content, enc)?;
     invalidate_search_cache(Some(path)); // 正文已变：该篇的搜索分节缓存立刻作废
-    // v3：保存不许改变库成员身份。旧代码硬写 true，会把「仅最近打开」的文件悄悄塞进库。
-    // 有登记行 → 沿用其归属；新文件（理论上不会走到）→ 按库根判定。
-    let in_library = db
-        .doc_by_path(path)
-        .map(|m| m.in_library)
-        .unwrap_or_else(|_| db.library_membership(&p).unwrap_or(false));
+                                         // v3：保存不许改变库成员身份。旧代码硬写 true，会把「仅最近打开」的文件悄悄塞进库。
+                                         // 有登记行 → 沿用其归属；新文件（理论上不会走到）→ 按库根判定。
+    let in_library =
+        db.doc_by_path(path).map(|m| m.in_library).unwrap_or_else(|_| db.library_membership(&p).unwrap_or(false));
     let meta = db.upsert_document(&p, content, in_library)?;
     let outline = outline_of(content);
     let src = content.to_string();
@@ -266,9 +263,7 @@ pub fn validate_file_name(name: &str) -> Result<String> {
     if t.is_empty() {
         return Err(folio_core::CoreError::Invalid("EMPTY".into()));
     }
-    if t.chars()
-        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20)
-    {
+    if t.chars().any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20) {
         return Err(folio_core::CoreError::Invalid("ILLEGAL_CHARS".into()));
     }
     if t.ends_with('.') || t.ends_with(' ') {
@@ -291,11 +286,8 @@ pub fn rename(db: &Arc<Db>, old_path: &str, new_name: &str) -> Result<DocMeta> {
     let name = validate_file_name(new_name)?;
     let meta = db.doc_by_path(old_path)?;
     let old = PathBuf::from(&meta.path);
-    let parent = old
-        .parent()
-        .ok_or_else(|| folio_core::CoreError::Invalid("NO_DIR".into()))?
-        .to_string_lossy()
-        .to_string();
+    let parent =
+        old.parent().ok_or_else(|| folio_core::CoreError::Invalid("NO_DIR".into()))?.to_string_lossy().to_string();
     let new = PathBuf::from(parent).join(&name);
     let new_str = new.to_string_lossy().to_string();
     if new_str == meta.path {
@@ -304,10 +296,8 @@ pub fn rename(db: &Arc<Db>, old_path: &str, new_name: &str) -> Result<DocMeta> {
     // Windows 文件系统不区分大小写：只改大小写 =「同一个文件」，重名检查必须放行（case_only），
     // 但 fs::rename 与库行仍要更新成新大小写形态。
     let case_only = new_str.to_lowercase() == meta.path.to_lowercase();
-    if !case_only {
-        if new.exists() || db.doc_by_path(&new_str).is_ok() {
-            return Err(folio_core::CoreError::Invalid("EXISTS".into()));
-        }
+    if !case_only && (new.exists() || db.doc_by_path(&new_str).is_ok()) {
+        return Err(folio_core::CoreError::Invalid("EXISTS".into()));
     }
     std::fs::rename(&old, &new)?;
     match db.rename_doc(meta.id, &new) {
@@ -331,9 +321,7 @@ pub fn validate_dir_name(name: &str) -> Result<String> {
     if t.is_empty() {
         return Err(folio_core::CoreError::Invalid("EMPTY".into()));
     }
-    if t.chars()
-        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20)
-    {
+    if t.chars().any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20) {
         return Err(folio_core::CoreError::Invalid("ILLEGAL_CHARS".into()));
     }
     if t.ends_with('.') || t.ends_with(' ') {
@@ -451,8 +439,16 @@ pub fn scan(db: &Arc<Db>, root: &str) -> Result<ScanReport> {
     let removed = db.apply_scan(&rootp, &writes, &mark_in_library, &scanned)?;
     invalidate_search_cache(None); // 扫描可能更新/删除了正文：短查询片段缓存整体作废
     Ok(ScanReport {
-        root: root.to_string(), total: found.len() + overflow, inserted, updated, removed, skipped, unchanged,
-        prev_root, prev_demoted, truncated: overflow,
+        root: root.to_string(),
+        total: found.len() + overflow,
+        inserted,
+        updated,
+        removed,
+        skipped,
+        unchanged,
+        prev_root,
+        prev_demoted,
+        truncated: overflow,
     })
 }
 
@@ -496,7 +492,12 @@ pub fn search(db: &Arc<Db>, q: &SearchQuery) -> Result<Vec<SearchHit>> {
                 // 分节缓存命中 → 不再读盘/重新分节；miss 时现读（单点真相仍是磁盘，戳由 metadata 校验）
                 if let Some(secs) = cached_sections(&meta) {
                     hits.extend(folio_search::hits_for_sections(
-                        meta.id, &meta.path, &meta.title, &secs, &q.text, room,
+                        meta.id,
+                        &meta.path,
+                        &meta.title,
+                        &secs,
+                        &q.text,
+                        room,
                     ));
                 } else {
                     let Ok(src) = fs::read_md(Path::new(&meta.path)) else { continue };
@@ -532,10 +533,7 @@ fn normalize_join(base: &Path, rel: &str) -> PathBuf {
 const IMG_EXTS: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "ico"];
 
 fn is_img_ext(p: &Path) -> bool {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| IMG_EXTS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
+    p.extension().and_then(|e| e.to_str()).map(|e| IMG_EXTS.contains(&e.to_ascii_lowercase().as_str())).unwrap_or(false)
 }
 
 /// 本地图片资源解析（FR-2.1 补全）：md 里的相对/根绝对路径相对"文档位置"解析。
@@ -545,9 +543,7 @@ fn is_img_ext(p: &Path) -> bool {
 /// 网络协议与 data: 交由前端直连，返回 None。
 pub fn resolve_image(doc_path: &str, url: &str) -> Option<String> {
     let u = url.trim();
-    if u.is_empty() || u.contains("://") || u.starts_with("//")
-        || u.starts_with("data:") || u.starts_with("mailto:")
-    {
+    if u.is_empty() || u.contains("://") || u.starts_with("//") || u.starts_with("data:") || u.starts_with("mailto:") {
         return None; // "//host/x" 是协议相对远程图，不触盘（SEC-04 同口径）
     }
     let doc = Path::new(doc_path);
@@ -556,7 +552,9 @@ pub fn resolve_image(doc_path: &str, url: &str) -> Option<String> {
     let rel = u.trim_start_matches(['/', '\\']);
     loop {
         let cand = if lead {
-            if rel.is_empty() { return None; }
+            if rel.is_empty() {
+                return None;
+            }
             cur.join(rel)
         } else {
             normalize_join(&cur, u)
@@ -598,10 +596,7 @@ fn image_base_name(source: &str, kind: &str) -> String {
         let seg = cut.rsplit('/').next().unwrap_or(cut);
         urlencoding::decode(seg).map(|c| c.into_owned()).unwrap_or_else(|_| seg.to_string())
     } else {
-        Path::new(source)
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        Path::new(source).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
     };
     let cleaned: String = raw
         .chars()
@@ -620,7 +615,9 @@ fn image_base_name(source: &str, kind: &str) -> String {
     while s.ends_with('.') || s.ends_with(' ') {
         s.pop();
     }
-    if s.is_empty() { s = "image".into(); }
+    if s.is_empty() {
+        s = "image".into();
+    }
     join_name(&s, &ext)
 }
 
@@ -640,7 +637,11 @@ fn split_name_ext(name: &str) -> (String, String) {
 }
 
 fn join_name(stem: &str, ext: &str) -> String {
-    if ext.is_empty() { stem.to_string() } else { format!("{stem}.{ext}") }
+    if ext.is_empty() {
+        stem.to_string()
+    } else {
+        format!("{stem}.{ext}")
+    }
 }
 
 /// 给每个去重后的源分配唯一目标文件名：同源复用同名；同名不同源→后来者加 8 位哈希后缀。
@@ -687,10 +688,7 @@ pub async fn run_export_images(html_path: &Path, items: Vec<ImageRef>) -> Vec<Im
     let dir = html_path.parent().unwrap_or(Path::new(".")).join("images");
     let names = plan_image_names(&items);
     if tokio::fs::create_dir_all(&dir).await.is_err() {
-        return uniq
-            .into_iter()
-            .map(|it| ImageOut { source: it.source.clone(), name: None })
-            .collect();
+        return uniq.into_iter().map(|it| ImageOut { source: it.source.clone(), name: None }).collect();
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -755,14 +753,22 @@ pub async fn run_export_images(html_path: &Path, items: Vec<ImageRef>) -> Vec<Im
  * 用户改过的副本永不覆盖。逻辑 slug 与 app data 路径保持 welcome.md / guide.md 不变，
  * 避免「最近打开」出现四份重复内置文档。 */
 pub const BUILTIN_DOCS: [(&str, &str, &str); 2] = [
-    ("welcome.md", include_str!("../../src/assets/welcome.zh-CN.md"), include_str!("../../src/assets/welcome.en-US.md")),
+    (
+        "welcome.md",
+        include_str!("../../src/assets/welcome.zh-CN.md"),
+        include_str!("../../src/assets/welcome.en-US.md"),
+    ),
     ("guide.md", include_str!("../../src/assets/guide.zh-CN.md"), include_str!("../../src/assets/guide.en-US.md")),
 ];
 
 /// UI locale → 模板语言：en 前缀（"en"/"en-US"）走英文，其余（"zh-CN"/"auto"/未知）走中文。
 /// 与前端 i18n::resolveLocale 同口径——调用方传入的应始终是解析后的 locale。
 pub fn builtin_template_lang(locale: &str) -> &'static str {
-    if locale.to_ascii_lowercase().starts_with("en") { "en-US" } else { "zh-CN" }
+    if locale.to_ascii_lowercase().starts_with("en") {
+        "en-US"
+    } else {
+        "zh-CN"
+    }
 }
 
 /// LCID → 语言（Windows MuiLanguage）：主语言 0x04=中文族→zh-CN；0x09=英文族及
@@ -788,22 +794,27 @@ pub fn os_locale() -> Option<&'static str> {
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .output()
             .ok()?;
-        if !out.status.success() { return None; }
+        if !out.status.success() {
+            return None;
+        }
         let text = String::from_utf8_lossy(&out.stdout);
         let line = text.lines().find(|l| l.contains("MuiLanguage"))?;
-        let hex = line.split_whitespace().rev()
-            .find(|t| t.starts_with("0x") || t.starts_with("0X"))?;
+        let hex = line.split_whitespace().rev().find(|t| t.starts_with("0x") || t.starts_with("0X"))?;
         let lcid = u32::from_str_radix(&hex[2..], 16).ok()?;
         Some(locale_from_lcid(lcid))
     }
     #[cfg(not(windows))]
-    { None }
+    {
+        None
+    }
 }
 
 /// setup 阶段的内置文档语言：显式 "zh-CN"/"en-US" 直接用；"auto"/缺失按系统语言兜底，
 /// 判不了用 zh-CN（设计 §4.10）。前端启动后会以解析后的 UI locale 再调一次（幂等校正）。
 pub fn resolve_builtin_locale(language: &str) -> String {
-    if language != "auto" { return language.to_string(); }
+    if language != "auto" {
+        return language.to_string();
+    }
     os_locale().unwrap_or("zh-CN").to_string()
 }
 
@@ -818,7 +829,8 @@ pub fn sync_builtin_docs(data_dir: &Path, db: &Db, locale: &str) -> usize {
         let disk = std::fs::read_to_string(&p).ok();
         // 「未修改」从严认定：文件不存在，或与任一内置模板逐字节相同（含旧版中文单语模板）。
         // 存在但读不出（非 UTF-8 / 权限）→ 按「用户内容」对待不覆盖，登记交给 read_md 的编码兜底。
-        let pristine = if disk.is_some() { disk.as_deref() == Some(zh) || disk.as_deref() == Some(en) } else { !p.exists() };
+        let pristine =
+            if disk.is_some() { disk.as_deref() == Some(zh) || disk.as_deref() == Some(en) } else { !p.exists() };
         let changed = pristine && disk.as_deref() != Some(target);
         if changed && std::fs::write(&p, target).is_ok() {
             replaced += 1;
@@ -847,8 +859,13 @@ mod tests {
         assert!(matches!(validate_file_name("a:b.md"), Err(folio_core::CoreError::Invalid(c)) if c == "ILLEGAL_CHARS"));
         assert!(matches!(validate_file_name("尾点."), Err(folio_core::CoreError::Invalid(c)) if c == "BAD_END"));
         assert!(validate_file_name("名 字.md").is_ok(), "中间空格合法");
-        assert!(matches!(validate_file_name("名字. "), Err(folio_core::CoreError::Invalid(c)) if c == "BAD_END"), "尾随空格先 trim，剩下句点结尾仍非法");
-        assert!(matches!(validate_file_name("bad?.md"), Err(folio_core::CoreError::Invalid(c)) if c == "ILLEGAL_CHARS"));
+        assert!(
+            matches!(validate_file_name("名字. "), Err(folio_core::CoreError::Invalid(c)) if c == "BAD_END"),
+            "尾随空格先 trim，剩下句点结尾仍非法"
+        );
+        assert!(
+            matches!(validate_file_name("bad?.md"), Err(folio_core::CoreError::Invalid(c)) if c == "ILLEGAL_CHARS")
+        );
         assert!(matches!(validate_file_name("noext"), Err(folio_core::CoreError::Invalid(c)) if c == "BAD_EXT"));
         assert!(matches!(validate_file_name("photo.PNG"), Err(folio_core::CoreError::Invalid(c)) if c == "BAD_EXT"));
         assert!(validate_file_name("a.MD").is_ok());
@@ -951,10 +968,10 @@ mod tests {
         let mk = |s: &str, k: &str| ImageRef { source: s.into(), kind: k.into() };
         let items = vec![
             mk("C:\\docs\\a\\pic.png", "file"),
-            mk("C:\\docs\\b\\pic.png", "file"),          // 同名不同源 → 后缀消歧
-            mk("C:\\docs\\a\\pic.png", "file"),          // 同源重复引用 → 复用同名
-            mk("https://ex.com/x/pic.png?v=2", "url"),   // 剥 query 后又撞 pic.png → 再消歧
-            mk("https://ex.com/dir/", "url"),            // 无名可取 → 兜底 image
+            mk("C:\\docs\\b\\pic.png", "file"),        // 同名不同源 → 后缀消歧
+            mk("C:\\docs\\a\\pic.png", "file"),        // 同源重复引用 → 复用同名
+            mk("https://ex.com/x/pic.png?v=2", "url"), // 剥 query 后又撞 pic.png → 再消歧
+            mk("https://ex.com/dir/", "url"),          // 无名可取 → 兜底 image
         ];
         let plan = plan_image_names(&items);
         assert_eq!(plan.len(), 4, "同源只算一条");
@@ -1142,7 +1159,7 @@ mod tests {
         std::fs::write(dir.join("welcome.md"), &gbk).unwrap();
         let replaced = sync_builtin_docs(&dir, &db, "en-US");
         assert_eq!(replaced, 1, "只应新建 guide，GBK 的 welcome 不许动");
-        assert_eq!(std::fs::read(&dir.join("welcome.md")).unwrap(), gbk);
+        assert_eq!(std::fs::read(dir.join("welcome.md")).unwrap(), gbk);
         assert!(db.doc_by_path(&dir.join("welcome.md").to_string_lossy()).is_ok(), "读得出的编码兜底仍要登记");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1171,8 +1188,7 @@ fn bmk_err(code: &str, detail: impl std::fmt::Display) -> String {
 }
 
 fn parse_bmk(text: &str) -> std::result::Result<BookmarkFile, String> {
-    let v: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| bmk_err("BMK_INVALID", e))?;
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| bmk_err("BMK_INVALID", e))?;
     if v.get("format").and_then(|f| f.as_str()) != Some("folio-bmk") {
         return Err(bmk_err("BMK_INVALID", "format"));
     }
@@ -1204,14 +1220,11 @@ pub fn save_bookmarks(path: &str, mut data: BookmarkFile) -> std::result::Result
     }
     data.format = "folio-bmk".into();
     data.version = 1;
-    data.doc = md
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned());
-    let text = serde_json::to_string_pretty(&data).map_err(|e| bmk_err("BMK_INVALID", e))? + "
+    data.doc = md.file_name().map(|n| n.to_string_lossy().into_owned());
+    let text = serde_json::to_string_pretty(&data).map_err(|e| bmk_err("BMK_INVALID", e))?
+        + "
 ";
-    fs::bmk_write_text(md, &text)
-        .map(|_| ())
-        .map_err(|e| bmk_err("BMK_IO", e))
+    fs::bmk_write_text(md, &text).map(|_| ()).map_err(|e| bmk_err("BMK_IO", e))
 }
 
 pub fn delete_bookmarks(path: &str) -> std::result::Result<(), String> {
@@ -1236,7 +1249,8 @@ pub fn rename_bookmarks(old_path: &str, new_path: &str) -> std::result::Result<(
             if text.is_some() {
                 let _ = (|| {
                     f.doc = new_md.file_name().map(|n| n.to_string_lossy().into_owned());
-                    let t = serde_json::to_string_pretty(&f).ok()? + "
+                    let t = serde_json::to_string_pretty(&f).ok()?
+                        + "
 ";
                     fs::bmk_write_text(new_md, &t).ok()?;
                     Some(())
@@ -1246,7 +1260,6 @@ pub fn rename_bookmarks(old_path: &str, new_path: &str) -> std::result::Result<(
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 mod bmk_parse_tests {

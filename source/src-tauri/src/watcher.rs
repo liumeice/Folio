@@ -34,10 +34,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 pub fn start(app: AppHandle, path: &str) -> Result<DocWatcher, String> {
     let target = PathBuf::from(path);
-    let dir = target
-        .parent()
-        .ok_or_else(|| "文件没有父目录".to_string())?
-        .to_path_buf();
+    let dir = target.parent().ok_or_else(|| "文件没有父目录".to_string())?.to_path_buf();
     let (tx, rx) = channel::<()>();
 
     // 合并线程：收到第一个事件后继续吸收 250ms 内的后续事件，静默后 stat 一次再广播。
@@ -62,12 +59,7 @@ pub fn start(app: AppHandle, path: &str) -> Result<DocWatcher, String> {
                 mtime: folio_fs::mtime_secs(&target_for_worker),
                 size: m.len(),
             },
-            Err(_) => FileChanged {
-                path: path_str,
-                exists: false,
-                mtime: 0,
-                size: 0,
-            },
+            Err(_) => FileChanged { path: path_str, exists: false, mtime: 0, size: 0 },
         };
         let _ = app_for_worker.emit("folio-file-changed", payload);
     });
@@ -81,8 +73,6 @@ pub fn start(app: AppHandle, path: &str) -> Result<DocWatcher, String> {
         }
     })
     .map_err(|e| e.to_string())?;
-    watcher
-        .watch(&dir, RecursiveMode::NonRecursive)
-        .map_err(|e| e.to_string())?;
+    watcher.watch(&dir, RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
     Ok(DocWatcher { _watcher: watcher })
 }

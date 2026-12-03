@@ -4,11 +4,8 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM(`<!doctype html><body><div id="t"><article class="prose"></article></div>`);
-// @ts-expect-error browser globals for lib
 globalThis.document = dom.window.document;
-// @ts-expect-error browser globals for lib
 globalThis.HTMLElement = dom.window.HTMLElement;
-// @ts-expect-error browser globals for lib
 globalThis.NodeFilter = dom.window.NodeFilter;
 
 const { applyColorChips, colorToken } = await import("../../src/lib/colorchip.ts");

@@ -1,6 +1,6 @@
 # Folio · source 正式版开发说明
 
-Folio 的 Windows 桌面正式版工程，当前版本 `0.2.1`。
+Folio 的 Windows 桌面正式版工程，当前版本见同目录 `package.json`。
 
 技术栈：Tauri 2 + Rust workspace + SolidJS + TypeScript + CodeMirror 6 + SQLite FTS5。
 
@@ -13,10 +13,10 @@ Folio 的 Windows 桌面正式版工程，当前版本 `0.2.1`。
 | 工具 | 要求 | 用途 |
 |---|---|---|
 | Windows | Windows 10 1903+ / Windows 11 | 运行和打包 |
-| Rust | 1.85+，MSVC 工具链 | Rust workspace |
+| Rust | 1.100+，MSVC 工具链 | Rust workspace |
 | Visual Studio Build Tools | 含 C++ 桌面开发负载 | 链接 Windows 原生依赖 |
 | Windows SDK | 10 | Windows API 和资源编译 |
-| Node.js | 20+ | 前端开发和构建 |
+| Node.js | 22.6+ | 前端开发和构建 |
 | WebView2 Runtime | Evergreen | 应用运行时 |
 | Git Bash | 可选 | 运行 `release.sh` |
 
@@ -35,11 +35,15 @@ npm install
 ### 开发
 
 ```bash
-npm run dev       # 只启动前端，浏览器中使用 mock 数据
-npx tauri dev     # 启动真正的 Windows 桌面窗口
+npm run dev            # 只启动前端，浏览器中使用 mock 数据
+npx tauri dev          # 启动真正的 Windows 桌面窗口
+./dev-desktop.sh       # 同上（Git Bash）：联合调试启动器
+dev-desktop.cmd        # 同上（CMD / 双击）：联合调试启动器
 ```
 
 `npm run dev` 不编译 Rust，适合调 UI；涉及文件系统、SQLite、窗口、深链或导出时，使用 `npx tauri dev`。
+
+`dev-desktop.sh` / `dev-desktop.cmd` 只是 `npx tauri dev` 的壳：Vite 由 CLI 的 `beforeDevCommand` 拉起，Rust 改动自动重编译重启；脚本额外做单实例 / 5173 端口占用告警，并默认打开 WebView2 CDP 端口 9223（`FOLIO_NO_CDP=1` 关闭，`FOLIO_CDP_PORT` 改端口，供 `_cdp_*.mjs` 探针使用）。
 
 ### 测试
 
@@ -97,10 +101,10 @@ npx tauri build
 | 产物 | 路径 |
 |---|---|
 | 可执行文件 | `target/release/folio-app.exe` |
-| NSIS 安装包 | `target/release/bundle/nsis/Folio_0.2.1_x64-setup.exe` |
-| MSI 安装包 | `target/release/bundle/msi/Folio_0.2.1_en-US.msi` |
+| NSIS 安装包 | `target/release/bundle/nsis/Folio_<主.次.修>_x64-setup.exe` |
+| MSI 安装包 | `target/release/bundle/msi/Folio_<主.次.修>_x64_en-US.msi` |
 
-`npx tauri build` 使用三段基线版本命名；运行 `./release.sh` 成功后，会重命名为 `Folio_0.2.1.N_*`，其中 `N` 是本次自动发放的编译次数。
+`npx tauri build` 直接按三段版本命名；发布由 CI 打 tag 构建，不再在本机改名。
 
 ## 4. 项目结构
 

@@ -568,7 +568,7 @@ test("层级编号（需求 2026-11-22）：嵌套有序列表子级继承父级
   assert.ok(h.includes(`style="--mnr:'2.1. '"`), "二级第1项显示 2.1：" + h.slice(0, 300));
   assert.ok(h.includes(`style="--mnr:'2.2. '"`), "二级第2项显示 2.2");
   const tags = (h.match(/<li[^>]*>/g) ?? []);
-  assert.ok(!tags[0].includes("--mnr") && !tags[1].includes("--mnr") && !tags[4].includes("--mnr"), "顶层项不带 --mnr（原生标记零回归）");
+  assert.ok(!tags[0]!.includes("--mnr") && !tags[1]!.includes("--mnr") && !tags[4]!.includes("--mnr"), "顶层项不带 --mnr（原生标记零回归）");
   // 三层：1 → 1.1 → 1.1.1
   const d = mdToHtml("1. 一级\n   1. 二级\n      1. 三级\n");
   assert.ok(d.includes(`style="--mnr:'1.1. '"`) && d.includes(`style="--mnr:'1.1.1. '"`), "深层依此类推");

@@ -26,24 +26,10 @@ const FIXTURE: &str = include_str!("../../tests/fixtures/filename-contract.json"
 fn assert_case(c: &NameCase, actual: folio_core::Result<String>, kind: &str) {
     if c.expected == "OK" {
         let got = actual.unwrap_or_else(|e| panic!("{} {}: 应通过，实际 {e:?}", c.id, kind));
-        assert_eq!(
-            Some(&got),
-            c.normalized.as_ref(),
-            "{} {}: trim 后落盘名",
-            c.id,
-            kind
-        );
+        assert_eq!(Some(&got), c.normalized.as_ref(), "{} {}: trim 后落盘名", c.id, kind);
     } else {
-        let err = actual
-            .err()
-            .unwrap_or_else(|| panic!("{} {}: 应拒绝", c.id, kind));
-        assert_eq!(
-            err.reason(),
-            Some(c.expected.as_str()),
-            "{} {}: 原因码",
-            c.id,
-            kind
-        );
+        let err = actual.err().unwrap_or_else(|| panic!("{} {}: 应拒绝", c.id, kind));
+        assert_eq!(err.reason(), Some(c.expected.as_str()), "{} {}: 原因码", c.id, kind);
     }
 }
 

@@ -32,7 +32,8 @@ export function showCopied(msg: string, link?: string) {
 /* ── 应用内询问框（Promise 桥=视图态）。选择对话框桥（pick/runSaveAs/finishPick）自
  * 2026-11-17 起休眠：打开文件/打开文件夹/另存为已恢复 Windows 原生系统对话框
  * （actions.pickPaths → api.pickFiles/pickFolder、store.save → api.pickSaveDoc）。
- * 桥与 pickReq 暂留（anyOverlayOpen/closeTopOverlay 仍引用），PickDialog.tsx 未挂载。 */
+ * 桥与 pickReq 暂留（anyOverlayOpen/closeTopOverlay 仍引用）；应用内选择器已删除，
+ * 文件/目录/另存为统一走 Windows 原生对话框。 */
 export type PickMode = "files" | "dir" | "save";
 export type PickVal = string[] | { path: string; name: string } | null;
 export interface AskSpec {

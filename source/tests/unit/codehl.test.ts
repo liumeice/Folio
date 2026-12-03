@@ -5,9 +5,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM(`<!doctype html><body><div id="t"></div>`);
-// @ts-expect-error browser globals for lib
 globalThis.document = dom.window.document;
-// @ts-expect-error browser globals for lib
 globalThis.HTMLElement = dom.window.HTMLElement;
 
 const { mdToHtml } = await import("../../src/lib/md.ts");

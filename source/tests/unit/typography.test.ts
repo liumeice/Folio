@@ -75,7 +75,7 @@ test("密度类名映射", () => {
 
 test("默认值两份 TS 来源一致（Rust 由 tests/fixtures/settings-default.json 契约覆盖）", () => {
   for (const [k, v] of Object.entries(DEFAULTS)) {
-    assert.equal((DEFAULT_SETTINGS as Record<string, unknown>)[k], v, `TS 两份默认值打架：${k}`);
+    assert.equal((DEFAULT_SETTINGS as unknown as Record<string, unknown>)[k], v, `TS 两份默认值打架：${k}`);
   }
 });
 

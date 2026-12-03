@@ -121,12 +121,7 @@ pub(crate) fn fence_close(line: &str, open: (char, usize)) -> bool {
 pub(crate) fn fence_info(line: &str) -> String {
     let t = line.trim_start();
     let n = t.chars().take_while(|&c| c == '`' || c == '~').count();
-    t.chars().skip(n).collect::<String>()
-        .trim()
-        .split([' ', '\t'])
-        .next()
-        .unwrap_or("")
-        .to_string()
+    t.chars().skip(n).collect::<String>().trim().split([' ', '\t']).next().unwrap_or("").to_string()
 }
 
 /// 行种类（大纲/勾选/字数三条扫描共用的判定核；md.ts 块层按同语义分支）。
@@ -168,7 +163,7 @@ pub(crate) fn line_kinds(src: &str) -> Vec<Kind> {
     let mut out: Vec<Kind> = vec![Kind::Blank; lines.len()];
     let mut fence: Option<(char, usize)> = None;
     let mut prev: Kind = Kind::Blank; // 上一非空行的种类
-    let mut adj_par = false;          // 紧邻上一行是段落正文（空行即复位——Setext 必须贴着段落）
+    let mut adj_par = false; // 紧邻上一行是段落正文（空行即复位——Setext 必须贴着段落）
     let start_idx = fm_end.map_or(0, |e| e + 1);
     for idx in start_idx..lines.len() {
         let raw = lines[idx];
@@ -528,16 +523,18 @@ pub fn slugify(file_name: &str) -> String {
             out.extend(c.to_lowercase());
             continue;
         }
-        if c == '-' || c == '_' || c == ' ' || c == '.' {
-            if !out.is_empty() && !out.ends_with('-') {
-                out.push('-');
-            }
+        if (c == '-' || c == '_' || c == ' ' || c == '.') && !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
         }
     }
     while out.ends_with('-') {
         out.pop();
     }
-    if out.is_empty() { "doc".to_string() } else { out }
+    if out.is_empty() {
+        "doc".to_string()
+    } else {
+        out
+    }
 }
 
 /// 在已占用集合内保证唯一：base, base-2, base-3 …
@@ -678,7 +675,6 @@ mod tests {
         assert!(flipped.contains("- [x] 真一"));
         assert!(toggle_task(&flipped, 1).is_none(), "假任务全部出局");
     }
-
 
     #[test]
     fn headings_need_space_after_hashes() {

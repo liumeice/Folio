@@ -51,10 +51,7 @@ pub struct DocUpsert {
 impl DocUpsert {
     pub fn new(path: &Path, src: String, in_library: bool, builtin: bool) -> Self {
         let path_str = path.to_string_lossy().to_string();
-        let file_name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| path_str.clone());
+        let file_name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| path_str.clone());
         let dir = path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
         let bitmap = charbits::bitmap(&src);
         let (word_count, head_count, sec_count) = markdown::stats(&src);
@@ -116,38 +113,24 @@ impl Db {
         let db = Db { conn: Mutex::new(conn), read: Mutex::new(read) };
         // 读连接只读：防止未来误把写方法接到读连接上造成两套连接分叉；
         // busy_timeout 让 WAL checkpoint 瞬间的短暂占用自动等待，而不是立刻报 BUSY。
-        db.with_read(|c| {
-            c.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;")
-        })?;
+        db.with_read(|c| c.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;"))?;
         Ok(db)
     }
 
     fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
-        let guard = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Internal(format!("db mutex: {e}")))?;
+        let guard = self.conn.lock().map_err(|e| CoreError::Internal(format!("db mutex: {e}")))?;
         f(&guard).map_err(|e| CoreError::Db(e.to_string()))
     }
 
     fn with_read<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
-        let guard = self
-            .read
-            .lock()
-            .map_err(|e| CoreError::Internal(format!("db read mutex: {e}")))?;
+        let guard = self.read.lock().map_err(|e| CoreError::Internal(format!("db read mutex: {e}")))?;
         f(&guard).map_err(|e| CoreError::Db(e.to_string()))
     }
 
     /// 单事务写：扫描批量入库、库根切换、历史清理都走这里。
     /// 事务内仍可 `prepare_cached` 复用语句；提交一次 = 一次 fsync 级别的落盘。
-    fn with_tx<T>(
-        &self,
-        f: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<T>,
-    ) -> Result<T> {
-        let mut guard = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Internal(format!("db mutex: {e}")))?;
+    fn with_tx<T>(&self, f: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<T>) -> Result<T> {
+        let mut guard = self.conn.lock().map_err(|e| CoreError::Internal(format!("db mutex: {e}")))?;
         let tx = guard
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| CoreError::Db(e.to_string()))?;
@@ -168,13 +151,7 @@ impl Db {
         self.upsert_inner(path, src, false, true)
     }
 
-    fn upsert_inner(
-        &self,
-        path: &Path,
-        src: &str,
-        in_library: bool,
-        builtin: bool,
-    ) -> Result<DocMeta> {
+    fn upsert_inner(&self, path: &Path, src: &str, in_library: bool, builtin: bool) -> Result<DocMeta> {
         let path_str = path.to_string_lossy().to_string();
         // 统计/标题/元数据在写锁外算好；锁内只做 SQL（与扫描批量同一路径）
         let doc = DocUpsert::new(path, src.to_string(), in_library, builtin);
@@ -199,7 +176,7 @@ impl Db {
                     },
                 ))
             })?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+            rows.collect::<rusqlite::Result<_>>()
         })
     }
 
@@ -284,17 +261,11 @@ impl Db {
     /// 独立出来供测试直接核对字节口径，不依赖 FTS5 自动合并的实际碎片程度。
     pub fn fts_maintenance_stats(&self) -> Result<(i64, i64, i64)> {
         self.with_read(|c| {
-            let body_bytes: i64 = c.query_row(
-                "SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM docs_fts",
-                [],
-                |r| r.get(0),
-            )?;
-            let blocks: i64 = c
-                .query_row("SELECT coalesce(sum(length(block)),0) FROM docs_fts_data", [], |r| r.get(0))
-                .unwrap_or(0);
-            let segs: i64 = c
-                .query_row("SELECT count(*) FROM docs_fts_idx", [], |r| r.get(0))
-                .unwrap_or(0);
+            let body_bytes: i64 =
+                c.query_row("SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM docs_fts", [], |r| r.get(0))?;
+            let blocks: i64 =
+                c.query_row("SELECT coalesce(sum(length(block)),0) FROM docs_fts_data", [], |r| r.get(0)).unwrap_or(0);
+            let segs: i64 = c.query_row("SELECT count(*) FROM docs_fts_idx", [], |r| r.get(0)).unwrap_or(0);
             Ok((blocks, body_bytes, segs))
         })
     }
@@ -336,11 +307,8 @@ impl Db {
     }
 
     pub fn doc_by_id(&self, id: i64) -> Result<DocMeta> {
-        self.with_read(|c| {
-            c.query_row("SELECT * FROM documents WHERE id = ?1", params![id], row_to_meta)
-                .optional()
-        })?
-        .ok_or_else(|| CoreError::NotFound(format!("id:{id}")))
+        self.with_read(|c| c.query_row("SELECT * FROM documents WHERE id = ?1", params![id], row_to_meta).optional())?
+            .ok_or_else(|| CoreError::NotFound(format!("id:{id}")))
     }
 
     /// 文件重命名落库（《Folio-目录树文件重命名方案》§3.3）：**只改 path/file_name/dir/slug，
@@ -354,10 +322,7 @@ impl Db {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .ok_or_else(|| CoreError::Invalid("BAD_NAME".into()))?;
-        let new_dir = new_path
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let new_dir = new_path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
         self.with_tx(|c| {
             let (old_file, old_title): (String, String) = c
                 .prepare_cached("SELECT file_name, title FROM documents WHERE id = ?1")?
@@ -382,11 +347,7 @@ impl Db {
                 rows.collect::<rusqlite::Result<_>>()?
             };
             let slug = markdown::unique_slug(&base, &taken);
-            let title = if old_title == markdown::slugify(&old_file) {
-                base.clone()
-            } else {
-                old_title
-            };
+            let title = if old_title == markdown::slugify(&old_file) { base.clone() } else { old_title };
             c.prepare_cached(
                 "UPDATE documents SET path = ?1, slug = ?2, dir = ?3, file_name = ?4, title = ?5
                  WHERE id = ?6",
@@ -443,8 +404,7 @@ impl Db {
                 } else {
                     continue;
                 };
-                c.prepare_cached("UPDATE roots SET path = ?1 WHERE id = ?2")?
-                    .execute(params![dest, id])?;
+                c.prepare_cached("UPDATE roots SET path = ?1 WHERE id = ?2")?.execute(params![dest, id])?;
             }
             Ok(moved)
         })
@@ -488,12 +448,7 @@ impl Db {
     }
 
     /// 圈定候选文档 id：FTS(bm25) 或 LIKE。片段由命令层现读文件装配（单点真相=磁盘）。
-    pub fn search_doc_ids(
-        &self,
-        fts_expr: Option<&str>,
-        like: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<i64>> {
+    pub fn search_doc_ids(&self, fts_expr: Option<&str>, like: Option<&str>, limit: i64) -> Result<Vec<i64>> {
         self.with_read(|c| {
             if let Some(m) = fts_expr {
                 let mut st = c.prepare(
@@ -510,7 +465,9 @@ impl Db {
                      WHERE body LIKE ?1 ESCAPE ?3 OR title LIKE ?1 ESCAPE ?3
                      ORDER BY rowid LIMIT ?2",
                 )?;
-                return st.query_map(params![l, limit, "\\"], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>();
+                return st
+                    .query_map(params![l, limit, "\\"], |r| r.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>();
             }
             Ok(Vec::new())
         })
@@ -605,20 +562,14 @@ impl Db {
         let p = path.to_string_lossy().to_string();
         self.with_read(|c| {
             let builtin: i64 = c
-                .query_row(
-                    "SELECT builtin FROM documents WHERE path = ?1 COLLATE NOCASE",
-                    params![p],
-                    |r| r.get(0),
-                )
+                .query_row("SELECT builtin FROM documents WHERE path = ?1 COLLATE NOCASE", params![p], |r| r.get(0))
                 .optional()?
                 .unwrap_or(0);
             if builtin == 1 {
                 return Ok(false);
             }
             let mut st = c.prepare("SELECT path FROM roots")?;
-            let roots = st
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let roots = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(roots.iter().any(|r| schema::path_under(&p, r)))
         })
     }
@@ -657,12 +608,8 @@ impl Db {
                 "SELECT d.*, r.opened_at FROM recents r JOIN documents d ON d.id = r.doc_id
                  ORDER BY r.opened_at DESC, r.doc_id DESC",
             )?;
-            let rows = st.query_map([], |r| {
-                Ok(RecentDoc {
-                    meta: row_to_meta(r)?,
-                    opened_at: r.get::<_, i64>("opened_at")?,
-                })
-            })?;
+            let rows = st
+                .query_map([], |r| Ok(RecentDoc { meta: row_to_meta(r)?, opened_at: r.get::<_, i64>("opened_at")? }))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })?;
         // 输入已按 opened_at DESC：同一规范化路径的第一个即"最后一次打开"，后续同路径行丢弃
@@ -681,11 +628,9 @@ impl Db {
         self.with_tx(|c| {
             c.execute("DELETE FROM recents WHERE doc_id = ?1", params![doc_id])?;
             let orphan: bool = c
-                .query_row(
-                    "SELECT in_library = 0 AND builtin = 0 FROM documents WHERE id = ?1",
-                    params![doc_id],
-                    |r| r.get::<_, i64>(0),
-                )
+                .query_row("SELECT in_library = 0 AND builtin = 0 FROM documents WHERE id = ?1", params![doc_id], |r| {
+                    r.get::<_, i64>(0)
+                })
                 .optional()?
                 .unwrap_or(0)
                 == 1;
@@ -766,9 +711,7 @@ impl Db {
                 }
                 c.execute("DELETE FROM roots WHERE id = ?1", params![id])?;
                 let docs: Vec<(i64, String)> = {
-                    let mut st = c.prepare(
-                        "SELECT id, path FROM documents WHERE in_library = 1 AND builtin = 0",
-                    )?;
+                    let mut st = c.prepare("SELECT id, path FROM documents WHERE in_library = 1 AND builtin = 0")?;
                     let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
                     rows.collect::<rusqlite::Result<Vec<_>>>()?
                 };
@@ -777,10 +720,7 @@ impl Db {
                     if !schema::path_under(dp, &rp) || schema::path_under(dp, path) {
                         continue;
                     }
-                    c.execute(
-                        "UPDATE documents SET in_library = 0, pinned = 0 WHERE id = ?1",
-                        params![did],
-                    )?;
+                    c.execute("UPDATE documents SET in_library = 0, pinned = 0 WHERE id = ?1", params![did])?;
                     demoted += 1;
                 }
                 prev = Some(rp);
@@ -835,8 +775,7 @@ impl Db {
 
     pub fn settings(&self) -> Result<Settings> {
         let raw: Option<String> = self.with_read(|c| {
-            c.query_row("SELECT value FROM settings WHERE key = 'settings'", [], |r| r.get(0))
-                .optional()
+            c.query_row("SELECT value FROM settings WHERE key = 'settings'", [], |r| r.get(0)).optional()
         })?;
         // 坏 JSON 回退默认（用户带着旧配置升级不许崩）
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
@@ -870,9 +809,8 @@ fn upsert_prepared(c: &Connection, d: &DocUpsert) -> rusqlite::Result<()> {
             let base = markdown::slugify(&d.file_name);
             let like = format!("{}-%", escape_like(&base));
             let taken: HashSet<String> = {
-                let mut st = c.prepare_cached(
-                    "SELECT slug FROM documents WHERE slug = ?1 OR slug LIKE ?2 ESCAPE '\\'",
-                )?;
+                let mut st =
+                    c.prepare_cached("SELECT slug FROM documents WHERE slug = ?1 OR slug LIKE ?2 ESCAPE '\\'")?;
                 let rows = st.query_map(params![base, like], |r| r.get::<_, String>(0))?;
                 rows.collect::<rusqlite::Result<_>>()?
             };
@@ -883,8 +821,18 @@ fn upsert_prepared(c: &Connection, d: &DocUpsert) -> rusqlite::Result<()> {
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             )?
             .execute(params![
-                path_str.as_ref(), slug, d.title, d.dir, d.file_name, d.size as i64, d.mtime,
-                d.word_count, d.head_count, d.sec_count, d.in_library as i64, d.builtin as i64
+                path_str.as_ref(),
+                slug,
+                d.title,
+                d.dir,
+                d.file_name,
+                d.size as i64,
+                d.mtime,
+                d.word_count,
+                d.head_count,
+                d.sec_count,
+                d.in_library as i64,
+                d.builtin as i64
             ])?;
             c.last_insert_rowid()
         }
@@ -896,9 +844,17 @@ fn upsert_prepared(c: &Connection, d: &DocUpsert) -> rusqlite::Result<()> {
             builtin = MAX(builtin, ?10) WHERE id=?11",
     )?
     .execute(params![
-        d.title, d.dir, d.file_name, d.size as i64, d.mtime,
-        d.word_count, d.head_count, d.sec_count, d.in_library as i64,
-        d.builtin as i64, id
+        d.title,
+        d.dir,
+        d.file_name,
+        d.size as i64,
+        d.mtime,
+        d.word_count,
+        d.head_count,
+        d.sec_count,
+        d.in_library as i64,
+        d.builtin as i64,
+        id
     ])?;
     let id_str = id.to_string();
     c.prepare_cached("DELETE FROM docs_fts WHERE doc = ?1")?.execute(params![id_str])?;
@@ -978,7 +934,11 @@ mod tests {
         db.upsert_document(&p, &cjk, true).unwrap();
         let (blocks, body_bytes, segs) = db.fts_maintenance_stats().unwrap();
         assert_eq!(body_bytes, cjk.len() as i64, "body_bytes=UTF-8 字节数");
-        assert_eq!(body_bytes, cjk.chars().count() as i64 * 3, "字节恰为字符数×3（全 CJK）——旧 length(body) 会拿到 1/3 的字符数");
+        assert_eq!(
+            body_bytes,
+            cjk.chars().count() as i64 * 3,
+            "字节恰为字符数×3（全 CJK）——旧 length(body) 会拿到 1/3 的字符数"
+        );
         assert!(segs > 0 && blocks > 0, "trigram 索引确有块与段：blocks={blocks} segs={segs}");
         assert!(!db.optimize_fts_if_stale().unwrap(), "刚写完的紧凑库不该 optimize");
         assert!(!db.vacuum_if_bloated().unwrap(), "健康库不该 VACUUM");
@@ -1037,7 +997,14 @@ mod tests {
         let m = db.upsert_document(&p, "# X\n\ny", true).unwrap();
         db.save_position(
             m.id,
-            &Position { ratio: 0.5, sec: Some(1), sec_text: Some("X".into()), sec_off: 12.0, sec_line_off: 7.25, updated_at: 999 },
+            &Position {
+                ratio: 0.5,
+                sec: Some(1),
+                sec_text: Some("X".into()),
+                sec_off: 12.0,
+                sec_line_off: 7.25,
+                updated_at: 999,
+            },
         )
         .unwrap();
         let ps = db.positions().unwrap();
@@ -1045,8 +1012,7 @@ mod tests {
         assert_eq!(ps[0].1.sec_text.as_deref(), Some("X"));
         // v6：章节行偏移随 save/load 原样往返（恢复主坐标，方案 §4.3）
         assert_eq!(ps[0].1.sec_line_off, 7.25);
-        let mut s = Settings::default();
-        s.theme = "light".into();
+        let s = Settings { theme: "light".into(), ..Default::default() };
         db.set_settings(&s).unwrap();
         assert_eq!(db.settings().unwrap().theme, "light");
     }
@@ -1240,21 +1206,14 @@ mod tests {
                 ],
             )
             .unwrap();
-            c.execute("INSERT INTO roots(path) VALUES(?1)", rusqlite::params![root.to_string_lossy().to_string()]).unwrap();
+            c.execute("INSERT INTO roots(path) VALUES(?1)", rusqlite::params![root.to_string_lossy().to_string()])
+                .unwrap();
             // 只有 out.md 有阅读进度：v3 应据此回填一条历史
-            c.execute(
-                "INSERT INTO positions(doc_id,ratio,updated_at) VALUES(2,0.5,777)",
-                [],
-            )
-            .unwrap();
+            c.execute("INSERT INTO positions(doc_id,ratio,updated_at) VALUES(2,0.5,777)", []).unwrap();
         }
         let db = Db::open(&dbf).unwrap();
-        let by: std::collections::HashMap<String, DocMeta> = db
-            .list_docs()
-            .unwrap()
-            .into_iter()
-            .map(|d| (d.file_name.clone(), d))
-            .collect();
+        let by: std::collections::HashMap<String, DocMeta> =
+            db.list_docs().unwrap().into_iter().map(|d| (d.file_name.clone(), d)).collect();
         // v3 的"按 roots 重算成员"随后被 v4 的单库决议覆盖：旧根一并清空、成员全部降级、置顶归零。
         // 这里因此只校验 v4 的净结果 + v3 留下的两项成果（内置识别、按进度回填历史）。
         assert_eq!(db.list_roots().unwrap().len(), 0, "v4：旧库根清空，不猜该留哪个");
@@ -1288,9 +1247,7 @@ mod tests {
         let dst = dir.join("folio.db");
         std::fs::copy(src, &dst).unwrap();
         for suffix in ["-wal", "-shm"] {
-            let p = src.with_file_name(
-                format!("{}{}", src.file_name().unwrap().to_string_lossy(), suffix),
-            );
+            let p = src.with_file_name(format!("{}{}", src.file_name().unwrap().to_string_lossy(), suffix));
             if p.exists() {
                 std::fs::copy(&p, dst.with_file_name(format!("folio.db{}", suffix))).ok();
             }
@@ -1314,9 +1271,8 @@ mod tests {
         {
             let c = rusqlite::Connection::open(&dst).unwrap();
             let n: i64 = c.query_row("SELECT count(*) FROM documents", [], |r| r.get(0)).unwrap();
-            let lib: i64 = c
-                .query_row("SELECT count(*) FROM documents WHERE in_library = 1", [], |r| r.get(0))
-                .unwrap();
+            let lib: i64 =
+                c.query_row("SELECT count(*) FROM documents WHERE in_library = 1", [], |r| r.get(0)).unwrap();
             let roots: i64 = c.query_row("SELECT count(*) FROM roots", [], |r| r.get(0)).unwrap();
             println!("[迁移前] 登记 {n} · in_library=1 {lib} · roots {roots}");
         }
@@ -1324,10 +1280,8 @@ mod tests {
         let (docs, roots) = stat("迁移后", &db);
         // 关键不变量：不许有「既不在库、又没有任何打开历史」的条目凭空隐身
         let recents = db.list_recents().unwrap();
-        let hidden: Vec<&DocMeta> = docs
-            .iter()
-            .filter(|d| !d.in_library && !d.builtin && !recents.iter().any(|r| r.meta.id == d.id))
-            .collect();
+        let hidden: Vec<&DocMeta> =
+            docs.iter().filter(|d| !d.in_library && !d.builtin && !recents.iter().any(|r| r.meta.id == d.id)).collect();
         println!("[隐身检查] 不在库、非内置、也不在历史里的条目 = {}", hidden.len());
         for d in hidden.iter().take(10) {
             println!("   隐身: {}", d.path);
@@ -1336,7 +1290,7 @@ mod tests {
         for d in docs.iter().filter(|d| d.in_library).take(5) {
             println!("   在库: {}", d.path);
         }
-        assert!(db.list_docs().unwrap().len() >= 1, "副本里应有数据可比");
+        assert!(!db.list_docs().unwrap().is_empty(), "副本里应有数据可比");
     }
 
     /// 真正的 v3 库：documents 带 builtin、且有 recents 表（v3 迁移的产物）
@@ -1368,23 +1322,35 @@ mod tests {
         let (a, b) = (dir.join("libA"), dir.join("libB"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        let fa = doc_file(&a, "x.md", "# X
-");
-        let fb = doc_file(&b, "y.md", "# Y
-");
-        let ma = db.upsert_document(&fa, "# X
-", true).unwrap();
-        let mb = db.upsert_document(&fb, "# Y
-", true).unwrap();
+        let fa = doc_file(
+            &a, "x.md", "# X
+",
+        );
+        let fb = doc_file(
+            &b, "y.md", "# Y
+",
+        );
+        let ma = db
+            .upsert_document(
+                &fa, "# X
+", true,
+            )
+            .unwrap();
+        let mb = db
+            .upsert_document(
+                &fb, "# Y
+", true,
+            )
+            .unwrap();
         db.add_root(&a.to_string_lossy()).unwrap();
-        db.add_root(&b.to_string_lossy()).unwrap();   // v4 之前的遗留局面：两个根并存
+        db.add_root(&b.to_string_lossy()).unwrap(); // v4 之前的遗留局面：两个根并存
 
         // 切到 A：B 的成员降级 + 取消置顶；A 的成员与它的置顶都不受影响
         let (prev, demoted) = db.replace_root(&a.to_string_lossy()).unwrap();
         assert_eq!(prev.as_deref(), Some(b.to_str().unwrap()));
         assert_eq!(demoted, 1);
         assert_eq!(db.list_roots().unwrap(), vec![a.to_string_lossy().to_string()], "roots 只剩一行");
-        db.set_pinned(ma.id, true).unwrap();   // 留在库里的这条置顶
+        db.set_pinned(ma.id, true).unwrap(); // 留在库里的这条置顶
         let docs = db.list_docs().unwrap();
         let da = docs.iter().find(|d| d.id == ma.id).unwrap();
         let db2 = docs.iter().find(|d| d.id == mb.id).unwrap();
@@ -1413,10 +1379,16 @@ mod tests {
         let outer = dir.join("docs");
         let inner = outer.join("sub");
         std::fs::create_dir_all(&inner).unwrap();
-        let f = doc_file(&inner, "a.md", "# A
-");
-        let m = db.upsert_document(&f, "# A
-", true).unwrap();
+        let f = doc_file(
+            &inner, "a.md", "# A
+",
+        );
+        let m = db
+            .upsert_document(
+                &f, "# A
+", true,
+            )
+            .unwrap();
         db.add_root(&outer.to_string_lossy()).unwrap();
         let (prev, demoted) = db.replace_root(&inner.to_string_lossy()).unwrap();
         assert_eq!(prev.as_deref(), Some(outer.to_str().unwrap()));
@@ -1437,10 +1409,16 @@ mod tests {
         std::fs::create_dir_all(&r2).unwrap();
         let f1 = r1.join("a.md");
         let f2 = r2.join("b.md");
-        std::fs::write(&f1, "# A
-").unwrap();
-        std::fs::write(&f2, "# B
-").unwrap();
+        std::fs::write(
+            &f1, "# A
+",
+        )
+        .unwrap();
+        std::fs::write(
+            &f2, "# B
+",
+        )
+        .unwrap();
         {
             let c = rusqlite::Connection::open(&dbf).unwrap();
             // welcome 按 v3 的真实产物写成 builtin=1（v3 的"由 in_library=0 反推"在这条路径上已跑过）
@@ -1450,12 +1428,12 @@ mod tests {
                 rusqlite::params![f1.to_string_lossy().to_string(), f2.to_string_lossy().to_string(),
                                   dir.join("welcome.md").to_string_lossy().to_string()],
             ).unwrap();
+            c.execute("INSERT INTO recents(doc_id,opened_at) VALUES(1,888)", []).unwrap();
             c.execute(
-                "INSERT INTO recents(doc_id,opened_at) VALUES(1,888)",
-                [],
-            ).unwrap();
-            c.execute("INSERT INTO roots(path) VALUES(?1),(?2)",
-                rusqlite::params![r1.to_string_lossy().to_string(), r2.to_string_lossy().to_string()]).unwrap();
+                "INSERT INTO roots(path) VALUES(?1),(?2)",
+                rusqlite::params![r1.to_string_lossy().to_string(), r2.to_string_lossy().to_string()],
+            )
+            .unwrap();
             c.execute("INSERT INTO positions(doc_id,ratio,updated_at) VALUES(1,0.5,888)", []).unwrap();
         }
         let db = Db::open(&dbf).unwrap();
@@ -1471,7 +1449,7 @@ mod tests {
         assert_eq!(db.positions().unwrap().len(), 1, "阅读进度保留");
         assert!(f1.exists() && f2.exists(), "磁盘文件不动");
         drop(db);
-        let db = Db::open(&dbf).unwrap();   // 幂等重放
+        let db = Db::open(&dbf).unwrap(); // 幂等重放
         assert_eq!(db.list_docs().unwrap().len(), 3);
         assert_eq!(db.list_recents().unwrap().len(), 1);
     }
@@ -1520,7 +1498,8 @@ mod tests {
         db.record_recent(id_back, 500).unwrap();
         db.record_recent(id_slash, 900).unwrap(); // 斜杠形态后开
         let rc = db.list_recents().unwrap();
-        let hits: Vec<_> = rc.iter().filter(|r| r.meta.path.to_lowercase().replace('\\', "/") == "d:/dup/a.md").collect();
+        let hits: Vec<_> =
+            rc.iter().filter(|r| r.meta.path.to_lowercase().replace('\\', "/") == "d:/dup/a.md").collect();
         assert_eq!(hits.len(), 1, "同文件必须只剩一条历史条目");
         assert_eq!(hits[0].opened_at, 900, "保留的是最后一次打开");
         assert_eq!(hits[0].meta.id, id_slash);
@@ -1541,7 +1520,7 @@ mod tests {
             db.replace_root(&lib.to_string_lossy()).unwrap(); // 真根在册
             let real = doc_file(&lib, "r.md", "# R");
             db.upsert_document(&real, "# R", true).unwrap(); // 正常成员：迁移后必须原样保留
-            // ① 毒行+孪生：历史与进度应并入孪生、毒行回收
+                                                             // ① 毒行+孪生：历史与进度应并入孪生、毒行回收
             let twin = std::path::Path::new("Z:\\lib\\a.md");
             let poison = std::path::Path::new("Z:lib\\a.md");
             db.upsert_document(twin, "# A", false).unwrap();
@@ -1550,7 +1529,11 @@ mod tests {
             db.upsert_document(poison, "# A", true).unwrap();
             let pid = db.doc_by_path(&poison.to_string_lossy()).unwrap().id;
             db.record_recent(pid, 500).unwrap();
-            db.save_position(pid, &Position { ratio: 0.5, sec: None, sec_text: None, sec_off: 0.0, sec_line_off: 42.5, updated_at: 1 }).unwrap();
+            db.save_position(
+                pid,
+                &Position { ratio: 0.5, sec: None, sec_text: None, sec_off: 0.0, sec_line_off: 42.5, updated_at: 1 },
+            )
+            .unwrap();
             // ② 无毒孪生：原位修路径
             let lone = std::path::Path::new("Z:lib\\c.md");
             db.upsert_document(lone, "# C", true).unwrap();
@@ -1566,7 +1549,8 @@ mod tests {
         let twin_after = db.doc_by_path("Z:\\lib\\a.md").unwrap();
         assert_eq!(
             db.list_recents().unwrap().iter().find(|r| r.meta.id == twin_after.id).unwrap().opened_at,
-            500, "历史取 MAX"
+            500,
+            "历史取 MAX"
         );
         assert_eq!(db.positions().unwrap().iter().filter(|(id, _)| *id == twin_after.id).count(), 1, "进度并入孪生");
         let lone_after = db.doc_by_path("Z:\\lib\\c.md").unwrap();

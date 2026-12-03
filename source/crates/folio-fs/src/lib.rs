@@ -10,10 +10,7 @@ use std::time::UNIX_EPOCH;
 pub const EXTS: [&str; 3] = ["md", "markdown", "txt"];
 
 pub fn is_supported(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| EXTS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
+    path.extension().and_then(|e| e.to_str()).map(|e| EXTS.contains(&e.to_ascii_lowercase().as_str())).unwrap_or(false)
 }
 
 /// 字节 → (解码文本, 编码标签)。口径（2026-11-20 GBK/GB18030 + UTF-16）：
@@ -23,7 +20,8 @@ pub fn is_supported(path: &Path) -> bool {
 ///    猜中 GBK/GB18030 → GB18030 解码（GBK 是子集，无损）；猜中 UTF-16LE/BE（ASCII 密集的 0x00
 ///    分布可靠，纯 CJK 无 BOM 端序天然歧义不承诺）→ 按端序解码；其余编码（Big5/Shift-Jis/单字节
 ///    乱猜）**不硬解**、退回 lossy UTF-8——宁可保真乱码，不可猜错把好文件解码成张冠李戴的汉字。
-///  检测预算：只喂前 64KB（中文码页判定足够，整读大文件喂猜误判更快）。
+///
+/// 检测预算：只喂前 64KB（中文码页判定足够，整读大文件喂猜误判更快）。
 pub fn decode_bytes(bytes: &[u8]) -> (String, String) {
     // BOM 嗅探必须最先行：纯 ASCII 的 UTF-16 恰好也是合法 UTF-8，晚一步就读出一串 NUL
     if bytes.starts_with(&[0xFF, 0xFE]) {
@@ -227,7 +225,7 @@ fn is_drive_root(s: &str) -> bool {
 pub fn list_dir(path: &str) -> Result<DirListing> {
     if path == MY_PC || path.is_empty() {
         let mut dirs = drives();
-        dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        dirs.sort_by_key(|a| a.0.to_lowercase());
         return Ok(DirListing { parent: None, dirs, files: Vec::new() });
     }
     let p = Path::new(path);
@@ -254,8 +252,8 @@ pub fn list_dir(path: &str) -> Result<DirListing> {
             });
         }
     }
-    dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    dirs.sort_by_key(|a| a.0.to_lowercase());
+    files.sort_by_key(|a| a.name.to_lowercase());
     let parent = if is_drive_root(path) {
         Some(MY_PC.to_string())
     } else {
@@ -289,10 +287,8 @@ pub fn new_doc(dir: &str, untitled: &str) -> Result<String> {
         return Err(CoreError::NotFound(dir.to_string()));
     }
     // 文案来自本地目录，仍按 Windows 文件名规则收敛：剔除路径分隔等非法字符、去尾点/空格、限长
-    let mut base: String = untitled
-        .chars()
-        .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
-        .collect();
+    let mut base: String =
+        untitled.chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')).collect();
     base = base.trim().trim_end_matches('.').trim().to_string();
     if base.is_empty() {
         base = "Untitled".into();
@@ -331,10 +327,7 @@ pub fn img_dims(path: &Path) -> Option<(u32, u32)> {
 
 fn dims_of(b: &[u8]) -> Option<(u32, u32)> {
     // PNG：8 字节签名 + IHDR(w,h 大端 32bit @16/20)
-    if b.len() >= 24
-        && b[..8] == [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
-        && &b[12..16] == b"IHDR"
-    {
+    if b.len() >= 24 && b[..8] == [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a] && &b[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([b[16], b[17], b[18], b[19]]);
         let h = u32::from_be_bytes([b[20], b[21], b[22], b[23]]);
         return if w > 0 && h > 0 { Some((w, h)) } else { None };
@@ -546,7 +539,7 @@ mod tests {
     #[test]
     fn dims_of_jpeg_skips_app_segments() {
         let mut b: Vec<u8> = vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]; // APP0，段长 16
-        b.extend(std::iter::repeat(0).take(14));
+        b.extend(std::iter::repeat_n(0, 14));
         b.extend([0xff, 0xc0, 0x00, 0x11, 0x08]); // SOF0，精度 8
         b.extend(480u16.to_be_bytes()); // h
         b.extend(640u16.to_be_bytes()); // w
@@ -610,10 +603,7 @@ pub fn bmk_write_text(md: &Path, text: &str) -> Result<PathBuf> {
     let path = bmk_path_for(md);
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("bookmark.mk").to_string();
-    let stamp = std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let tmp = dir.join(format!(".{name}.tmp-{}-{stamp}", std::process::id()));
     fs::write(&tmp, text.as_bytes())?;
     if path.exists() {
@@ -643,11 +633,7 @@ pub fn bmk_delete(md: &Path) -> Result<()> {
 /// 旧版 `.bmk` 源文件改名为新文档的 `.mk`（顺带完成迁移）。
 pub fn bmk_rename(old_md: &Path, new_md: &Path) -> Result<()> {
     if !is_supported(old_md) || !is_supported(new_md) {
-        return Err(CoreError::Unsupported(format!(
-            "{} -> {}",
-            old_md.display(),
-            new_md.display()
-        )));
+        return Err(CoreError::Unsupported(format!("{} -> {}", old_md.display(), new_md.display())));
     }
     let src = {
         let cur = bmk_path_for(old_md);
@@ -670,7 +656,6 @@ pub fn bmk_rename(old_md: &Path, new_md: &Path) -> Result<()> {
     Ok(())
 }
 
-
 #[cfg(test)]
 mod bmk_tests {
     use super::*;
@@ -683,10 +668,7 @@ mod bmk_tests {
         let d = std::env::temp_dir().join(format!(
             "folio-bmk-test-{}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
+            std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),
             TMP_SEQ.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&d).unwrap();
@@ -696,25 +678,16 @@ mod bmk_tests {
     #[test]
     fn bmk_path_rules() {
         assert_eq!(bmk_path_for(Path::new("D:/docs/foo.md")), PathBuf::from("D:/docs/foo.mk"));
-        assert_eq!(
-            bmk_path_for(Path::new("D:/docs/foo.markdown")),
-            PathBuf::from("D:/docs/foo.markdown.mk")
-        );
+        assert_eq!(bmk_path_for(Path::new("D:/docs/foo.markdown")), PathBuf::from("D:/docs/foo.markdown.mk"));
         assert_eq!(bmk_path_for(Path::new("D:/docs/foo.txt")), PathBuf::from("D:/docs/foo.txt.mk"));
         // 大小写扩展名同规则
         assert_eq!(bmk_path_for(Path::new("D:/docs/FOO.MD")), PathBuf::from("D:/docs/FOO.mk"));
         // 带点与 Unicode 文件名
         assert_eq!(bmk_path_for(Path::new("D:/docs/v1.2.notes.md")), PathBuf::from("D:/docs/v1.2.notes.mk"));
-        assert_eq!(
-            bmk_path_for(Path::new("D:/docs/阅读与编辑.md")),
-            PathBuf::from("D:/docs/阅读与编辑.mk")
-        );
+        assert_eq!(bmk_path_for(Path::new("D:/docs/阅读与编辑.md")), PathBuf::from("D:/docs/阅读与编辑.mk"));
         // 旧版扩展名同一套推导规则（只读兼容 + 改名迁移）
         assert_eq!(bmk_legacy_path_for(Path::new("D:/docs/foo.md")), PathBuf::from("D:/docs/foo.bmk"));
-        assert_eq!(
-            bmk_legacy_path_for(Path::new("D:/docs/foo.txt")),
-            PathBuf::from("D:/docs/foo.txt.bmk")
-        );
+        assert_eq!(bmk_legacy_path_for(Path::new("D:/docs/foo.txt")), PathBuf::from("D:/docs/foo.txt.bmk"));
     }
 
     #[test]
@@ -750,8 +723,11 @@ mod bmk_tests {
     fn bmk_roundtrip_write_read_delete() {
         let d = tmpdir();
         let md = d.join("a.md");
-        fs::write(&md, "# t
-").unwrap();
+        fs::write(
+            &md, "# t
+",
+        )
+        .unwrap();
         assert_eq!(bmk_read_text(&md).unwrap(), None, "缺文件 → None");
         bmk_write_text(&md, "{\"format\":\"folio-bmk\"}").unwrap();
         assert_eq!(bmk_read_text(&md).unwrap().unwrap(), "{\"format\":\"folio-bmk\"}");

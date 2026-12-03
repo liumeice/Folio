@@ -7,12 +7,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn mtime_secs(path: &std::path::Path) -> u64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .unwrap()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+    std::fs::metadata(path).and_then(|m| m.modified()).unwrap().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
 /// 等到墙钟跨过下一个整秒再返回：mtime 以秒入库，测试不能靠固定 sleep 赌时序。

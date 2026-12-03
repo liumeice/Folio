@@ -1,0 +1,8 @@
+[toolchain]
+# tauri-plugin-log / tauri-plugin-updater 的 v2 分支要求 Rust >= 1.94。
+# 这里用 stable 通道（当前 1.100.0），与 CI 的 dtolnay/rust-toolchain@stable 一致；
+# 精确锁 1.100.0 会让 rustup 额外安装一份重复工具链，本机曾因半安装状态反复修复。
+# MSRV 由 Cargo.toml 的 rust-version = "1.100" 兜底。
+channel = "stable"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

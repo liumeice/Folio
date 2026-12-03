@@ -52,12 +52,7 @@ fn markdown_contract_matches_shared_fixture() {
 
         let got: Vec<HeadingVec> = headings(&c.src)
             .into_iter()
-            .map(|h| HeadingVec {
-                sec: h.sec,
-                level: h.level,
-                text: h.text,
-                line: h.line,
-            })
+            .map(|h| HeadingVec { sec: h.sec, level: h.level, text: h.text, line: h.line })
             .collect();
         assert_eq!(got, c.headings, "{label}: headings");
 
@@ -67,13 +62,9 @@ fn markdown_contract_matches_shared_fixture() {
         assert_eq!(secs, c.sec_count, "{label}: secCount");
 
         for t in &c.tasks {
-            let out = toggle_task(&c.src, t.nth)
-                .unwrap_or_else(|| panic!("{label}: 第 {} 个任务应可翻转", t.nth));
+            let out = toggle_task(&c.src, t.nth).unwrap_or_else(|| panic!("{label}: 第 {} 个任务应可翻转", t.nth));
             assert_eq!(out, t.expected, "{label}: task #{}", t.nth);
         }
-        assert!(
-            toggle_task(&c.src, c.tasks.len()).is_none(),
-            "{label}: 任务序号越界必须返回 None"
-        );
+        assert!(toggle_task(&c.src, c.tasks.len()).is_none(), "{label}: 任务序号越界必须返回 None");
     }
 }

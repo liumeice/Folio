@@ -120,18 +120,14 @@ pub struct SearchHit {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum SearchScope {
     /// 仅当前文档
+    #[default]
     Current,
     /// 全部已登记条目（FTS5 圈定）：库成员 + 只出现在「最近打开」里的文件。
     /// 变体名 `Library` 是历史遗留（v3 之前两者等同），口径以本注释为准，前端标签=「全部」。
     Library,
-}
-
-impl Default for SearchScope {
-    fn default() -> Self {
-        SearchScope::Current
-    }
 }
 
 /// 搜索请求
@@ -209,15 +205,15 @@ pub struct BookmarkAnchor {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    pub theme: String,          // "dark" | "light" | "sepia"（护眼米色）
+    pub theme: String, // "dark" | "light" | "sepia"（护眼米色）
     /// 强调色 hex（如 "#2DD4BF"）；空串 = 跟随主题内置强调色。
     /// 派生的 --accent-dim/-ink/-bg 由前端 lib/accent.ts 按亮度计算，Rust 只存基色。
     pub accent: String,
     pub serif: bool,
     pub fs_serif: f64,
     pub fs_sans: f64,
-    pub width: i64,             // 行宽 px
-    pub lh: f64,                // 行高倍率
+    pub width: i64, // 行宽 px
+    pub lh: f64,    // 行高倍率
     pub library_root: Option<String>,
     /// 扫描硬上限（FR-1.3：默认 2000，超出截断并明示；None=默认）
     pub scan_limit: Option<usize>,

@@ -22,17 +22,13 @@ use crate::markdown::{fence_close, fence_open, front_matter_end};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum EolStyle {
     /// 保持原文件的 CRLF / LF 风格（默认）
+    #[default]
     Preserve,
     Lf,
     Crlf,
-}
-
-impl Default for EolStyle {
-    fn default() -> Self {
-        EolStyle::Preserve
-    }
 }
 
 /// 格式化开关。字段级 `default`：前端只传关心的项也不会整份回退。
@@ -115,14 +111,68 @@ fn is_math_fence(line: &str) -> bool {
 fn is_block_tag(name_lower: &str) -> bool {
     matches!(
         name_lower,
-        "address" | "article" | "aside" | "base" | "basefont" | "blockquote" | "body" | "caption"
-            | "center" | "col" | "colgroup" | "dd" | "details" | "dialog" | "dir" | "div" | "dl"
-            | "dt" | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "frame"
-            | "frameset" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "head" | "header" | "hr"
-            | "html" | "iframe" | "legend" | "li" | "link" | "main" | "menu" | "menuitem" | "nav"
-            | "noframes" | "ol" | "optgroup" | "option" | "p" | "param" | "search" | "section"
-            | "summary" | "table" | "tbody" | "td" | "tfoot" | "th" | "thead" | "title" | "tr"
-            | "track" | "ul"
+        "address"
+            | "article"
+            | "aside"
+            | "base"
+            | "basefont"
+            | "blockquote"
+            | "body"
+            | "caption"
+            | "center"
+            | "col"
+            | "colgroup"
+            | "dd"
+            | "details"
+            | "dialog"
+            | "dir"
+            | "div"
+            | "dl"
+            | "dt"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "frame"
+            | "frameset"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "head"
+            | "header"
+            | "hr"
+            | "html"
+            | "iframe"
+            | "legend"
+            | "li"
+            | "link"
+            | "main"
+            | "menu"
+            | "menuitem"
+            | "nav"
+            | "noframes"
+            | "ol"
+            | "optgroup"
+            | "option"
+            | "p"
+            | "param"
+            | "search"
+            | "section"
+            | "summary"
+            | "table"
+            | "tbody"
+            | "td"
+            | "tfoot"
+            | "th"
+            | "thead"
+            | "title"
+            | "tr"
+            | "track"
+            | "ul"
     )
 }
 
@@ -180,9 +230,7 @@ fn html_done(mode: &HtmlEnd, line: &str) -> bool {
 /// ASCII 大小写不敏感的子串判定（↔ JS `/…/i.test`）。
 fn contains_ci(hay: &str, needle: &str) -> bool {
     let (hb, nb) = (hay.as_bytes(), needle.as_bytes());
-    hb.len() >= nb.len()
-        && hb.windows(nb.len())
-            .any(|w| w.iter().zip(nb).all(|(a, b)| a.eq_ignore_ascii_case(b)))
+    hb.len() >= nb.len() && hb.windows(nb.len()).any(|w| w.iter().zip(nb).all(|(a, b)| a.eq_ignore_ascii_case(b)))
 }
 
 /// HTML 块起始判定 + 终止模式（↔ md.ts::isHtmlBlockStart 同判定表；完善性检查 §2/§6）。
@@ -474,16 +522,14 @@ fn is_table_stop(line: &str) -> bool {
     }
     if c0 == b'#' {
         let hashes = s.bytes().take_while(|c| *c == b'#').count();
-        return (1..=6).contains(&hashes)
-            && s.as_bytes().get(hashes).is_some_and(u8::is_ascii_whitespace);
+        return (1..=6).contains(&hashes) && s.as_bytes().get(hashes).is_some_and(u8::is_ascii_whitespace);
     }
     if matches!(c0, b'-' | b'*' | b'_') {
         // hr 分支在前（`- - -` 两条都命中，结果一致）；列表分支要求标记后紧跟空格/Tab
         if is_hr_rest(s) {
             return true;
         }
-        return (c0 == b'-' || c0 == b'*' || c0 == b'+')
-            && matches!(s.as_bytes().get(1), Some(b' ') | Some(b'\t'));
+        return (c0 == b'-' || c0 == b'*' || c0 == b'+') && matches!(s.as_bytes().get(1), Some(b' ') | Some(b'\t'));
     }
     if c0.is_ascii_digit() {
         let digits = s.bytes().take_while(|c| c.is_ascii_digit()).count();
@@ -633,16 +679,12 @@ fn normalize_fence_open(line: &str) -> String {
     let (ind, rest) = split_indent(line);
     let marker = rest.as_bytes().first().copied();
     let is_tick = matches!(marker, Some(b'`') | Some(b'~'));
-    let ticks = if is_tick {
-        rest.bytes().take_while(|b| *b == marker.unwrap()).count()
-    } else {
-        0
-    };
+    let ticks = if is_tick { rest.bytes().take_while(|b| *b == marker.unwrap()).count() } else { 0 };
     if ticks < 3 {
         return line.to_string();
     }
     let after = &rest[ticks..];
-    let ws = after.len() - after.trim_start_matches(|c| c == ' ' || c == '\t').len();
+    let ws = after.len() - after.trim_start_matches([' ', '\t']).len();
     let body = &after[ws..];
     if body.is_empty() {
         return line.to_string();
@@ -728,23 +770,16 @@ pub fn format_markdown(src: &str, opt: &FormatOptions) -> FormatResult {
         EolStyle::Crlf => "\r\n",
     };
     // 末尾换行统一交给 ensure_final_newline 处理；这里先剥掉，顺带消掉尾部空白行。
-    let body = src.trim_end_matches(|c| c == '\n' || c == '\r');
+    let body = src.trim_end_matches(['\n', '\r']);
     let rows: Vec<&str> = if body.is_empty() {
         Vec::new()
     } else {
-        body.split('\n')
-            .map(|r| r.strip_suffix('\r').unwrap_or(r))
-            .collect()
+        body.split('\n').map(|r| r.strip_suffix('\r').unwrap_or(r)).collect()
     };
     if rows.is_empty() {
         let text = if opt.ensure_final_newline { eol.to_string() } else { String::new() };
         let changed = text != src;
-        return FormatResult {
-            changed_lines: usize::from(changed),
-            text,
-            changed,
-            warnings,
-        };
+        return FormatResult { changed_lines: usize::from(changed), text, changed, warnings };
     }
 
     let n = rows.len();
@@ -840,11 +875,7 @@ pub fn format_markdown(src: &str, opt: &FormatOptions) -> FormatResult {
             fence_indent = raw[..fi].to_string();
             fence_char = c;
             fence_ticks = n;
-            out.push(if opt.normalize_fences {
-                normalize_fence_open(raw)
-            } else {
-                raw.to_string()
-            });
+            out.push(if opt.normalize_fences { normalize_fence_open(raw) } else { raw.to_string() });
             in_fence = true;
             blank_run = 0;
             i += 1;
@@ -872,11 +903,7 @@ pub fn format_markdown(src: &str, opt: &FormatOptions) -> FormatResult {
         // GFM 表格块：表头行 + 分隔行 + 连续表体行。两条与渲染器的对齐（完善性检查 §3）：
         //  - 表头与分隔行列数须一致，否则不构成表格（↔ md.ts 列数门槛），整组退回普通行；
         //  - 表体在 TABLE_STOP（ATX/引用/围栏/hr/列表起点）处终止，块级行不再被误改。
-        if opt.trim_table_cells
-            && i + 1 < n
-            && raw.contains('|')
-            && !is_table_stop(raw)
-            && is_table_delim(rows[i + 1])
+        if opt.trim_table_cells && i + 1 < n && raw.contains('|') && !is_table_stop(raw) && is_table_delim(rows[i + 1])
         {
             let same_cols = match (split_table_cells(raw), split_table_cells(rows[i + 1])) {
                 (Some(h), Some(d)) => h.2.len() == d.2.len(),
@@ -936,17 +963,8 @@ pub fn format_markdown(src: &str, opt: &FormatOptions) -> FormatResult {
         text.push_str(eol);
     }
     let changed = text != src;
-    let changed_lines = if changed {
-        count_changed_lines(&rows, &out).max(1)
-    } else {
-        0
-    };
-    FormatResult {
-        text,
-        changed,
-        changed_lines,
-        warnings,
-    }
+    let changed_lines = if changed { count_changed_lines(&rows, &out).max(1) } else { 0 };
+    FormatResult { text, changed, changed_lines, warnings }
 }
 
 #[cfg(test)]
@@ -1201,17 +1219,11 @@ mod tests {
     #[test]
     fn html_comment_and_decl_span_blank_lines() {
         // §2：注释吃到 `-->`、声明/处理指令吃到 `>`，跨空行不失效
-        assert_eq!(
-            fmt("<!-- 说明\n\n##标题\n-->\n##标题2\n"),
-            "<!-- 说明\n\n##标题\n-->\n## 标题2\n"
-        );
+        assert_eq!(fmt("<!-- 说明\n\n##标题\n-->\n##标题2\n"), "<!-- 说明\n\n##标题\n-->\n## 标题2\n");
         assert_eq!(fmt("<!-- x -->\n##标题\n"), "<!-- x -->\n## 标题\n", "单行注释同行收口");
         assert_eq!(fmt("<?php\n##标题\n?>\n"), "<?php\n##标题\n?>\n");
         assert_eq!(fmt("<!DOCTYPE html>\n##标题\n"), "<!DOCTYPE html>\n## 标题\n", "声明行自带 '>' 即刻收口");
-        assert_eq!(
-            fmt("<![CDATA[\n##标题\n\n]]>\n##标题2\n"),
-            "<![CDATA[\n##标题\n\n]]>\n## 标题2\n"
-        );
+        assert_eq!(fmt("<![CDATA[\n##标题\n\n]]>\n##标题2\n"), "<![CDATA[\n##标题\n\n]]>\n## 标题2\n");
     }
 
     #[test]
@@ -1229,23 +1241,11 @@ mod tests {
     #[test]
     fn table_body_stops_at_block_start() {
         // §3（P1）：表后的块级行即使含竖线也不再被当表格行改动（↔ md.ts::TABLE_STOP）
-        assert_eq!(
-            fmt("| a | b |\n| - | - |\n| 1 | 2 |\n## 标题|x\n"),
-            "| a | b |\n| - | - |\n| 1 | 2 |\n## 标题|x\n"
-        );
-        assert_eq!(
-            fmt("| a | b |\n| - | - |\n| 1 | 2 |\n>quote|x\n"),
-            "| a | b |\n| - | - |\n| 1 | 2 |\n> quote|x\n"
-        );
-        assert_eq!(
-            fmt("| a | b |\n| - | - |\n| 1 | 2 |\n- item|x\n"),
-            "| a | b |\n| - | - |\n| 1 | 2 |\n- item|x\n"
-        );
+        assert_eq!(fmt("| a | b |\n| - | - |\n| 1 | 2 |\n## 标题|x\n"), "| a | b |\n| - | - |\n| 1 | 2 |\n## 标题|x\n");
+        assert_eq!(fmt("| a | b |\n| - | - |\n| 1 | 2 |\n>quote|x\n"), "| a | b |\n| - | - |\n| 1 | 2 |\n> quote|x\n");
+        assert_eq!(fmt("| a | b |\n| - | - |\n| 1 | 2 |\n- item|x\n"), "| a | b |\n| - | - |\n| 1 | 2 |\n- item|x\n");
         // 围栏行终结表体后按围栏处理（语言名小写照常生效）
-        assert_eq!(
-            fmt("| a | b |\n| --- | --- |\n```JS|x\ny\n```\n"),
-            "| a | b |\n| --- | --- |\n```js|x\ny\n```\n"
-        );
+        assert_eq!(fmt("| a | b |\n| --- | --- |\n```JS|x\ny\n```\n"), "| a | b |\n| --- | --- |\n```js|x\ny\n```\n");
         // 普通段落行（无空格标记、无 # 空格）仍是表体行——与渲染器同口径
         assert_eq!(
             fmt("| a | b |\n| --- | --- |\n##标题|x\n"),

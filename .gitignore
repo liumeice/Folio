@@ -84,10 +84,17 @@ source/.build.lock/
 # 注：被忽略目录（node_modules/target 等）内的 README 不会因此回流——父目录排除优先生效。
 *.md
 !README.md
-# 以下三枚不是文档，是构建输入（api.ts 的 ?raw import / lib.rs 的 include_str!），删了编译即断：
-!source/src/assets/guide.md
-!source/src/assets/rust-notes.md
-!source/src/assets/welcome.md
+# 以下不是文档，是构建输入（api.ts 的 ?raw import / commands.rs 的 include_str!），删了编译即断。
+# 2026-12-02：多语言模板改为 welcome/guide.{zh-CN,en-US}.md 后，旧三条白名单失效，
+# 四个文件被 *.md 吞掉且未入库 → 干净 clone 前端构建与 Rust 编译都会失败。改为目录级白名单。
+!source/src/assets/*.md
+# e2e 测试语料（若用 .md；用 .json/.txt 可不需要）
+!source/e2e/fixtures/**/*.md
+# 合规/协作文档（README.md 已由上面的 !README.md 覆盖，无需重复）
+!THIRD_PARTY_LICENSES.md
+!SECURITY.md
+!CONTRIBUTING.md
+!CHANGELOG.md
 
 # ---------- 临时文件与系统杂项 ----------
 *.tmp

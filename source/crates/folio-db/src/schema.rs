@@ -123,18 +123,12 @@ pub fn setup(c: &Connection) -> rusqlite::Result<()> {
         // 必须先并进 roots，否则「按新规则重算」会把整批扫描登记的文档判成非库成员——
         // 实测口径：本机 139 篇全部位于该根之下，roots 表却是空的。
         let legacy_root: Option<String> = c
-            .query_row("SELECT value FROM settings WHERE key = 'settings'", [], |r| {
-                r.get::<_, String>(0)
-            })
+            .query_row("SELECT value FROM settings WHERE key = 'settings'", [], |r| r.get::<_, String>(0))
             .optional()
             .ok()
             .flatten()
             .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
-            .and_then(|v| {
-                v.get("libraryRoot")
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.trim().to_string())
-            })
+            .and_then(|v| v.get("libraryRoot").and_then(|x| x.as_str()).map(|s| s.trim().to_string()))
             .filter(|s| !s.is_empty());
         if let Some(r) = legacy_root {
             c.execute("INSERT OR IGNORE INTO roots(path) VALUES(?1)", rusqlite::params![r])?;
@@ -199,11 +193,9 @@ pub fn setup(c: &Connection) -> rusqlite::Result<()> {
         // 幂等可重放：跑完后 ① 不再命中、② 是全量重查。
         let poison: Vec<(i64, String, String)> = {
             let mut st = c.prepare("SELECT id, path, dir FROM documents")?;
-            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-                .into_iter()
-                .filter(|(_, p, _)| is_drive_rel(p))
-                .collect()
+            let rows =
+                st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter(|(_, p, _)| is_drive_rel(p)).collect()
         };
         for (id, path, dir) in poison {
             let fixed_path = fix_drive_rel(&path);
@@ -221,7 +213,9 @@ pub fn setup(c: &Connection) -> rusqlite::Result<()> {
             match twin {
                 Some(t) => {
                     if let Some(at) = c
-                        .query_row("SELECT opened_at FROM recents WHERE doc_id = ?1", rusqlite::params![id], |r| r.get::<_, i64>(0))
+                        .query_row("SELECT opened_at FROM recents WHERE doc_id = ?1", rusqlite::params![id], |r| {
+                            r.get::<_, i64>(0)
+                        })
                         .optional()?
                     {
                         c.execute(
@@ -230,8 +224,10 @@ pub fn setup(c: &Connection) -> rusqlite::Result<()> {
                             rusqlite::params![t, at],
                         )?;
                     }
-                    let twin_pos: i64 = c
-                        .query_row("SELECT count(*) FROM positions WHERE doc_id = ?1", rusqlite::params![t], |r| r.get(0))?;
+                    let twin_pos: i64 =
+                        c.query_row("SELECT count(*) FROM positions WHERE doc_id = ?1", rusqlite::params![t], |r| {
+                            r.get(0)
+                        })?;
                     if twin_pos == 0 {
                         c.execute("UPDATE positions SET doc_id = ?1 WHERE doc_id = ?2", rusqlite::params![t, id])?;
                     }

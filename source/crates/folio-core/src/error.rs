@@ -19,16 +19,8 @@ pub enum CoreError {
 /// 文件名校验/冲突子码（design §4.7.2 附录 B.2）：Invalid 携带这些码时映射为 `reason`，
 /// 供前端查 `error.invalid.<reason>` / `filename.error.<reason>` 文案。
 /// `CONFLICT` 特殊：code 单列为 `conflict`（保存覆盖判据），reason 仍为 `CONFLICT`。
-const REASON_CODES: [&str; 8] = [
-    "EMPTY",
-    "ILLEGAL_CHARS",
-    "BAD_END",
-    "TOO_LONG",
-    "BAD_EXT",
-    "EXISTS",
-    "NO_DIR",
-    "CONFLICT",
-];
+const REASON_CODES: [&str; 8] =
+    ["EMPTY", "ILLEGAL_CHARS", "BAD_END", "TOO_LONG", "BAD_EXT", "EXISTS", "NO_DIR", "CONFLICT"];
 
 impl CoreError {
     /// 稳定错误码（附录 B.1），前端据此判断与翻译；与 `Display`（英文日志串）解耦。

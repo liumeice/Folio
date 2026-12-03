@@ -12,6 +12,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+node scripts/check-versions.mjs
+
 PREV=$(cat .build 2>/dev/null || echo 0)
 echo "== 发号交给 beforeBuildCommand（当前游标 ${PREV}），开始打包 =="
 if ! npx tauri build "$@"; then

@@ -88,7 +88,7 @@ for (const rule of MD_SPEC as { tag?: Tag | readonly Tag[] }[]) {
 test("A 覆盖度：语法树里的每个 tag 要么被着色，要么确认默认样式不管它", () => {
   const leaked: string[] = [];
   for (const tg of treeTags()) {
-    if (!covered.has(tg) && !EXEMPT.has(tg)) leaked.push(String(tg.name ?? "?"));
+    if (!covered.has(tg) && !EXEMPT.has(tg)) leaked.push(String(tg));
   }
   assert.deepEqual(leaked, [], `这些 tag 会被 CodeMirror 默认配色补色：${leaked.join(", ")}`);
 });

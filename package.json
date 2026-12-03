@@ -1,0 +1,13 @@
+{
+  "name": "folio-workspace",
+  "private": true,
+  "description": "Folio 仓库入口：转发脚本到 source/ 前端工程，供 IDE 运行按钮直接预览",
+  "scripts": {
+    "dev": "npm --prefix source run dev",
+    "build": "npm --prefix source run build",
+    "test": "npm --prefix source test",
+    "typecheck": "npm --prefix source run typecheck",
+    "preview": "npm --prefix source run preview",
+    "tauri:dev": "npm --prefix source run tauri -- dev"
+  }
+}

@@ -4,7 +4,7 @@
 
 Folio 是一个本地优先的 Markdown 阅读器。你可以直接打开一个文件夹，把里面的 `.md` 文档当作一本书来读；也可以切换成编辑模式修改内容，或导出为 HTML、PDF。文档保存在本地，不需要先导入云端。
 
-当前版本：`0.2.1`
+当前版本：见 `source/package.json`（已发布版本见 GitHub Releases）
 
 支持平台：Windows 10 1903+ / Windows 11
 
@@ -31,7 +31,7 @@ Folio 是一个本地优先的 Markdown 阅读器。你可以直接打开一个�
 构建后的 Windows 安装包位于：
 
 ```text
-source/target/release/bundle/nsis/Folio_0.2.1.N_x64-setup.exe
+source/target/release/bundle/nsis/Folio_<主.次.修>_x64-setup.exe
 ```
 
 安装后可直接打开 `.md` 文件，或从应用内选择要作为书库的文件夹。
@@ -119,7 +119,7 @@ npm run build            # 类型检查与生产构建
 
 ## 当前状态
 
-- Windows 桌面版正在持续迭代，当前版本为 `0.2.1`。
+- Windows 桌面版正在持续迭代，当前版本见 `source/package.json`。
 - `source/` 是正式产品工程；`prototype/` 是交互参考和回归基线。
 - 编辑窗右键菜单（N-CTX-01）已实现：三行等分图标、剪贴板操作、列表连点插入、表格/标题/代码块子面板，一级与二级菜单会按光标位置翻转/夹取；实现见 `source/src/lib/mdInsert.ts`、`source/src/components/Overlays.tsx`、`source/src/components/EditorPane.tsx`。
 - 项目优先保证本地阅读体验、Markdown 渲染质量和长文档导航。

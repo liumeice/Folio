@@ -13,9 +13,6 @@ import { RANGE, clampNum } from "./typography";
 import { flipTaskInSrc, headingsOfSrc } from "./md";
 import { countWords } from "./wordcount";
 
-/** 「此电脑」虚拟节点的路径哨兵（与 folio-fs::MY_PC 一致） */
-export const MY_PC = "::my-pc";
-
 /** 目录列举：应用内选择对话框的数据源（§8.6）。浏览器回退层没有磁盘树——
  * 该环境的选择走遗留的原生 input（浏览器自身行为，不是产品形态），这里只兜空。 */
 async function apiListDir(path: string): Promise<DirListing> {
@@ -321,6 +318,14 @@ async function apiImportSettings(): Promise<ImportResult> {
 async function apiDrainPending(): Promise<string[]> {
   return isTauri ? invoke("drain_pending") : [];
 }
+/** 日志目录（关于/设置页「打开日志目录」）；浏览器 mock 没有磁盘日志，返回空串。 */
+async function apiLogDir(): Promise<string> {
+  return isTauri ? invoke<string>("log_dir") : "";
+}
+/** 首启崩溃标记（只读；浏览器 mock 恒 false）。 */
+async function apiTakeCrashFlag(): Promise<boolean> {
+  return isTauri ? invoke<boolean>("take_crash_flag") : false;
+}
 function onOpenRequest(cb: (req: OpenRequest) => void): () => void {
   if (!isTauri) return () => undefined;
   let disposed = false;
@@ -477,7 +482,7 @@ import guideEnMd from "../assets/guide.en-US.md?raw";
 import rustMd from "../assets/rust-notes.md?raw";
 
 /* mock 演示文件名（check-i18n 允许集：api mock 草稿名/正文）——只留这一处字面量，其余引用常量 */
-const RUST_MOCK_NAME_ZH = "Rust 学习笔记.md";
+const RUST_MOCK_NAME_ZH = "Rust 学习笔记.md"; /* i18n-allow: mock 演示文件名 */
 const rustMockName = (en: boolean) => (en ? "Rust Notes.md" : RUST_MOCK_NAME_ZH);
 
 const rustEnMd = `# Rust Notes
@@ -1049,6 +1054,8 @@ export const api = {
   exportSettings: apiExportSettings,
   importSettings: apiImportSettings,
   drainPending: apiDrainPending,
+  logDir: apiLogDir,
+  takeCrashFlag: apiTakeCrashFlag,
   listDir: apiListDir,
   mdCount: apiMdCount,
   newDocDraft: apiNewDocDraft,

@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /source
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      rust-dev:
+        dependency-type: development
+  - package-ecosystem: npm
+    directory: /source
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      npm-dev:
+        dependency-type: development
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5

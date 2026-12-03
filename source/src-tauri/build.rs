@@ -14,12 +14,10 @@ fn main() {
     // 任何入口/任何 agent 实例自动累号）→ 两者皆无（cargo check / tauri dev）跳过，行为如旧。
     #[cfg(windows)]
     let ver: Option<String> = std::env::var("FOLIO_VERSION").ok().or_else(|| {
-        std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build-version"),
-        )
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build-version"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     });
 
     #[cfg(windows)]

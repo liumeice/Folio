@@ -15,7 +15,7 @@ const CJK = /[㐀-䶿一-鿿豈-﫿]/;
 
 /** 允许出现中文的路径（源语言目录）与文本（语言名/技术名词/测试断言） */
 const FILE_ALLOW = [/[/\\]lib[/\\]i18n[/\\]catalog[/\\]zh-CN\.ts$/, /\.test\.tsx?$/];
-const TEXT_ALLOW = [/^简体中文$/, /^English$/, /^正在打开文档…$/, /^开发版$|^正式版$/];
+const TEXT_ALLOW = [/^简体中文$/, /^English$/, /^正在打开文档…$/, /^开发版$|^正式版$/, /^界面语言已切换为简体中文$/];
 
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -34,6 +34,7 @@ const hits = [];
 for (const file of walk(SRC)) {
   if (FILE_ALLOW.some((re) => re.test(file))) continue;
   const text = fs.readFileSync(file, "utf8");
+  const lines = text.split(/\r?\n/);
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const visit = (node) => {
     let value = null;
@@ -42,7 +43,12 @@ for (const file of walk(SRC)) {
     else if (ts.isJsxText(node)) value = node.text;
     if (value && CJK.test(value) && !TEXT_ALLOW.some((re) => re.test(value.trim()))) {
       const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-      hits.push({ file: path.relative(root, file), line: line + 1, value: value.trim().slice(0, 80) });
+      // 行内豁免：字符串/JSX 文本起始行含 /* i18n-allow: 理由 */ 时跳过。
+      // 只认起始行；多行模板字符串请把注释放在字面量起始行。
+      const allowLine = /\/\*\s*i18n-allow\b/.test(lines[line] ?? "");
+      if (!allowLine) {
+        hits.push({ file: path.relative(root, file), line: line + 1, value: value.trim().slice(0, 80) });
+      }
     }
     ts.forEachChild(node, visit);
   };
