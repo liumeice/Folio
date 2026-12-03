@@ -2,7 +2,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setLocale } from "../../src/lib/i18n/index.ts";
 import { pdfExportName } from "../../src/lib/pdfname.ts";
+
+// 兜底文件名走 t()，依赖当前 locale；测试固定中文，避免 CI（en-US）与开发机（zh-CN）结果不同。
+setLocale("zh-CN");
 
 test("常规文档名：换后缀为 .pdf", () => {
   assert.equal(pdfExportName("readme.md"), "readme.pdf");

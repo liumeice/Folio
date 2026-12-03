@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setLocale } from "../../src/lib/i18n/index.ts";
 import {
   allDirKeys,
   buildLibTree,
@@ -14,6 +15,9 @@ import {
   rootOf,
 } from "../../src/lib/libtree.ts";
 import type { DocMeta } from "../../src/lib/types.ts";
+
+// 兜底桶名字走 t()，依赖当前 locale；测试固定中文，避免 CI（en-US）与开发机（zh-CN）结果不同。
+setLocale("zh-CN");
 
 function doc(path: string, mtime = 0, over: Partial<DocMeta> = {}): DocMeta {
   const fileName = path.split(/[\\/]/).pop() as string;
