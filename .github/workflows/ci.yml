@@ -25,6 +25,8 @@ jobs:
           cache: npm
           cache-dependency-path: source/package-lock.json
       - run: npm ci
+      - name: Toolchain versions
+        run: node -v && npm -v
       - run: npm run typecheck
       - run: npm run check:i18n
       - run: npm run check:ipc

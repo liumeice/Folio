@@ -62,7 +62,10 @@ jobs:
           updaterJsonPreferNsis: true
           args: "--bundles nsis,msi"
 
-      - name: Smoke（刚构建的 exe）
+      - name: Smoke（刚构建的 exe，尽力而为）
+        # GitHub Windows runner 无交互桌面；GUI/WebView2 冒烟在 runner 上可能不稳。
+        # 本地必须跑通；release 里不因它阻断签名产物与 SHA256/pdb 上传。
+        continue-on-error: true
         run: node scripts/smoke-window.mjs --exe target/release/folio-app.exe
 
       - name: SHA256SUMS + pdb
