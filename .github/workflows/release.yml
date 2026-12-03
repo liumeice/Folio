@@ -93,7 +93,7 @@ jobs:
           updaterJsonPreferNsis: true
           args: "--bundles nsis,msi"
 
-      - name: - name: Apply release notes
+      - name: Apply release notes
         # tauri-action v0 找到已存在的 draft 时不会更新正文，这里用 gh 显式覆盖。
         shell: bash
         working-directory: .
