@@ -49,6 +49,35 @@ jobs:
           node scripts/check-versions.mjs
           cargo metadata --format-version 1 --locked > /dev/null
 
+      - name: Read release notes
+        id: notes
+        shell: bash
+        working-directory: .
+        run: |
+          file="release-notes/${GITHUB_REF_NAME}.md"
+          if [ ! -f "$file" ]; then
+            echo "::warning::缺少 $file，使用 新增/改进/修复 空模板"
+            cat > /tmp/folio-release-notes.md <<'EOF'
+          ## 新增
+
+          -
+
+          ## 改进
+
+          -
+
+          ## 修复
+
+          -
+          EOF
+            file=/tmp/folio-release-notes.md
+          fi
+          {
+            echo "body<<EOF"
+            cat "$file"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v0
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         with:
@@ -57,7 +86,8 @@ jobs:
           releaseName: "Folio ${{ github.ref_name }}"
           releaseDraft: true
           prerelease: false
-          generateReleaseNotes: true
+          generateReleaseNotes: false
+          releaseBody: ${{ steps.notes.outputs.body }}
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
           args: "--bundles nsis,msi"

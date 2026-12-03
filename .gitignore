@@ -92,6 +92,7 @@ _webview_shot.png
 !CONTRIBUTING.md
 !CHANGELOG.md
 !.github/pull_request_template.md
+!release-notes/*.md
 
 # ---------- Playwright / SBOM 产物 ----------
 playwright-report/
