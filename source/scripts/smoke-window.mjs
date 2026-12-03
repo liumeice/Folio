@@ -201,6 +201,11 @@ async function main() {
       /* best effort */
     }
     console.error(`SMOKE FAILED: ${e.message}`);
+    if (process.env.GITHUB_ACTIONS === "true") {
+      // 让失败原因进入 check-run annotation；日志无权限时也能在 Actions 页面看到。
+      const msg = String(e.message).replace(/%/g, "%25").replace(/\r?\n/g, "%0A");
+      console.error(`::error title=Smoke failed::${msg}`);
+    }
     console.error(`artifacts: ${artifactDir}`);
     process.exitCode = 1;
   } finally {

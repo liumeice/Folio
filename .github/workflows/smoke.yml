@@ -1,0 +1,26 @@
+# 手动 GUI 冒烟：不进入 release 流水线，避免 GitHub 托管 runner 无交互桌面时产生红 annotation。
+# 需要时在 Actions → GUI Smoke → Run workflow 手动触发；自建 Windows runner 更可靠。
+name: GUI Smoke
+on: workflow_dispatch
+permissions: { contents: read }
+concurrency: { group: gui-smoke, cancel-in-progress: true }
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash, working-directory: source } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+      - run: npm ci
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: source }
+      - name: Build exe（不打安装包）
+        run: npx tauri build --no-bundle
+      - name: Real-window smoke
+        run: node scripts/smoke-window.mjs --exe target/release/folio-app.exe

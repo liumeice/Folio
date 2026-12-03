@@ -104,12 +104,6 @@ jobs:
           gh release edit "${GITHUB_REF_NAME}" --notes-file "$notes" --draft
           echo "release notes applied from $notes"
 
-      - name: Smoke（刚构建的 exe，尽力而为）
-        # GitHub Windows runner 无交互桌面；GUI/WebView2 冒烟在 runner 上可能不稳。
-        # 本地必须跑通；release 里不因它阻断签名产物与 SHA256/pdb 上传。
-        continue-on-error: true
-        run: node scripts/smoke-window.mjs --exe target/release/folio-app.exe
-
       - name: SHA256SUMS + pdb
         shell: pwsh
         run: |
@@ -117,8 +111,11 @@ jobs:
           $files | Get-FileHash -Algorithm SHA256 | ForEach-Object {
             "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf)
           } | Set-Content SHA256SUMS.txt -Encoding ascii
-          if (Test-Path target/release/folio_app.pdb) {
-            Compress-Archive -Path target/release/folio_app.pdb -DestinationPath folio-app.pdb.zip -Force
+          $pdb = Get-ChildItem target/release/folio*.pdb -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($pdb) {
+            Compress-Archive -Path $pdb.FullName -DestinationPath folio-app.pdb.zip -Force
+          } else {
+            Write-Warning "未找到 folio*.pdb，跳过 pdb 附件"
           }
           gh release upload "${env:GITHUB_REF_NAME}" SHA256SUMS.txt --clobber
           if (Test-Path folio-app.pdb.zip) {
