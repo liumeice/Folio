@@ -9,7 +9,7 @@ import type { CalloutKind, EditorCmd, InsertLabels, ListKind, WrapKind } from ".
 import { useStore } from "../lib/store";
 import type { CtxTarget } from "../lib/ui";
 import * as ui from "../lib/ui";
-import { checkAndInstall, classifyUpdateError } from "../lib/updater";
+import { checkAndInstall, classifyUpdateError, progressPercent, type UpdatePhase } from "../lib/updater";
 import { APP_VERSION, IS_DEV } from "../lib/version";
 import { countWords } from "../lib/wordcount";
 
@@ -233,95 +233,217 @@ export function AboutModal() {
 export function UpdatePrompt() {
   const s = useStore();
   const [error, setError] = createSignal<string | null>(null);
-  const [status, setStatus] = createSignal<string | null>(null);
+  const [phase, setPhase] = createSignal<UpdatePhase>("idle");
+  const [received, setReceived] = createSignal(0);
+  const [total, setTotal] = createSignal<number | null>(null);
+  const [signatureError, setSignatureError] = createSignal(false);
   const version = () => ui.updateAvailable() ?? "";
+  const pct = () => progressPercent(received(), total());
+  const indeterminate = () => phase() === "installing" || (phase() === "downloading" && pct() === null);
+  const resetProgress = () => {
+    setError(null);
+    setPhase("idle");
+    setReceived(0);
+    setTotal(null);
+    setSignatureError(false);
+  };
+  /* 无论从哪条路径关闭，下次打开都回到「发现新版本」提醒，而不是残留上次的进度/错误态。 */
+  createEffect(
+    on(
+      ui.updatePromptOpen,
+      (open) => {
+        if (open) resetProgress();
+      },
+      { defer: true },
+    ),
+  );
   const later = () => {
     if (ui.updateBusy()) return;
-    setError(null);
-    setStatus(null);
+    resetProgress();
     ui.setUpdatePromptOpen(false);
   };
+  const RELEASES_URL = "https://github.com/liumeice/Folio/releases/latest";
+  async function openReleases() {
+    if (isTauri) {
+      try {
+        const { openUrl } = await import("@tauri-apps/plugin-opener");
+        await openUrl(RELEASES_URL);
+      } catch {
+        s.toast(t("about.openLinkFailed"));
+      }
+    } else {
+      window.open(RELEASES_URL, "_blank", "noopener");
+    }
+  }
   async function upgrade() {
     if (ui.updateBusy()) return;
     setError(null);
-    setStatus(null);
+    setSignatureError(false);
+    setReceived(0);
+    setTotal(null);
+    setPhase("downloading");
     ui.setUpdateBusy(true);
     try {
-      const started = await checkAndInstall((phase, detail) => {
-        if (phase === "downloading") setStatus(t("about.update.downloading", { version: detail ?? version() }));
-      });
+      const started = await checkAndInstall(
+        (next, detail) => {
+          if (next === "downloading") {
+            setPhase("downloading");
+            if (detail) ui.setUpdateAvailable(detail);
+          } else if (next === "installing") {
+            setPhase("installing");
+          } else if (next === "ready") {
+            setPhase("ready");
+          }
+        },
+        (progress) => {
+          setReceived(progress.received);
+          setTotal(progress.total);
+        },
+      );
       if (!started) {
+        resetProgress();
         ui.setUpdateAvailable(null);
         ui.setUpdatePromptOpen(false);
         s.toast(t("about.update.latest"));
       }
     } catch (e) {
-      setStatus(null);
       const kind = classifyUpdateError(e);
-      setError(kind === "signature" ? t("about.update.signatureFailed") : t("update.prompt.failed"));
+      setSignatureError(kind === "signature");
+      setError(kind === "signature" ? t("about.update.signatureFailed") : t("update.progress.downloadFailed"));
+      setPhase("error");
     } finally {
       ui.setUpdateBusy(false);
     }
   }
+  const progressTitle = () =>
+    phase() === "downloading"
+      ? t("update.progress.downloading")
+      : phase() === "installing"
+        ? t("update.progress.installing")
+        : phase() === "ready"
+          ? t("update.progress.ready")
+          : t("update.progress.failed");
   return (
     <Show when={ui.updatePromptOpen()}>
       <OverlayShell id="update-overlay" mid open onClose={later}>
-        <section class="modal update-modal" role="dialog" aria-modal="true" aria-labelledby="update-title">
-          <header class="modal-h">
-            <span class="mi2">
-              <svg class="ico ico-18">
-                <use href="#i-download" />
-              </svg>
-            </span>
-            <div style={{ "min-width": "0" }}>
-              <div class="mt" id="update-title">
-                {t("update.prompt.title")}
+        <Show
+          when={phase() !== "idle"}
+          fallback={
+            <section class="modal update-modal" role="dialog" aria-modal="true" aria-labelledby="update-title">
+              <header class="modal-h">
+                <span class="mi2">
+                  <svg class="ico ico-18">
+                    <use href="#i-download" />
+                  </svg>
+                </span>
+                <div style={{ "min-width": "0" }}>
+                  <div class="mt" id="update-title">
+                    {t("update.prompt.title")}
+                  </div>
+                  <div class="md2">{t("update.prompt.sub", { current: APP_VERSION, version: version() })}</div>
+                </div>
+                <span class="sp" />
+                <button
+                  type="button"
+                  class="x"
+                  aria-label={t("update.prompt.later")}
+                  title={t("update.prompt.later")}
+                  onClick={later}
+                >
+                  <svg class="ico ico-14">
+                    <use href="#i-x" />
+                  </svg>
+                </button>
+              </header>
+              <div class="modal-b">
+                <p class="update-desc">{t("update.prompt.desc")}</p>
+                <div class="ask-note">{t("update.prompt.note")}</div>
               </div>
-              <div class="md2">{t("update.prompt.sub", { current: APP_VERSION, version: version() })}</div>
+              <footer class="modal-f">
+                <span class="sp" />
+                <span class="mfb">
+                  <button class="btn" ref={(el) => queueMicrotask(() => el.focus())} onClick={later}>
+                    {t("update.prompt.later")}
+                  </button>
+                  <button class="btn primary" onClick={() => void upgrade()}>
+                    {t("update.prompt.upgrade")}
+                  </button>
+                </span>
+              </footer>
+            </section>
+          }
+        >
+          <section
+            class="modal update-progress-card"
+            data-state={phase()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-progress-title"
+            tabIndex={-1}
+            ref={(el) => queueMicrotask(() => el.focus())}
+          >
+            <div class="up-head">
+              <span class="up-ico">
+                <svg class="ico">
+                  <use href={phase() === "ready" ? "#i-check" : phase() === "error" ? "#i-warn" : "#i-download"} />
+                </svg>
+              </span>
+              <div class="up-title" id="update-progress-title">
+                {progressTitle()}
+                <Show when={(phase() === "downloading" || phase() === "installing") && version()}>
+                  <span class="up-ver">v{version()}</span>
+                </Show>
+              </div>
             </div>
-            <span class="sp" />
-            <button
-              type="button"
-              class="x"
-              aria-label={t("update.prompt.later")}
-              title={t("update.prompt.later")}
-              disabled={ui.updateBusy()}
-              onClick={later}
-            >
-              <svg class="ico ico-14">
-                <use href="#i-x" />
-              </svg>
-            </button>
-          </header>
-          <div class="modal-b">
-            <p class="update-desc">{t("update.prompt.desc")}</p>
-            <Show when={status()}>
-              <div class="update-status">{status()}</div>
+            <Show when={phase() !== "error"}>
+              <div class="up-progress">
+                <div
+                  class="up-track"
+                  role="progressbar"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow={phase() === "ready" ? 100 : indeterminate() ? undefined : (pct() ?? undefined)}
+                >
+                  <div
+                    class="up-fill"
+                    classList={{ indet: indeterminate() }}
+                    style={{
+                      width:
+                        phase() === "ready"
+                          ? "100%"
+                          : phase() === "downloading" && pct() !== null
+                            ? `${pct()}%`
+                            : undefined,
+                    }}
+                  />
+                </div>
+                <Show when={phase() === "installing" || (phase() === "downloading" && pct() !== null)}>
+                  <div class="up-pct">
+                    {phase() === "installing" ? t("update.progress.installingShort") : `${pct()}%`}
+                  </div>
+                </Show>
+              </div>
             </Show>
-            <Show when={error()}>
-              <div class="update-error" role="alert">
+            <Show when={phase() === "ready"}>
+              <div class="up-hint">{t("update.progress.restarting")}</div>
+            </Show>
+            <Show when={phase() === "error"}>
+              <div class="up-hint" role="alert">
                 {error()}
               </div>
+              <div class="up-actions">
+                <Show when={!signatureError()}>
+                  <button type="button" class="btn primary" onClick={() => void upgrade()}>
+                    {t("update.progress.retry")}
+                  </button>
+                </Show>
+                <button type="button" class="btn" onClick={() => void openReleases()}>
+                  {t("update.progress.manual")}
+                </button>
+              </div>
             </Show>
-            <div class="ask-note">{t("update.prompt.note")}</div>
-          </div>
-          <footer class="modal-f">
-            <span class="sp" />
-            <span class="mfb">
-              <button
-                class="btn"
-                ref={(el) => queueMicrotask(() => el.focus())}
-                disabled={ui.updateBusy()}
-                onClick={later}
-              >
-                {t("update.prompt.later")}
-              </button>
-              <button class="btn primary" disabled={ui.updateBusy()} onClick={() => void upgrade()}>
-                {ui.updateBusy() ? t("update.prompt.upgrading") : t("update.prompt.upgrade")}
-              </button>
-            </span>
-          </footer>
-        </section>
+          </section>
+        </Show>
       </OverlayShell>
     </Show>
   );

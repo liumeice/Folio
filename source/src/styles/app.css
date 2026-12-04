@@ -878,6 +878,30 @@ svg{display:block}
 .update-error{margin-top:10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line));
   border-radius:var(--r-2);background:color-mix(in srgb,var(--warn) 6%,transparent);
   font-size:11.5px;line-height:1.7;color:var(--warn)}
+/* ── 更新下载进度（2026-12-04，原型 prototype/update-progress.html）──
+ * 下载中只保留：图标 / 标题+版本 / 进度条 / 百分比；图标直出，不套底色块。 */
+.update-progress-card{width:min(400px,94vw);padding:20px 22px 22px;display:flex;flex-direction:column;gap:16px}
+.up-head{display:flex;align-items:center;gap:10px;min-width:0}
+.up-ico{width:20px;height:20px;border-radius:0;display:grid;place-items:center;background:none;color:var(--accent);flex:none}
+.up-ico .ico{width:20px;height:20px}
+.up-title{font-size:14.5px;font-weight:650;letter-spacing:.01em;color:var(--text);white-space:nowrap}
+.up-ver{font-size:12px;font-weight:500;color:var(--text-3);letter-spacing:0;margin-left:6px;font-variant-numeric:tabular-nums}
+.up-progress{display:flex;align-items:center;gap:12px}
+.up-track{flex:1;height:6px;border-radius:999px;background:var(--bg-active);overflow:hidden;position:relative}
+.up-fill{height:100%;width:0;border-radius:inherit;background:var(--accent);transition:width .18s linear}
+.up-fill.indet{width:36%;animation:up-indet 1.15s ease-in-out infinite}
+@keyframes up-indet{0%{transform:translateX(-45%)}100%{transform:translateX(235%)}}
+.up-pct{width:46px;text-align:right;font-size:12px;font-weight:600;color:var(--text-2);font-variant-numeric:tabular-nums;flex:none}
+.up-hint{font-size:11.5px;line-height:1.6;color:var(--text-3);margin-top:-4px}
+.up-actions{display:flex;gap:8px;margin-top:-2px}
+.update-progress-card[data-state="ready"] .up-ico{color:var(--ok)}
+.update-progress-card[data-state="error"] .up-ico{color:var(--warn)}
+.update-progress-card[data-state="error"] .up-hint{color:var(--warn)}
+.update-progress-card[data-state="installing"] .up-track{background:color-mix(in srgb,var(--accent) 14%,var(--bg-active))}
+@media (prefers-reduced-motion:reduce){
+  .up-fill{transition:none}
+  .up-fill.indet{animation:none;width:100%;opacity:.55}
+}
 .krow{display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--text-2)}
 
 /* ── 关于对话框标签行（对齐原型 .about-stack；原 .about-tags 无样式定义，属死类）── */
