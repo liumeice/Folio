@@ -1,6 +1,7 @@
 # Folio PR 门禁（Windows 单平台）
 name: CI
 on:
+  workflow_dispatch:
   pull_request:
     paths-ignore:
       - "docs/**"
