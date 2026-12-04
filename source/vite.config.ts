@@ -23,7 +23,9 @@ export default defineConfig(({ command }) => {
     server: {
       port: 5173,
       strictPort: true,
-      watch: { ignored: ["**/src-tauri/**"] },
+      // Cargo workspace 的 target/ 在 source/ 下（不是 src-tauri/target）；编译时
+      // folio_app_lib.dll 等产物会被 Vite watcher 命中并报 EBUSY，必须一并忽略。
+      watch: { ignored: ["**/src-tauri/**", "**/target/**"] },
     },
     build: {
       target: "es2022",
