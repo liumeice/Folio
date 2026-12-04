@@ -64,6 +64,29 @@ fn scan_incremental_and_roots() {
 }
 
 #[test]
+fn scan_truncated_is_incomplete_and_keeps_existing_docs() {
+    let (db, dir) = setup("scan-truncated");
+    let docs = dir.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(docs.join("a.md"), "# A\n\n一").unwrap();
+    std::fs::write(docs.join("b.md"), "# B\n\n二").unwrap();
+
+    let r1 = scan(&db, docs.to_str().unwrap()).unwrap();
+    assert_eq!(r1.inserted, 2);
+    assert!(r1.complete, "完整扫描");
+
+    let mut st = db.settings().unwrap();
+    st.scan_limit = Some(1);
+    db.set_settings(&st).unwrap();
+    let r2 = scan(&db, docs.to_str().unwrap()).unwrap();
+    assert_eq!(r2.truncated, 1, "超限 1 篇");
+    assert!(!r2.complete, "截断=不完整扫描");
+    assert_eq!(r2.removed, 0, "不完整扫描不得清理未扫到的登记");
+    assert_eq!(db.list_docs().unwrap().len(), 2, "两篇登记都保留");
+    assert_eq!(db.list_roots().unwrap().len(), 1);
+}
+
+#[test]
 fn save_conflict_then_force() {
     let (db, dir) = setup("conflict");
     let f = dir.join("c.md");

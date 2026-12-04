@@ -163,12 +163,23 @@ export interface ScanReport {
   prevDemoted: number;
   /** 达到扫描上限而被丢弃的文件数（PERF-01：>0 时必须向用户明示"未索引"；total = 已登记 + 此数 = 真实总数） */
   truncated: number;
+  /** false = 本次存在 read_dir/read_md 失败或截断；未执行「未扫描文档」清理 */
+  complete: boolean;
+  /** read_dir 失败次数（子目录不可读等） */
+  ioErrors: number;
+  /** 文件存在但 read_md 失败次数 */
+  readFailed: number;
 }
+
+export type OpenKind = "slug" | "file" | "folder" | "missing";
+export type OpenSource = "deep-link" | "argv";
 
 export interface OpenRequest {
   slug: string | null;
   path: string | null;
   sec: string | null;
+  kind: OpenKind;
+  source: OpenSource;
 }
 
 /* 应用内选择对话框的数据源（folio-fs::list_dir；UI 规范 v1.1 §8.6） */

@@ -13,7 +13,15 @@ import {
 } from "./components/SidePanels";
 import Splitter from "./components/Splitter";
 import TitleBar from "./components/TitleBar";
-import { formatDocument, newDoc, pickAndOpen, quitApp, redoDocument, undoDocument } from "./lib/actions";
+import {
+  formatDocument,
+  newDoc,
+  openFolderByPath,
+  pickAndOpen,
+  quitApp,
+  redoDocument,
+  undoDocument,
+} from "./lib/actions";
 import { api } from "./lib/api";
 import { useStore } from "./lib/store";
 import * as ui from "./lib/ui";
@@ -128,12 +136,8 @@ export default function App() {
       const kind = await api.pathKind(p);
       if (kind === "dir") {
         try {
-          const r = await api.scanFolder(p);
-          s.toast(
-            tr("app.toast.folderOpened", { inserted: r.inserted, updated: r.updated, removed: r.removed }) +
-              (r.truncated ? tr("app.toast.folderOpenedTruncated", { count: r.truncated }) : ""),
-          );
-          s.setSide("library"); // 2026-11-16：拖入文件夹=打开库，自动切到文档库面板
+          // 走唯一文件夹入口：串行队列 + 两阶段扫描（v2.1）
+          await openFolderByPath(s, p, { rescanSame: false });
         } catch (e) {
           s.toast(tr("app.toast.openFolderFailed") + ui.fmtErr(e));
         }

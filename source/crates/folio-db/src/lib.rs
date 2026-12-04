@@ -19,6 +19,14 @@ pub struct Db {
     read: Mutex<Connection>,
 }
 
+/// 扫描提交结果：旧根切换统计 + 本次清理条数。
+#[derive(Debug, Clone)]
+pub struct ScanCommit {
+    pub prev_root: Option<String>,
+    pub prev_demoted: usize,
+    pub removed: usize,
+}
+
 /// 扫描快照行：调用方在文件系统遍历阶段用它判断「未变/要更新/新增」，避免逐文件回 DB 取 meta。
 #[derive(Debug, Clone)]
 pub struct ScanRow {
@@ -192,32 +200,25 @@ impl Db {
         mark_in_library: &[i64],
         scanned: &HashSet<String>,
     ) -> Result<usize> {
+        self.with_tx(|c| apply_scan_tx(c, root, writes, mark_in_library, scanned))
+    }
+
+    /// 两阶段扫描的提交：**同一个事务**内完成库根切换、批量 upsert、库归属补记与清理。
+    /// `complete=false`（IO 失败/读失败/截断）时只写不删：未扫到的旧登记原样保留。
+    pub fn commit_scan(
+        &self,
+        root: &Path,
+        writes: &[DocUpsert],
+        mark_in_library: &[i64],
+        scanned: &HashSet<String>,
+        complete: bool,
+    ) -> Result<ScanCommit> {
         self.with_tx(|c| {
-            for d in writes {
-                upsert_prepared(c, d)?;
-            }
-            {
-                let mut st = c.prepare_cached("UPDATE documents SET in_library = 1 WHERE id = ?1")?;
-                for id in mark_in_library {
-                    st.execute(params![id])?;
-                }
-            }
-            let root_str = root.to_string_lossy().into_owned();
-            let rows: Vec<(i64, String)> = {
-                let mut st = c.prepare("SELECT id, path FROM documents WHERE in_library = 1")?;
-                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            let mut removed = 0usize;
-            for (id, path) in rows {
-                let p = path.to_lowercase();
-                if !schema::path_under(&path, &root_str) || scanned.contains(&p) {
-                    continue;
-                }
-                purge_conn(c, id)?;
-                removed += 1;
-            }
-            Ok(removed)
+            let root_str = root.to_string_lossy();
+            let (prev_root, prev_demoted) = replace_root_tx(c, &root_str)?;
+            write_scan_rows(c, writes, mark_in_library)?;
+            let removed = if complete { purge_unscanned_tx(c, root, scanned)? } else { 0 };
+            Ok(ScanCommit { prev_root, prev_demoted, removed })
         })
     }
 
@@ -696,38 +697,7 @@ impl Db {
     /// **只关旧、不提新**：新根之下已有登记的入库由调用方紧接着的扫描负责
     /// （`commands::scan` 的 unchanged 分支会补 `in_library`），所以本方法必须早于扫描调用。
     pub fn replace_root(&self, path: &str) -> Result<(Option<String>, usize)> {
-        let keep = schema::norm_dir(path);
-        self.with_tx(|c| {
-            let rows: Vec<(i64, String)> = {
-                let mut st = c.prepare("SELECT id, path FROM roots ORDER BY id")?;
-                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            let mut prev: Option<String> = None;
-            let mut demoted = 0usize;
-            for (id, rp) in rows {
-                if schema::norm_dir(&rp) == keep {
-                    continue;
-                }
-                c.execute("DELETE FROM roots WHERE id = ?1", params![id])?;
-                let docs: Vec<(i64, String)> = {
-                    let mut st = c.prepare("SELECT id, path FROM documents WHERE in_library = 1 AND builtin = 0")?;
-                    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                    rows.collect::<rusqlite::Result<Vec<_>>>()?
-                };
-                for (did, dp) in &docs {
-                    // 新旧根嵌套时，仍在新根之下的条目不降级——紧接着的扫描会把它们重新入库
-                    if !schema::path_under(dp, &rp) || schema::path_under(dp, path) {
-                        continue;
-                    }
-                    c.execute("UPDATE documents SET in_library = 0, pinned = 0 WHERE id = ?1", params![did])?;
-                    demoted += 1;
-                }
-                prev = Some(rp);
-            }
-            c.execute("INSERT OR IGNORE INTO roots(path) VALUES(?1)", params![path])?;
-            Ok((prev, demoted))
-        })
+        self.with_tx(|c| replace_root_tx(c, path))
     }
 
     pub fn add_root(&self, path: &str) -> Result<()> {
@@ -792,6 +762,83 @@ impl Db {
             Ok(())
         })
     }
+}
+
+/// 单库根切换的事务内版本（供 `replace_root` 与 `commit_scan` 复用）。
+fn replace_root_tx(c: &Connection, path: &str) -> rusqlite::Result<(Option<String>, usize)> {
+    let keep = schema::norm_dir(path);
+    let rows: Vec<(i64, String)> = {
+        let mut st = c.prepare("SELECT id, path FROM roots ORDER BY id")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut prev: Option<String> = None;
+    let mut demoted = 0usize;
+    for (id, rp) in rows {
+        if schema::norm_dir(&rp) == keep {
+            continue;
+        }
+        c.execute("DELETE FROM roots WHERE id = ?1", params![id])?;
+        let docs: Vec<(i64, String)> = {
+            let mut st = c.prepare("SELECT id, path FROM documents WHERE in_library = 1 AND builtin = 0")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (did, dp) in &docs {
+            // 新旧根嵌套时，仍在新根之下的条目不降级——紧接着的扫描会把它们重新入库
+            if !schema::path_under(dp, &rp) || schema::path_under(dp, path) {
+                continue;
+            }
+            c.execute("UPDATE documents SET in_library = 0, pinned = 0 WHERE id = ?1", params![did])?;
+            demoted += 1;
+        }
+        prev = Some(rp);
+    }
+    c.execute("INSERT OR IGNORE INTO roots(path) VALUES(?1)", params![path])?;
+    Ok((prev, demoted))
+}
+
+/// 扫描写入的公共段：批量 upsert + 补库归属。
+fn write_scan_rows(c: &Connection, writes: &[DocUpsert], mark_in_library: &[i64]) -> rusqlite::Result<()> {
+    for d in writes {
+        upsert_prepared(c, d)?;
+    }
+    let mut st = c.prepare_cached("UPDATE documents SET in_library = 1 WHERE id = ?1")?;
+    for id in mark_in_library {
+        st.execute(params![id])?;
+    }
+    Ok(())
+}
+
+/// 清理「库根下、本次未扫到」的登记；只在完整扫描时调用。
+fn purge_unscanned_tx(c: &Connection, root: &Path, scanned: &HashSet<String>) -> rusqlite::Result<usize> {
+    let root_str = root.to_string_lossy().into_owned();
+    let rows: Vec<(i64, String)> = {
+        let mut st = c.prepare("SELECT id, path FROM documents WHERE in_library = 1")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut removed = 0usize;
+    for (id, path) in rows {
+        let p = path.to_lowercase();
+        if !schema::path_under(&path, &root_str) || scanned.contains(&p) {
+            continue;
+        }
+        purge_conn(c, id)?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+fn apply_scan_tx(
+    c: &Connection,
+    root: &Path,
+    writes: &[DocUpsert],
+    mark_in_library: &[i64],
+    scanned: &HashSet<String>,
+) -> rusqlite::Result<usize> {
+    write_scan_rows(c, writes, mark_in_library)?;
+    purge_unscanned_tx(c, root, scanned)
 }
 
 /// 单篇写入的唯一 SQL 落点（普通保存与扫描批量共用）：
@@ -1394,6 +1441,28 @@ mod tests {
         assert_eq!(prev.as_deref(), Some(outer.to_str().unwrap()));
         assert_eq!(demoted, 0, "仍在新根之下：不降级");
         assert!(db.list_docs().unwrap().iter().find(|d| d.id == m.id).unwrap().in_library);
+    }
+
+    #[test]
+    fn commit_scan_incomplete_never_purges_unscanned_docs() {
+        let (db, dir) = tmp_db("commit-scan");
+        let root = dir.join("lib");
+        std::fs::create_dir_all(&root).unwrap();
+        let f = doc_file(&root, "a.md", "# A\n");
+        let m = db.upsert_document(&f, "# A\n", true).unwrap();
+
+        // 不完整扫描：空 scanned 也不许清理
+        let c = db.commit_scan(&root, &[], &[], &HashSet::new(), false).unwrap();
+        assert_eq!(c.removed, 0, "complete=false 不得 purge");
+        assert!(db.doc_by_path(&f.to_string_lossy()).unwrap().in_library);
+        assert_eq!(db.list_roots().unwrap(), vec![root.to_string_lossy().to_string()]);
+
+        // 完整扫描且文件未扫到：正常清理
+        let c = db.commit_scan(&root, &[], &[], &HashSet::new(), true).unwrap();
+        assert_eq!(c.removed, 1, "complete=true 才允许清理");
+        assert!(db.doc_by_path(&f.to_string_lossy()).is_err());
+        assert!(f.exists(), "DB 清理不动磁盘");
+        assert!(m.id > 0);
     }
 
     #[test]

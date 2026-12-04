@@ -1,6 +1,7 @@
 /* 弹层/搜索命中等瞬时 UI 态（不进 store——它们不是产品状态，是视图状态）。
  * 命中高亮与浮动条逻辑集中在这里：Reader 注册正文元素，palette 调用。 */
 import { createSignal } from "solid-js";
+import type { BookmarkColor } from "./bookmarkColors";
 import { type MessageKey, t } from "./i18n";
 import type { ApiError } from "./i18n/types.ts";
 import { escapeHtml } from "./md";
@@ -666,6 +667,7 @@ export interface AnnoItem {
   quote: string;
   section: string;
   note: string;
+  color: BookmarkColor;
 }
 export const [annoItems, setAnnoItems] = createSignal<AnnoItem[]>([]);
 let annoGoto: ((id: string) => void) | null = null;

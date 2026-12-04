@@ -1,6 +1,13 @@
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { confirmBox, pickAndOpen, pickFolderAndScan, renameFile, renameFolder } from "../lib/actions";
 import { api } from "../lib/api";
+import {
+  BOOKMARK_COLOR_OPTIONS,
+  type BookmarkColorFilter,
+  bookmarkColorLabelKey,
+  bookmarkColorValue,
+  bookmarkMatchesFilter,
+} from "../lib/bookmarkColors";
 import { encLabel } from "../lib/encoding";
 import { baseNameLen } from "../lib/filename";
 import { t, tp } from "../lib/i18n";
@@ -669,15 +676,53 @@ function RecentItem(props: { r: RecentDoc }) {
 export function BookmarksPanel() {
   const s = useStore();
   const items = () => ui.annoItems();
-  const alive = () => items().filter((x) => x.state !== "dead");
-  const dead = () => items().filter((x) => x.state === "dead");
+  const [query, setQuery] = createSignal("");
+  const [color, setColor] = createSignal<BookmarkColorFilter>("all");
+  const colorFilters = [{ id: "all" as const, labelKey: "anno.color.all" as const }, ...BOOKMARK_COLOR_OPTIONS];
+  const filtered = createMemo(() =>
+    items().filter((it) => bookmarkMatchesFilter(it, color(), query(), (c) => t(bookmarkColorLabelKey(c)))),
+  );
+  const alive = createMemo(() => filtered().filter((x) => x.state !== "dead"));
+  const dead = createMemo(() => filtered().filter((x) => x.state === "dead"));
   return (
     <>
-      <div class="side-head">
+      <div class="side-head anno-filter-head">
         <div class="side-title">
           {t("side.bookmarks.title")}
           <span class="sp" />
-          <span class="anno-count">{String(items().length)}</span>
+          <span class="anno-count">{String(filtered().length)}</span>
+        </div>
+        <label class="anno-search">
+          <svg class="ico ico-12">
+            <use href="#i-search" />
+          </svg>
+          <input
+            type="search"
+            value={query()}
+            placeholder={t("anno.searchPlaceholder")}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            spellcheck={false}
+          />
+        </label>
+        <div class="anno-color-filters" role="group" aria-label={t("anno.color.label")}>
+          <For each={colorFilters}>
+            {(item) => (
+              <button
+                type="button"
+                classList={{ on: color() === item.id }}
+                class={item.id === "all" ? "all" : "swatch"}
+                style={item.id === "all" ? undefined : { "--bm-color": bookmarkColorValue(item.id) }}
+                title={t(item.labelKey)}
+                aria-label={t(item.labelKey)}
+                aria-pressed={color() === item.id}
+                onClick={() => setColor(item.id)}
+              >
+                <Show when={item.id === "all"} fallback={<i />}>
+                  {t("anno.color.all")}
+                </Show>
+              </button>
+            )}
+          </For>
         </div>
       </div>
       <div class="side-body">
@@ -691,56 +736,24 @@ export function BookmarksPanel() {
             </div>
           }
         >
-          <div id="anno-list">
-            <For each={alive()}>
-              {(it) => (
-                <div
-                  class="anno-card"
-                  role="button"
-                  tabindex="0"
-                  title={t("anno.gotoHint")}
-                  onClick={() => ui.gotoAnno(it.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      ui.gotoAnno(it.id);
-                    }
-                  }}
-                >
-                  <div class="anno-card-head">
-                    <span class="anno-sec">{it.quote || t("anno.markTitle")}</span>
-                    <span class="anno-acts">
-                      <button
-                        class="anno-act"
-                        type="button"
-                        title={t("anno.delete")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          s.removeBookmark(it.id);
-                          s.toast(t("anno.deleted"));
-                        }}
-                      >
-                        <svg class="ico ico-12">
-                          <use href="#i-x" />
-                        </svg>
-                      </button>
-                    </span>
-                  </div>
-                  <div class="anno-meta">
-                    {t("reader.lineLabel", { line: it.line })}
-                    {it.state === "moved" ? " · " + t("anno.moved") : ""}
-                  </div>
-                  <Show when={it.note}>
-                    <div class="anno-note">{it.note}</div>
-                  </Show>
-                </div>
-              )}
-            </For>
-            <Show when={dead().length > 0}>
-              <div class="anno-sep-title">{t("anno.dead")}</div>
-              <For each={dead()}>
+          <Show when={filtered().length > 0} fallback={<div class="anno-empty">{t("anno.emptyFilter")}</div>}>
+            <div id="anno-list">
+              <For each={alive()}>
                 {(it) => (
-                  <div class="anno-card dead">
+                  <div
+                    class="anno-card"
+                    style={{ "--bm-color": bookmarkColorValue(it.color) }}
+                    role="button"
+                    tabindex="0"
+                    title={t("anno.gotoHint")}
+                    onClick={() => ui.gotoAnno(it.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        ui.gotoAnno(it.id);
+                      }
+                    }}
+                  >
                     <div class="anno-card-head">
                       <span class="anno-sec">{it.quote || t("anno.markTitle")}</span>
                       <span class="anno-acts">
@@ -748,7 +761,8 @@ export function BookmarksPanel() {
                           class="anno-act"
                           type="button"
                           title={t("anno.delete")}
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             s.removeBookmark(it.id);
                             s.toast(t("anno.deleted"));
                           }}
@@ -759,12 +773,56 @@ export function BookmarksPanel() {
                         </button>
                       </span>
                     </div>
-                    <div class="anno-meta">{t("reader.lineLabel", { line: it.line })}</div>
+                    <Show when={it.note}>
+                      <div class="anno-note">{it.note}</div>
+                    </Show>
+                    <div class="anno-meta">
+                      <Show when={it.section}>
+                        <span class="anno-meta-sec">{it.section}</span>
+                        <span class="sep">·</span>
+                      </Show>
+                      <span>{t("reader.lineLabel", { line: it.line })}</span>
+                      {it.state === "moved" ? <span>· {t("anno.moved")}</span> : null}
+                    </div>
                   </div>
                 )}
               </For>
-            </Show>
-          </div>
+              <Show when={dead().length > 0}>
+                <div class="anno-sep-title">{t("anno.dead")}</div>
+                <For each={dead()}>
+                  {(it) => (
+                    <div class="anno-card dead" style={{ "--bm-color": bookmarkColorValue(it.color) }}>
+                      <div class="anno-card-head">
+                        <span class="anno-sec">{it.quote || t("anno.markTitle")}</span>
+                        <span class="anno-acts">
+                          <button
+                            class="anno-act"
+                            type="button"
+                            title={t("anno.delete")}
+                            onClick={() => {
+                              s.removeBookmark(it.id);
+                              s.toast(t("anno.deleted"));
+                            }}
+                          >
+                            <svg class="ico ico-12">
+                              <use href="#i-x" />
+                            </svg>
+                          </button>
+                        </span>
+                      </div>
+                      <div class="anno-meta">
+                        <Show when={it.section}>
+                          <span class="anno-meta-sec">{it.section}</span>
+                          <span class="sep">·</span>
+                        </Show>
+                        <span>{t("reader.lineLabel", { line: it.line })}</span>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </Show>
+            </div>
+          </Show>
         </Show>
       </div>
       <div class="side-foot">{t("anno.foot")}</div>

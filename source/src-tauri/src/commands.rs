@@ -391,23 +391,27 @@ pub fn scan(db: &Arc<Db>, root: &str) -> Result<ScanReport> {
     if !rootp.is_dir() {
         return Err(folio_core::CoreError::NotFound(root.to_string()));
     }
-    // 「打开文件夹」= 切换到这个库（v4 单库策略）：先关掉其它库根（其成员降级为仅最近打开），
-    // 再落新的 roots，保证扫描过程中任何按库根判定的路径（save 回退 / 前端判定）看到的都是新状态。
-    let (prev_root, prev_demoted) = db.replace_root(&root)?;
     // FR-1.3：上限可配（settings.scanLimit），默认 2000；超出截断并**如实上报**（PERF-01：
     // 旧实现 found 被 max 截停，skipped=found−scanned 恒为 0，"超出上限"提示是句空话）
     let limit = db.settings()?.scan_limit.unwrap_or(SCAN_LIMIT);
-    let (found, overflow) = fs::scan_dir_truncated(&rootp, limit);
+    // P0 两阶段（2026-12-04）：遍历/快照/读正文全部在 DB 写事务之外完成；
+    // 任何一步失败都不碰旧库根与旧成员。read_dir 失败/读文件失败/截断 → 不完整扫描。
+    let walk = fs::scan_dir_checked(&rootp, limit);
+    if walk.root_error {
+        // 根目录本身不可读：不进入事务，旧库完全保持
+        return Err(folio_core::CoreError::NotFound(root.to_string()));
+    }
     // P1-1：先取一次登记快照，再把「读盘 + 统计」全部放在 DB 锁外完成；
-    // 最后 apply_scan 单事务落库，避免逐文件 autocommit 与逐文件重新 prepare。
+    // 最后 commit_scan 单事务落库，避免逐文件 autocommit 与逐文件重新 prepare。
     let snapshot = db.scan_snapshot()?;
     let mut writes: Vec<DocUpsert> = Vec::new();
     let mut mark_in_library: Vec<i64> = Vec::new();
     let mut inserted = 0usize;
     let mut updated = 0usize;
     let mut unchanged = 0usize;
+    let mut read_failed = 0usize;
     let mut scanned: HashSet<String> = HashSet::new();
-    for p in &found {
+    for p in &walk.files {
         let key = p.to_string_lossy().to_lowercase();
         let disk_mtime = fs::mtime_secs(p);
         let disk_size = fs::file_size(p);
@@ -423,32 +427,46 @@ pub fn scan(db: &Arc<Db>, root: &str) -> Result<ScanReport> {
                 unchanged += 1;
                 continue;
             }
-            let Ok(src) = fs::read_md(p) else { continue };
+            let Ok(src) = fs::read_md(p) else {
+                read_failed += 1;
+                continue;
+            };
             writes.push(DocUpsert::new(p, src, true, false));
             scanned.insert(key);
             updated += 1;
         } else {
-            let Ok(src) = fs::read_md(p) else { continue };
+            let Ok(src) = fs::read_md(p) else {
+                read_failed += 1;
+                continue;
+            };
             writes.push(DocUpsert::new(p, src, true, false));
             scanned.insert(key);
             inserted += 1;
         }
     }
-    // skipped 语义收敛为"发现但读失败"；截断量单列 truncated，不再混在一个数里
-    let skipped = found.len().saturating_sub(scanned.len());
-    let removed = db.apply_scan(&rootp, &writes, &mark_in_library, &scanned)?;
+    // 根在扫描期间被删除/改名：不提交，旧库完全保持
+    if !rootp.is_dir() {
+        return Err(folio_core::CoreError::NotFound(root.to_string()));
+    }
+    let complete = walk.overflow == 0 && walk.io_errors == 0 && read_failed == 0;
+    // skipped 语义收敛为"发现但未读成功"；截断量单列 truncated，不再混在一个数里
+    let skipped = walk.files.len().saturating_sub(scanned.len());
+    let commit = db.commit_scan(&rootp, &writes, &mark_in_library, &scanned, complete)?;
     invalidate_search_cache(None); // 扫描可能更新/删除了正文：短查询片段缓存整体作废
     Ok(ScanReport {
         root: root.to_string(),
-        total: found.len() + overflow,
+        total: walk.files.len() + walk.overflow,
         inserted,
         updated,
-        removed,
+        removed: commit.removed,
         skipped,
         unchanged,
-        prev_root,
-        prev_demoted,
-        truncated: overflow,
+        prev_root: commit.prev_root,
+        prev_demoted: commit.prev_demoted,
+        truncated: walk.overflow,
+        complete,
+        io_errors: walk.io_errors,
+        read_failed,
     })
 }
 
@@ -1187,6 +1205,22 @@ fn bmk_err(code: &str, detail: impl std::fmt::Display) -> String {
     format!("{code}: {detail}")
 }
 
+/// .mk 只认四种语义色名；缺省/空/历史未知值一律回退 teal。
+fn normalize_bmk_color(value: Option<&str>) -> &'static str {
+    match value {
+        Some("amber") => "amber",
+        Some("red") => "red",
+        Some("blue") => "blue",
+        _ => "teal",
+    }
+}
+
+fn normalize_bmk_colors(data: &mut BookmarkFile) {
+    for bm in &mut data.bookmarks {
+        bm.color = Some(normalize_bmk_color(bm.color.as_deref()).to_string());
+    }
+}
+
 fn parse_bmk(text: &str) -> std::result::Result<BookmarkFile, String> {
     let v: serde_json::Value = serde_json::from_str(text).map_err(|e| bmk_err("BMK_INVALID", e))?;
     if v.get("format").and_then(|f| f.as_str()) != Some("folio-bmk") {
@@ -1199,7 +1233,9 @@ fn parse_bmk(text: &str) -> std::result::Result<BookmarkFile, String> {
     if ver < 1 {
         return Err(bmk_err("BMK_INVALID", "version"));
     }
-    serde_json::from_value(v).map_err(|e| bmk_err("BMK_INVALID", e))
+    let mut data: BookmarkFile = serde_json::from_value(v).map_err(|e| bmk_err("BMK_INVALID", e))?;
+    normalize_bmk_colors(&mut data);
+    Ok(data)
 }
 
 /// 读书签：文件不存在 → None；非法/版本过高 → BMK_* 错误（绝不覆盖）。
@@ -1221,6 +1257,8 @@ pub fn save_bookmarks(path: &str, mut data: BookmarkFile) -> std::result::Result
     data.format = "folio-bmk".into();
     data.version = 1;
     data.doc = md.file_name().map(|n| n.to_string_lossy().into_owned());
+    // 写盘前再归一一次：任何调用方都只能把语义色名写进 .mk，不落 hex/标签/未知值。
+    normalize_bmk_colors(&mut data);
     let text = serde_json::to_string_pretty(&data).map_err(|e| bmk_err("BMK_INVALID", e))?
         + "
 ";
@@ -1271,6 +1309,40 @@ mod bmk_parse_tests {
         let f = parse_bmk(t).unwrap();
         assert_eq!(f.bookmarks.len(), 1);
         assert_eq!(f.bookmarks[0].anchor.start_line, 1);
+        // 旧文件没有 color：运行时回退 teal，而不是 None/未知色
+        assert_eq!(f.bookmarks[0].color.as_deref(), Some("teal"));
+    }
+
+    #[test]
+    fn parse_bmk_normalizes_unknown_color() {
+        let t = r##"{"format":"folio-bmk","version":1,"bookmarks":[{"id":"a","kind":"line","anchor":{"startLine":1,"endLine":1},"color":"#FF00FF"},{"id":"b","kind":"line","anchor":{"startLine":2,"endLine":2},"color":""},{"id":"c","kind":"line","anchor":{"startLine":3,"endLine":3},"color":"amber"}]}"##;
+        let f = parse_bmk(t).unwrap();
+        assert_eq!(f.bookmarks[0].color.as_deref(), Some("teal"));
+        assert_eq!(f.bookmarks[1].color.as_deref(), Some("teal"));
+        assert_eq!(f.bookmarks[2].color.as_deref(), Some("amber"));
+    }
+
+    #[test]
+    fn save_bookmarks_preserves_color_and_stays_semantic() {
+        let dir = std::env::temp_dir().join(format!("folio-bmk-color-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("a.md");
+        std::fs::write(&md, "# a").unwrap();
+        let mut f = parse_bmk(
+            r#"{"format":"folio-bmk","version":1,"bookmarks":[{"id":"a","kind":"line","anchor":{"startLine":1,"endLine":1},"color":"blue"},{"id":"b","kind":"line","anchor":{"startLine":2,"endLine":2},"color":"legacy-custom"}]}"#,
+        )
+        .unwrap();
+        f.bookmarks[0].color = Some("blue".into()); // 合法色必须原样保存
+        save_bookmarks(md.to_str().unwrap(), f).unwrap();
+        let text = std::fs::read_to_string(dir.join("a.mk")).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved["bookmarks"][0]["color"], "blue");
+        assert_eq!(saved["bookmarks"][1]["color"], "teal");
+        let reloaded = load_bookmarks(md.to_str().unwrap()).unwrap().unwrap();
+        assert_eq!(reloaded.bookmarks[0].color.as_deref(), Some("blue"));
+        assert_eq!(reloaded.bookmarks[1].color.as_deref(), Some("teal"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

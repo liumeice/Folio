@@ -1,0 +1,20 @@
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const targets=await fetch('http://127.0.0.1:9335/json').then(r=>r.json());
+const ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
+let id=0;const pending=new Map();
+ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id);}};
+const send=(method,params={})=>new Promise(res=>{const i=++id;pending.set(i,res);ws.send(JSON.stringify({id:i,method,params}));});
+await new Promise(r=>ws.onopen=r);
+const ev=async(expr,aw)=>{const r=await send('Runtime.evaluate',{expression:expr,returnByValue:true,awaitPromise:!!aw});
+  if(r.result.exceptionDetails)console.log('ERR',(r.result.exceptionDetails.exception?.description||'').split('\n')[0]);
+  return r.result.result?.value;};
+await send('Page.navigate',{url:'http://localhost:5173/'}); await sleep(3500);
+for(let i=0;i<16;i++){ if(await ev(`!!document.querySelector('article [data-line-start]')`)) break; await sleep(700); }
+const SYNTH="# 软换标题\n\n软换段落一\n软换段落二\n软换段落三\n";
+const out=await ev(`(async()=>{const mod=await import('/src/lib/md.ts');const h=mod.mdToHtml(${JSON.stringify(SYNTH)});
+  document.querySelector('article').innerHTML=h;
+  return {h300:h.slice(0,300),p:!!document.querySelector('article p[data-line-start]'),ps:document.querySelectorAll('article p').length}})()`,true);
+console.log(JSON.stringify(out,null,1));
+await sleep(1200);
+console.log('after1s',JSON.stringify(await ev(`({p:!!document.querySelector('article p[data-line-start]'),firstH1:(document.querySelector('article h1')||{}).textContent})`)));
+ws.close();

@@ -7,6 +7,7 @@ pub mod watcher;
 use folio_core::{DocFull, DocMeta, Position, RecentDoc, RecentReport, ScanReport, SearchHit, SearchQuery, Settings};
 use folio_db::Db;
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
 #[cfg(desktop)]
@@ -21,6 +22,10 @@ pub struct AppState {
     exporting: std::sync::atomic::AtomicBool,
     /// 外部修改监听：同一时刻只盯当前活动文档，切页签/关文档时替换或清空
     watcher: Mutex<Option<watcher::DocWatcher>>,
+    /// true = 已有 scan_folder 在跑；并发调用立即返回 scan_busy
+    scanning: AtomicBool,
+    /// 前端已注册 folio-open 监听；此前的外部唤起先入 pending
+    frontend_ready: AtomicBool,
 }
 
 /// 崩溃日志目录（setup 里由 app_log_dir 初始化；panic hook 可能早于 setup 触发，
@@ -135,6 +140,23 @@ fn clamp_window_to_work_area(app: &tauri::App) {
     let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 
+/// 外部打开类型（2026-12-04，v2.1）：前端不再靠二次 pathKind 猜来源。
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenKind {
+    Slug,
+    File,
+    Folder,
+    Missing,
+}
+
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenSource {
+    DeepLink,
+    Argv,
+}
+
 /// deep link / 文件关联的统一载荷。协议契约（评审 v1·#9 定稿）：
 /// folio://open?doc=<slug>&sec=<标题文本>（sec 可选；doc 也可传绝对路径）
 #[derive(Clone, Serialize, Debug)]
@@ -143,16 +165,33 @@ pub struct OpenRequest {
     pub slug: Option<String>,
     pub path: Option<String>,
     pub sec: Option<String>,
+    pub kind: OpenKind,
+    pub source: OpenSource,
 }
 
 fn urldecode(s: &str) -> String {
     urlencoding::decode(s).map(|c| c.into_owned()).unwrap_or_else(|_| s.to_string())
 }
 
+fn classify_path(raw: &str) -> OpenKind {
+    let p = std::path::Path::new(raw);
+    if p.is_dir() {
+        OpenKind::Folder
+    } else if p.is_file() && folio_fs::is_supported(p) {
+        OpenKind::File
+    } else {
+        OpenKind::Missing
+    }
+}
+
+fn looks_like_path(raw: &str) -> bool {
+    raw.contains('\\') || raw.contains('/') || raw.as_bytes().get(1) == Some(&b':')
+}
+
 fn parse_folio(url: &str) -> Option<OpenRequest> {
     let tail = url.strip_prefix("folio://")?;
     let (head, qs) = tail.split_once('?').unwrap_or((tail, ""));
-    let mut req = OpenRequest { slug: None, path: None, sec: None };
+    let mut req = OpenRequest { slug: None, path: None, sec: None, kind: OpenKind::Slug, source: OpenSource::DeepLink };
     // 形态 A：folio://open?doc=slug&sec=…
     // 形态 B（容错旧文案）：folio://doc/<slug>
     if head.eq_ignore_ascii_case("open") {
@@ -162,8 +201,10 @@ fn parse_folio(url: &str) -> Option<OpenRequest> {
                     "doc" => {
                         let v = urldecode(v);
                         if v.contains('\\') || v.contains('/') || v.ends_with(".md") {
+                            req.kind = classify_path(&v);
                             req.path = Some(v);
                         } else {
+                            req.kind = OpenKind::Slug;
                             req.slug = Some(v);
                         }
                     }
@@ -174,18 +215,38 @@ fn parse_folio(url: &str) -> Option<OpenRequest> {
         }
     } else {
         let slug = head.strip_prefix("doc/")?;
+        req.kind = OpenKind::Slug;
         req.slug = Some(urldecode(slug));
     }
     (req.slug.is_some() || req.path.is_some()).then_some(req)
 }
 
 fn emit_open_request(app: &AppHandle, raw: &str) {
-    log::info!("open request: {}", if raw.starts_with("folio://") { "deep-link" } else { "file" });
-    if let Some(req) = parse_folio(raw) {
-        let _ = app.emit("folio-open", req);
-    } else if folio_fs::is_supported(std::path::Path::new(raw)) {
-        let _ = app.emit("folio-open", OpenRequest { slug: None, path: Some(raw.to_string()), sec: None });
+    // P2：前端监听器注册前的第二实例事件先入 pending，frontend_ready 后统一 flush。
+    // ready 检查与入队必须在同一把 pending 锁内，否则 frontend_ready 取走队列后
+    // 一个已判定“未 ready”的事件会push进无人再取的队列（P2 竞态）。
+    let Some(state) = app.try_state::<AppState>() else { return };
+    {
+        let Ok(mut pending) = state.pending.lock() else { return };
+        if !state.frontend_ready.load(Ordering::SeqCst) {
+            pending.push(raw.to_string());
+            return;
+        }
     }
+    if let Some(req) = parse_folio(raw) {
+        log::info!("open request: deep-link {:?}", req.kind);
+        let _ = app.emit("folio-open", req);
+        return;
+    }
+    let kind = classify_path(raw);
+    if kind == OpenKind::Missing && !looks_like_path(raw) && !folio_fs::is_supported(std::path::Path::new(raw)) {
+        return; // 忽略 --flag 等非路径参数
+    }
+    log::info!("open request: argv {kind:?}");
+    let _ = app.emit(
+        "folio-open",
+        OpenRequest { slug: None, path: Some(raw.to_string()), sec: None, kind, source: OpenSource::Argv },
+    );
 }
 
 // ── commands ────────────────────────────────────────────────
@@ -746,9 +807,21 @@ async fn toggle_task(path: String, nth: i64, state: State<'_, AppState>) -> Resu
     spawn_db(&state, move |db| commands::toggle_task(db, &path, nth)).await
 }
 
+/// 扫描互斥守卫：无论成功、失败还是 panic，离开作用域即释放。
+struct ScanGuard<'a>(&'a AtomicBool);
+impl Drop for ScanGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 async fn scan_folder(root: String, state: State<'_, AppState>) -> Result<ScanReport, CommandError> {
     reject_dotdot(&root)?; // SEC-02
+    if state.scanning.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err(CommandError::new("scan_busy", "another folder scan is in progress"));
+    }
+    let _guard = ScanGuard(&state.scanning);
     spawn_db(&state, move |db| commands::scan(db, &root)).await
 }
 
@@ -793,6 +866,15 @@ async fn sync_builtin_docs(app: AppHandle, state: State<'_, AppState>, locale: S
 #[tauri::command]
 fn drain_pending(state: State<'_, AppState>) -> Vec<String> {
     state.pending.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+}
+
+/// 前端 folio-open 监听注册完成：此后外部唤起直接 emit；注册前积压的原始参数在此领取。
+#[tauri::command]
+fn frontend_ready(state: State<'_, AppState>) -> Vec<String> {
+    let Ok(mut pending) = state.pending.lock() else { return Vec::new() };
+    // 在锁内置 ready，与 emit_open_request 的“检查+入队”互斥。
+    state.frontend_ready.store(true, Ordering::SeqCst);
+    std::mem::take(&mut *pending)
 }
 
 /// 拖放路径判定（FR-1.2：文件→打开，目录→扫描登记）
@@ -966,6 +1048,44 @@ async fn delete_scratch(app: AppHandle, state: State<'_, AppState>, path: String
     .map_err(join_err)?
 }
 
+/* ── 资源管理器「用 Folio 打开」文件夹（2026-12-04，v2.1）──────────────
+ * HKCU 用户级、免管理员；每次启动按 current_exe 覆盖写（便携版/安装版最后运行者生效）。
+ * reg.exe 用系统目录并带 CREATE_NO_WINDOW；失败只记录值名 + 退出码，不记完整路径。 */
+#[cfg(windows)]
+fn reg_exe() -> std::path::PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|r| std::path::PathBuf::from(r).join("System32\\reg.exe"))
+        .unwrap_or_else(|| std::path::PathBuf::from("reg.exe"))
+}
+
+#[cfg(windows)]
+fn reg_add(what: &str, args: &[&str]) {
+    use std::os::windows::process::CommandExt;
+    let status = std::process::Command::new(reg_exe())
+        .args(args)
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match status {
+        Ok(s) if s.success() => {}
+        Ok(s) => log::warn!("explorer verb reg add {what} failed: exit={:?}", s.code()),
+        Err(e) => log::warn!("explorer verb reg add {what} failed: {e}"),
+    }
+}
+
+#[cfg(windows)]
+fn register_explorer_verb(exe: &std::path::Path) {
+    let exe = exe.display();
+    let key = r"HKCU\Software\Classes\Directory\shell\Folio.OpenFolder";
+    let command_key = format!(r"{key}\command");
+    let icon = format!("\"{exe}\",0");
+    let command = format!("\"{exe}\" \"%1\"");
+    reg_add("label", &["add", key, "/ve", "/d", "用 Folio 打开", "/f"]);
+    reg_add("icon", &["add", key, "/v", "Icon", "/d", icon.as_str(), "/f"]);
+    reg_add("command", &["add", command_key.as_str(), "/ve", "/d", command.as_str(), "/f"]);
+}
+
 // ── run ─────────────────────────────────────────────────────
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1064,6 +1184,8 @@ pub fn run() {
                 pending: Mutex::new(initial.clone()),
                 exporting: std::sync::atomic::AtomicBool::new(false),
                 watcher: Mutex::new(None),
+                scanning: AtomicBool::new(false),
+                frontend_ready: AtomicBool::new(false),
             });
 
             use tauri_plugin_deep_link::DeepLinkExt;
@@ -1098,6 +1220,10 @@ pub fn run() {
                         .stderr(std::process::Stdio::null())
                         .status();
                 }
+            }
+            #[cfg(windows)]
+            if let Ok(exe) = std::env::current_exe() {
+                register_explorer_verb(&exe);
             }
             Ok(())
         });
@@ -1166,6 +1292,7 @@ pub fn run() {
             set_settings,
             sync_builtin_docs,
             drain_pending,
+            frontend_ready,
             path_kind,
             list_dir,
             md_count,
@@ -1202,6 +1329,22 @@ mod tests {
         let r = parse_folio("folio://open?doc=rust-notes&sec=%E7%AC%AC%201%E7%AB%A0").unwrap();
         assert_eq!(r.slug.as_deref(), Some("rust-notes"));
         assert_eq!(r.sec.as_deref(), Some("第 1章"));
+        assert_eq!(r.kind, OpenKind::Slug);
+        assert_eq!(r.source, OpenSource::DeepLink);
+    }
+
+    #[test]
+    fn parse_deep_link_folder_and_file_kind() {
+        let dir = std::env::temp_dir().join(format!("folio-open-kind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = parse_folio(&format!("folio://open?doc={}", dir.display())).unwrap();
+        assert_eq!(folder.kind, OpenKind::Folder, "目录深链识别为 folder");
+        let file = dir.join("a.md");
+        std::fs::write(&file, "# a").unwrap();
+        let f = parse_folio(&format!("folio://open?doc={}", file.display())).unwrap();
+        assert_eq!(f.kind, OpenKind::File, "受支持文件识别为 file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1232,10 +1375,14 @@ mod tests {
 
     #[test]
     fn parse_path_form_and_legacy() {
-        let r = parse_folio("folio://open?doc=D:\\docs\\a.md").unwrap();
-        assert_eq!(r.path.as_deref(), Some("D:\\docs\\a.md"));
+        let missing = std::env::temp_dir().join(format!("folio-missing-{}.md", std::process::id()));
+        let r = parse_folio(&format!("folio://open?doc={}", missing.display())).unwrap();
+        assert_eq!(r.path.as_deref(), missing.to_str());
+        assert_eq!(r.kind, OpenKind::Missing, "不存在的路径按 missing");
+        assert_eq!(r.source, OpenSource::DeepLink);
         let r2 = parse_folio("folio://doc/guide").unwrap();
         assert_eq!(r2.slug.as_deref(), Some("guide"));
+        assert_eq!(r2.kind, OpenKind::Slug);
         assert!(parse_folio("https://not-folio").is_none());
         assert!(parse_folio("folio://wat").is_none());
     }

@@ -1,0 +1,12 @@
+const targets = await fetch('http://127.0.0.1:9223/json').then(r => r.json());
+const page = targets.find(t => t.type === 'page');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
+const send = (method, params = {}) => new Promise(res => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+await new Promise(r => ws.onopen = r);
+const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.result.exceptionDetails) console.log('ERR', r.result.exceptionDetails.exception?.description?.split('\n')[0]); return r.result.result?.value; };
+const p = 'D:\AIProject\Folio\docs';
+console.log('value len/charCodes:', JSON.stringify(await ev(`(()=>{const p=${JSON.stringify(p)};return [p, p.length, p.charCodeAt(2), p.charCodeAt(3)]})()`)));
+console.log('path_kind(bs):', JSON.stringify(await ev(`__TAURI_INTERNALS__.invoke('path_kind',{path:${JSON.stringify(p)}})`)));
+ws.close();

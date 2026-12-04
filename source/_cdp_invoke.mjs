@@ -1,0 +1,13 @@
+const targets = await fetch('http://127.0.0.1:9223/json').then(r => r.json());
+const page = targets.find(t => t.type === 'page');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
+const send = (method, params = {}) => new Promise(res => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+await new Promise(r => ws.onopen = r);
+const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.result.exceptionDetails) console.log('ERR', r.result.exceptionDetails.exception?.description?.split('\n')[0]); return r.result.result?.value; };
+console.log('roots:', JSON.stringify(await ev(`__TAURI_INTERNALS__.invoke('list_roots')`)));
+console.log('settings.libraryRoot:', JSON.stringify(await ev(`__TAURI_INTERNALS__.invoke('get_settings').then(s=>s.libraryRoot)`)));
+console.log('path_kind docs:', JSON.stringify(await ev(`__TAURI_INTERNALS__.invoke('path_kind',{path:'D:\\AIProject\\Folio\\docs'})`)));
+console.log('pending:', JSON.stringify(await ev(`__TAURI_INTERNALS__.invoke('drain_pending')`)));
+ws.close();

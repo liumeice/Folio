@@ -360,6 +360,10 @@ async function apiImportSettings(): Promise<ImportResult> {
 async function apiDrainPending(): Promise<string[]> {
   return isTauri ? invoke("drain_pending") : [];
 }
+/** 前端 folio-open 监听注册完成：领取注册前积压的外部唤起参数。 */
+async function apiFrontendReady(): Promise<string[]> {
+  return isTauri ? invoke("frontend_ready") : [];
+}
 /** 日志目录（关于/设置页「打开日志目录」）；浏览器 mock 没有磁盘日志，返回空串。 */
 async function apiLogDir(): Promise<string> {
   return isTauri ? invoke<string>("log_dir") : "";
@@ -852,6 +856,9 @@ const mock = {
       prevRoot: prev,
       prevDemoted,
       truncated: 0,
+      complete: true,
+      ioErrors: 0,
+      readFailed: 0,
     };
   },
   setPinned(id: number, on: boolean) {
@@ -1072,7 +1079,10 @@ function escapeReJs(s: string): string {
 }
 
 export async function listenOpenEvent(cb: (req: OpenRequest) => void): Promise<void> {
-  onOpenRequest(cb);
+  if (!isTauri) return;
+  // 必须等 listen 真正注册完成再返回：store 随后调 frontend_ready 冲刷积压事件。
+  const { listen } = await import("@tauri-apps/api/event");
+  await listen<OpenRequest>("folio-open", (e) => cb(e.payload));
 }
 
 /* UI-02：系统关闭路径（Alt+F4 / 任务栏右键关闭 / 系统关机）由 Rust 侧 CloseRequested
@@ -1194,6 +1204,7 @@ export const api = {
   exportSettings: apiExportSettings,
   importSettings: apiImportSettings,
   drainPending: apiDrainPending,
+  frontendReady: apiFrontendReady,
   logDir: apiLogDir,
   takeCrashFlag: apiTakeCrashFlag,
   listDir: apiListDir,

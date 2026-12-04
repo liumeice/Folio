@@ -2,6 +2,7 @@
  * 纯函数、不碰 DOM —— Reader 把当前渲染的“逐行文本表”（行号 1 起）传进来即可单测。
  * 定位口径（2026-12-01 需求方定夺）：直接取选择文本和所在行号，不按标题/章节兜底。
  * 定位顺序：原行命中（含跨行选区） → 全文唯一 quote → 上文+quote+下文唯一命中 → 失效（保留不删）。 */
+import { DEFAULT_BOOKMARK_COLOR } from "./bookmarkColors.ts";
 import type { Bookmark, BookmarkFile } from "./types";
 
 export interface BlockView {
@@ -116,6 +117,7 @@ export function newRangeBookmark(args: {
       sectionLine: args.sectionLine,
     },
     note: "",
+    color: DEFAULT_BOOKMARK_COLOR,
     createdAt: now,
     updatedAt: now,
   };
@@ -129,6 +131,7 @@ export function newLineBookmark(line: number, section?: string, sectionLine?: nu
     kind: "line",
     anchor: { startLine: line, endLine: line, section, sectionLine },
     note: "",
+    color: DEFAULT_BOOKMARK_COLOR,
     createdAt: now,
     updatedAt: now,
   };

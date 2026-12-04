@@ -30,6 +30,7 @@ html[lang="en-US"]{--font-ui:"Inter","Segoe UI Variable Text","Segoe UI","Micros
   --line:#1C2941; --line-hi:#2A3B58;
   --text:#E7EEF9; --text-2:#A3B2CB; --text-3:#7A8AA8;
   --accent:#2DD4BF; --accent-dim:#14B8A6; --accent-ink:#052B26; --accent-bg:rgba(45,212,191,.12); --accent-row-bg:color-mix(in srgb,var(--accent) 14%,var(--bg-view)); --mark-bg:rgba(250,204,21,.30);
+  --bm-teal:#2DD4BF; --bm-amber:#F5C451; --bm-red:#FF6B7D; --bm-blue:#648FF5;
   --warn:#FB923C; --ok:#34D399; --s-bullet:#FB923C;
   --shadow-pop:0 18px 50px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03);
   --shadow-win:0 30px 90px rgba(0,0,0,.62),0 2px 8px rgba(0,0,0,.5);
@@ -43,6 +44,7 @@ html[lang="en-US"]{--font-ui:"Inter","Segoe UI Variable Text","Segoe UI","Micros
   --line:#C2CBDA; --line-hi:#ACB9CC;
   --text:#18212F; --text-2:#46536A; --text-3:#5B6881;
   --accent:#0D9488; --accent-dim:#0B6156; --accent-ink:#FFFFFF; --accent-bg:rgba(13,148,136,.10); --accent-row-bg:color-mix(in srgb,var(--accent) 14%,var(--bg-view)); --mark-bg:#FEF08A;
+  --bm-teal:#0D9488; --bm-amber:#B7791F; --bm-red:#D94B62; --bm-blue:#3F6FD8;
   --warn:#EA580C; --ok:#16A34A; --s-bullet:#EA580C;
   --shadow-pop:0 16px 40px rgba(19,29,45,.16),0 0 0 1px rgba(19,29,45,.06);
   --shadow-win:0 24px 60px rgba(19,29,45,.22),0 2px 6px rgba(19,29,45,.10);
@@ -57,6 +59,7 @@ html[lang="en-US"]{--font-ui:"Inter","Segoe UI Variable Text","Segoe UI","Micros
   --line:#D6C6A0; --line-hi:#C3B186;
   --text:#3A3220; --text-2:#5A4E33; --text-3:#6E6042;
   --accent:#A0562A; --accent-dim:#7C3F1E; --accent-ink:#FFF7EA; --accent-bg:rgba(160,86,42,.13); --accent-row-bg:color-mix(in srgb,var(--accent) 14%,var(--bg-view)); --mark-bg:#F1E3A8;
+  --bm-teal:#3F7D6A; --bm-amber:#A16207; --bm-red:#B64B3D; --bm-blue:#4B6E9A;
   --warn:#B45309; --ok:#3F7D5A; --s-bullet:#B45309;
   --shadow-pop:0 16px 40px rgba(80,60,30,.18),0 0 0 1px rgba(80,60,30,.06);
   --shadow-win:0 24px 60px rgba(80,60,30,.24),0 2px 6px rgba(80,60,30,.12);
@@ -353,31 +356,66 @@ svg{display:block}
 .anno-mark{position:absolute;right:28px;width:12px;height:18px;border:0;padding:0;background:transparent;
   cursor:pointer;pointer-events:auto;transition:transform .12s;
   filter:drop-shadow(0 1px 2px rgba(0,0,0,.18))}
-.anno-mark::before{content:"";position:absolute;inset:0;background:var(--accent);
+.anno-mark::before{content:"";position:absolute;inset:0;background:var(--bm-color,var(--accent));
   clip-path:polygon(0 0,100% 0,100% 100%,50% 76%,0 100%);transition:background .12s}
 .anno-mark:hover{transform:scale(1.16)}
-.anno-mark:hover::before{background:var(--accent-dim)}
+.anno-mark:hover::before{background:color-mix(in srgb,var(--bm-color,var(--accent)) 82%,var(--text))}
 .anno-badge{position:absolute;right:-6px;top:-6px;min-width:12px;height:12px;padding:0 2px;border-radius:6px;
   background:var(--bg-raise);border:1px solid var(--line);color:var(--text-2);
   font:9px/12px var(--font-mono);font-style:normal;text-align:center}
-.anno-count{font-family:var(--font-mono);font-size:10px;color:var(--text-3);background:var(--bg-side);
-  border:1px solid var(--line);border-radius:999px;padding:1px 6px}
-#anno-list{display:flex;flex-direction:column;gap:5px;padding:0 4px 12px}
-.anno-card{position:relative;padding:9px 9px 8px;border:1px solid transparent;border-radius:9px;cursor:pointer;
-  transition:background .12s,border-color .12s}
-.anno-card:hover{background:var(--bg-hover);border-color:var(--line)}
+.anno-count{min-width:22px;height:18px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:9px;background:var(--accent-bg);color:var(--accent);font:600 9.5px/1 var(--font-mono)}
+.anno-filter-head .side-title{margin-bottom:1px;font-size:12px;font-weight:650;color:var(--text-2)}
+.anno-search{height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);
+  border-radius:8px;background:var(--bg-raise);color:var(--text-3);box-shadow:none}
+/* 搜索框聚焦不加描边/变色/外发光：与原型一致，只保留光标闪烁 */
+.anno-search:focus-within{border-color:var(--line);box-shadow:none}
+.anno-search .ico{color:var(--text-3)}
+.anno-search input{flex:1;min-width:0;background:transparent;color:var(--text);font-size:12px}
+.anno-search input:focus,.anno-search input:focus-visible{outline:none;border:0;box-shadow:none}
+.anno-search input::placeholder{color:var(--text-3)}
+.anno-search input::-webkit-search-cancel-button{display:none}
+.anno-color-filters{display:flex;align-items:center;gap:5px;margin-top:0;min-width:0;overflow:hidden}
+/* 全部/四色筛选：无外边框、无底色；悬停只做轻量颜色/透明度反馈 */
+.anno-color-filters button{height:28px;padding:0 8px;border:0;border-radius:7px;display:inline-flex;
+  align-items:center;gap:4px;color:var(--text-3);font-size:10px;white-space:nowrap;background:transparent;
+  box-shadow:none;transition:color .14s}
+.anno-color-filters button:hover{background:transparent;color:var(--text-2)}
+.anno-color-filters button.on{border:0;background:transparent;color:var(--text);font-weight:600;box-shadow:none}
+.anno-color-filters button.swatch{width:30px;height:26px;justify-content:center;padding:0}
+.anno-color-filters button.swatch:hover{background:transparent}
+.anno-color-filters button.swatch:hover i{opacity:.82}
+/* 压过设置面板通用 .swatch.on 的 accent 外框：书签筛选选中态只允许同色光辉 */
+.anno-color-filters button.swatch.on{background:transparent;outline:none}
+.anno-color-filters button.swatch:focus-visible{outline:2px solid color-mix(in srgb,var(--bm-color) 60%,transparent);outline-offset:2px}
+.anno-color-filters i{width:14px;height:8px;border-radius:3px;background:var(--bm-color);flex:none;opacity:.52;
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--bm-color) 10%,transparent);
+  transition:opacity .14s,box-shadow .14s}
+/* 选中态只有一圈同色柔和光辉，不叠边框/底色/多层阴影 */
+.anno-color-filters button.swatch.on i{opacity:1;
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--bm-color) 60%,transparent)}
+#anno-list{display:flex;flex-direction:column;gap:9px;padding:7px 4px 14px}
+.anno-card{--bm-color:var(--accent);position:relative;padding:12px 12px 11px 15px;border:1px solid var(--line);
+  border-radius:10px;background:var(--bg-raise);cursor:pointer;
+  transition:background .15s,border-color .15s,transform .15s}
+.anno-card::before{content:"";position:absolute;left:-1px;top:11px;bottom:11px;width:3px;border-radius:0 3px 3px 0;
+  background:var(--bm-color)}
+.anno-card:hover{background:var(--bg-hover);border-color:var(--line-hi);transform:translateY(-1px)}
 .anno-card-head{display:flex;align-items:center;gap:6px;margin-bottom:5px;min-width:0}
-.anno-sec{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;
-  letter-spacing:.04em;color:var(--accent)}
+.anno-sec{flex:1;min-width:0;color:var(--text-2);font-size:11px;font-weight:400;line-height:1.55;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .anno-acts{display:flex;gap:1px;opacity:0;transition:opacity .12s}
 .anno-card:hover .anno-acts{opacity:1}
 .anno-act{width:20px;height:20px;display:grid;place-items:center;border:0;border-radius:5px;
   background:transparent;color:var(--text-3);cursor:pointer}
 .anno-act:hover{background:var(--bg-active);color:var(--text)}
 .anno-act .ico{width:12px;height:12px}
-.anno-meta{padding-left:8px;border-left:2px solid var(--accent);color:var(--text-3);
-  font-family:var(--font-mono);font-size:10px;letter-spacing:.02em;line-height:1.5}
-.anno-note{margin-top:5px;color:var(--text-3);font-size:11px;line-height:1.45;display:-webkit-box;
+.anno-meta{display:flex;align-items:center;gap:4px;margin-top:8px;color:var(--text-3);
+  font-family:var(--font-mono);font-size:9.5px;letter-spacing:.01em;line-height:1.5;min-width:0}
+.anno-meta .sep{opacity:.55}
+.anno-meta-sec{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:var(--font-ui);font-size:9.5px}
+.anno-note{margin-top:5px;color:var(--text);font-size:12.5px;line-height:1.5;display:-webkit-box;
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .anno-empty{padding:26px 10px;text-align:center;color:var(--text-3);font-size:12px;line-height:1.7}
 .anno-sep-title{margin:10px 2px 4px;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
@@ -394,7 +432,7 @@ svg{display:block}
   border-top:1px solid var(--line);border-right:1px solid var(--line)}
 .app[data-theme="dark"] .anno-tip{box-shadow:0 16px 38px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.22)}
 .anno-tip-head{display:flex;align-items:center;gap:7px;min-width:0;margin-bottom:7px}
-.anno-tip-glyph{width:15px;height:15px;flex:none;display:grid;place-items:center;color:var(--accent)}
+.anno-tip-glyph{width:15px;height:15px;flex:none;display:grid;place-items:center;color:var(--bm-color,var(--accent))}
 .anno-tip-glyph .ico{width:14px;height:14px}
 .anno-tip-sec{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   color:var(--text);font-size:11.5px;font-weight:600;line-height:1.35}
@@ -402,18 +440,19 @@ svg{display:block}
 .anno-tip-line::before{content:"·";margin-right:5px;color:var(--text-3)}
 .anno-tip-body{max-height:min(180px,calc(100vh - 140px));overflow-x:hidden;overflow-y:auto;
   overscroll-behavior:contain;padding-right:2px}
+/* 2026-12-04 定夺：悬停卡备注左缩进 2px。只作用于此处，编辑窗 textarea 独立保持 4px。 */
 .anno-tip-note{color:var(--text-2);font-size:12.5px;line-height:1.65;white-space:pre-wrap;
-  overflow-wrap:anywhere;word-break:break-word;min-width:0}
+  overflow-wrap:anywhere;word-break:break-word;min-width:0;padding-left:2px}
 .anno-tip-note.is-empty{color:var(--text-3);font-style:italic}
 /* 编辑弹窗（原型 .anno-pop 轻量扁平版）：图标标题 + 章节/行号、无边框透明输入区、
- * 右下角垃圾桶/关闭/保存小图标按钮；宽高随内容自适应（248–420 宽、54–220 高）。 */
+ * 左下角颜色按钮 + 右下角垃圾桶/关闭/保存小图标按钮；宽固定 288，备注高度 54–220。 */
 .anno-pop{position:fixed;z-index:230;width:min(288px,calc(100vw - 24px));max-width:calc(100vw - 24px);
   padding:8px 12px 7px;border:1px solid var(--line);border-radius:10px;background:var(--bg-raise);
   box-shadow:0 6px 18px rgba(18,28,45,.10)}
 .app[data-theme="dark"] .anno-pop{box-shadow:0 8px 22px rgba(0,0,0,.34)}
 .anno-pop-head{display:flex;align-items:center;gap:7px;margin:0 2px 4px;min-width:0}
 .anno-pop-mode-icon{width:16px;height:16px;flex:none;display:grid;place-items:center;background:transparent;
-  color:var(--accent)}
+  color:var(--bm-color,var(--accent))}
 .anno-pop-mode-icon .ico{width:15px;height:15px}
 .anno-pop-head .sp{flex:1}
 .anno-pop-sec{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -421,12 +460,36 @@ svg{display:block}
 .anno-pop-line{flex:none;color:var(--text-3);font-family:var(--font-mono);font-size:9.5px;
   letter-spacing:.01em;line-height:1.35}
 .anno-pop-line::before{content:"·";margin-right:5px;color:var(--text-3)}
+/* 编辑窗备注：无可见边框；左内边距固定 4px（与悬停卡备注的 2px 各自独立） */
 .anno-pop textarea{width:100%;height:54px;min-height:54px;max-height:220px;resize:none;border:0;border-radius:6px;
-  overflow-y:auto;background:transparent;color:var(--text);padding:4px 8px 6px;
+  overflow-y:auto;background:transparent;color:var(--text);padding:4px 8px 6px 4px;
   font:inherit;font-size:12.5px;line-height:1.55;outline:none;box-shadow:none}
 .anno-pop textarea:focus{border:0;box-shadow:none;outline:none}
 .anno-pop textarea::placeholder{color:var(--text-3);opacity:.78}
-.anno-pop-actions{display:flex;align-items:center;justify-content:flex-end;gap:1px;margin-top:1px}
+.anno-pop-actions{display:flex;align-items:center;justify-content:flex-start;gap:1px;margin-top:1px}
+.anno-pop-actions .sp{flex:1}
+/* 颜色触发按钮：操作区左下角，只显示 色块 + 横向箭头；悬停/展开均无底色、无边框 */
+.anno-color-flat{width:31px;height:26px;padding:0;margin-left:6px;border:1px solid transparent;border-radius:5px;
+  display:inline-flex;align-items:center;justify-content:center;gap:3px;
+  background:transparent;color:var(--text-3);font-size:10px;cursor:pointer;transition:color .14s}
+.anno-color-flat:hover,.anno-color-flat[aria-expanded="true"]{background:transparent;border-color:transparent;color:var(--text)}
+.anno-color-flat .ico{width:10px;height:10px;color:var(--text-3);transition:transform .15s}
+.anno-color-flat[aria-expanded="true"] .ico{transform:rotate(180deg)}
+.anno-color-dot{width:14px;height:8px;border-radius:3px;flex:none;background:var(--bm-color,var(--accent));
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--bm-color,var(--accent)) 12%,transparent)}
+/* 横向浮动色条：独立 fixed 层（编辑窗兄弟节点），4 个色块横向排列，不参与编辑窗尺寸 */
+.anno-color-strip{position:fixed;z-index:245;display:flex;align-items:center;gap:4px;width:max-content;
+  padding:5px 5px 3px;border:1px solid var(--line);border-radius:9px;background:var(--bg-raise);
+  box-shadow:0 10px 28px rgba(0,0,0,.32);pointer-events:auto}
+.app[data-theme="light"] .anno-color-strip{box-shadow:0 12px 30px rgba(18,28,45,.16),0 2px 7px rgba(18,28,45,.06)}
+.anno-color-option{width:30px;height:25px;padding:0;border:0;border-radius:6px;display:flex;
+  align-items:center;justify-content:center;background:transparent;color:var(--text-3);font-size:9px}
+.anno-color-option:hover{background:var(--bg-hover)}
+.anno-color-option.on{border:0;background:transparent}
+.anno-color-option i{width:18px;height:8px;border-radius:3px;background:var(--bm-color);flex:none;opacity:.55;
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--bm-color) 11%,transparent);transition:opacity .14s,box-shadow .14s}
+.anno-color-option.on i{opacity:1;
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--bm-color) 60%,transparent)}
 .anno-icon-btn{width:26px;height:26px;flex:none;display:grid;place-items:center;padding:0;border:0;
   border-radius:5px;background:transparent;color:var(--text-3);font:inherit;cursor:pointer;
   transition:background .12s,color .12s}
@@ -450,17 +513,18 @@ svg{display:block}
   overscroll-behavior:contain}
 .bm-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:7px;
   width:100%;height:30px;padding:0 4px;border:0;border-radius:6px;background:transparent;
-  color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .12s}
+  color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .12s;
+  box-shadow:inset 2px 0 0 color-mix(in srgb,var(--bm-color,var(--accent)) 52%,transparent)}
 .bm-row:hover,.bm-row:focus-visible{background:var(--bg-hover);outline:none}
 .bm-idx{align-self:stretch;display:flex;align-items:center;justify-content:flex-end;
-  font:600 10.5px/1 var(--font-mono);color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  font:600 10.5px/1 var(--font-mono);color:var(--bm-color,var(--accent));font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .bm-quote{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text)}
 .bm-note{max-width:92px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-size:10.5px;color:var(--text-3)}
-.prose mark.anno-hl{background:color-mix(in srgb,var(--accent) 16%,transparent);
-  border-bottom:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:2px;padding:0 1px;
+.prose mark.anno-hl{background:color-mix(in srgb,var(--bm-color,var(--accent)) 16%,transparent);
+  border-bottom:1px solid color-mix(in srgb,var(--bm-color,var(--accent)) 55%,transparent);border-radius:2px;padding:0 1px;
   color:inherit;cursor:pointer}
-.prose mark.anno-hl:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
+.prose mark.anno-hl:hover{background:color-mix(in srgb,var(--bm-color,var(--accent)) 24%,transparent)}
 /* ── 阅读窗就地编辑（2026-11-30 需求清单定稿）：共享裸图标铅笔 + 右键菜单 ──
  * 触发面仅块左缘 gutter 带（坐标判定，无 ::before 伪元素——表格/代码的 overflow 裁不到，条目 7）。
  * 裸图标口径（条目 2）：无边框/背景/圆角底/阴影/焦点框；悬停只变强调色+轻微放大（条目 4）。
@@ -810,6 +874,8 @@ svg{display:block}
 .status .sp{flex:1}
 .status b{font-weight:500;color:var(--text-2)}
 .status .acc{color:var(--accent)}
+/* 右下角深链固定用 Inter（本地打包字体），不再走等宽字体栈 */
+.status .acc code{font-family:"Inter","Segoe UI Variable Text","Segoe UI",sans-serif}
 #stat-sec{max-width:260px}#stat-sec .ellip{min-width:0}
 #stat-link-btn:hover,#stat-enc:hover{background:var(--bg-hover);color:var(--text);cursor:pointer}
 .dirtydot{width:7px;height:7px;border-radius:50%;background:var(--amber);flex:none}
@@ -1434,7 +1500,7 @@ html[lang="en-US"] .st-hint{line-height:1.5}
   #root{position:static!important;inset:auto!important;height:auto!important;max-height:none!important;overflow:visible!important;background:transparent!important}
   .win,.body,.center{display:block!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;background:transparent!important}
   .tbar,.rail,.side,.splitter,.pane-bar,.crumb-bar,.status,.pgbar,.editor-wrap,
-  .overlay,.st-panel,.ctxmenu,.reader-ctx,.anno-gutter,.anno-pop,.anno-tip,.toast-zone,.copypop,.exporting,.scanning,.hitnav,.read-pencil,.lineno-gutter,#dropveil{display:none!important}
+  .overlay,.st-panel,.ctxmenu,.reader-ctx,.anno-gutter,.anno-pop,.anno-color-strip,.anno-tip,.toast-zone,.copypop,.exporting,.scanning,.hitnav,.read-pencil,.lineno-gutter,#dropveil{display:none!important}
   /* 黑边框真凶（2026-11-17 实测）：#boot-splash 是 position:fixed 的全屏深色层——Chromium 打印把
    * fixed 元素逐页重复渲染；揭幕未完成（5s 兜底窗口内）时导出，每页都会铺一层 #080D18。
    * 揭幕后它也只从 DOM 移除、不保证时序，打印介质下必须显式隐藏。 */

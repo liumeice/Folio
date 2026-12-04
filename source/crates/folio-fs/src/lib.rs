@@ -146,16 +146,32 @@ pub fn file_size(path: &Path) -> u64 {
     fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
-/// 递归扫描目录内的支持文件。跳过隐藏目录与常见噪声目录；上限 max 个防呆。
-/// 返回 (文件列表, truncated)——PERF-01：达到上限而中止时**继续数**剩余条目个数，
-/// 让调用方能如实上报"实际还有多少没登记"，而不是让 skipped 永远是 0。
-pub fn scan_dir(root: &Path, max: usize) -> Vec<PathBuf> {
-    scan_dir_truncated(root, max).0
+/// 递归扫描的结果：文件列表 + 截断数 + IO 失败数。
+/// `io_errors > 0` 或 `overflow > 0` 时调用方必须按「不完整扫描」处理（不清理未扫到的登记）。
+#[derive(Debug, Default)]
+pub struct ScanWalk {
+    pub files: Vec<PathBuf>,
+    pub overflow: usize,
+    pub io_errors: usize,
+    /// 根目录本身 read_dir 失败：调用方必须按“扫描失败、旧库保持”处理
+    pub root_error: bool,
 }
 
+/// 递归扫描目录内的支持文件。跳过隐藏目录与常见噪声目录；上限 max 个防呆。
+pub fn scan_dir(root: &Path, max: usize) -> Vec<PathBuf> {
+    scan_dir_checked(root, max).files
+}
+
+/// 兼容旧调用：只返回 (文件列表, truncated)。
 pub fn scan_dir_truncated(root: &Path, max: usize) -> (Vec<PathBuf>, usize) {
-    let mut out: Vec<PathBuf> = Vec::new();
-    let mut overflow: usize = 0; // 超上限后被丢弃的条目数
+    let walk = scan_dir_checked(root, max);
+    (walk.files, walk.overflow)
+}
+
+/// 扫描并记录 `read_dir` 失败与截断。`read_dir` 失败不再被当成空目录；
+/// 达到上限后仍继续数剩余条目，供调用方如实上报“还有多少没登记”。
+pub fn scan_dir_checked(root: &Path, max: usize) -> ScanWalk {
+    let mut walk = ScanWalk::default();
     let mut stack = vec![root.to_path_buf()];
     let mut full = false;
     // P2-8：目录联接/符号链接可能成环。按 canonicalize 后的物理路径去重——
@@ -163,8 +179,21 @@ pub fn scan_dir_truncated(root: &Path, max: usize) -> (Vec<PathBuf>, usize) {
     let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
     seen_dirs.insert(fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()));
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => {
+                walk.io_errors += 1;
+                if dir == root {
+                    walk.root_error = true;
+                }
+                continue;
+            }
+        };
+        for e in entries {
+            let Ok(e) = e else {
+                walk.io_errors += 1;
+                continue;
+            };
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if p.is_dir() {
@@ -179,18 +208,18 @@ pub fn scan_dir_truncated(root: &Path, max: usize) -> (Vec<PathBuf>, usize) {
                 }
             } else if is_supported(&p) && !name.starts_with('.') {
                 if full {
-                    overflow += 1;
+                    walk.overflow += 1;
                 } else {
-                    out.push(p);
-                    if out.len() >= max {
+                    walk.files.push(p);
+                    if walk.files.len() >= max {
                         full = true;
                     }
                 }
             }
         }
     }
-    out.sort();
-    (out, overflow)
+    walk.files.sort();
+    walk
 }
 
 /// 文档库列表排序：mtime 新→旧
@@ -386,6 +415,23 @@ mod tests {
         assert!(is_supported(Path::new("a.MARKDOWN")));
         assert!(!is_supported(Path::new("a.rs")));
         assert!(!is_supported(Path::new("noext")));
+    }
+
+    #[test]
+    fn scan_walk_reports_overflow() {
+        let dir = std::env::temp_dir().join(format!("folio-scanwalk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.md"), "# a").unwrap();
+        fs::write(dir.join("b.md"), "# b").unwrap();
+        let walk = scan_dir_checked(&dir, 1);
+        assert_eq!(walk.files.len(), 1);
+        assert_eq!(walk.overflow, 1);
+        assert_eq!(walk.io_errors, 0);
+        let (files, overflow) = scan_dir_truncated(&dir, 1);
+        assert_eq!(files.len(), 1);
+        assert_eq!(overflow, 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -3,6 +3,14 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { revealInFolder } from "../lib/actions";
 import { api } from "../lib/api";
+import {
+  BOOKMARK_COLOR_OPTIONS,
+  type BookmarkColor,
+  bookmarkColorLabelKey,
+  bookmarkColorValue,
+  DEFAULT_BOOKMARK_COLOR,
+  normalizeBookmarkColor,
+} from "../lib/bookmarkColors";
 import { type BlockView, bmkNorm, newRangeBookmark, type ResolvedBookmark, resolveBookmarks } from "../lib/bookmarks";
 import { applyColorChips } from "../lib/colorchip";
 import { t, tp } from "../lib/i18n";
@@ -1130,11 +1138,16 @@ export default function Reader() {
   const [annoTip, setAnnoTip] = createSignal<{ id: string; ax: number; ay: number } | null>(null);
   const [annoEditId, setAnnoEditId] = createSignal<string | null>(null);
   const [annoNote, setAnnoNote] = createSignal("");
+  const [annoDraftColor, setAnnoDraftColor] = createSignal<BookmarkColor>(DEFAULT_BOOKMARK_COLOR);
+  /** 对话框内选色但尚未保存：只做预览，取消时回退；保存后由 store 正式落值。 */
+  const [annoColorPreview, setAnnoColorPreview] = createSignal<{ id: string; color: BookmarkColor } | null>(null);
+  const [annoColorOpen, setAnnoColorOpen] = createSignal(false);
   const [annoTick, setAnnoTick] = createSignal(0);
   let annoTipTimer = 0;
   let annoPopEl: HTMLDivElement | undefined;
   let annoTaEl: HTMLTextAreaElement | undefined;
-  let annoMeasure: HTMLSpanElement | null = null;
+  let annoColorBtnEl: HTMLButtonElement | undefined;
+  let annoColorStripEl: HTMLDivElement | undefined;
 
   function annoLeafAnchors(): HTMLElement[] {
     const out: HTMLElement[] = [];
@@ -1186,6 +1199,13 @@ export default function Reader() {
   function annoQuoteOf(id: string | null): string {
     if (!id) return "";
     return s.bookmarks().find((b) => b.id === id)?.anchor.quote ?? "";
+  }
+  /** 书签当前应显示的颜色：对话框里的未保存选色优先，保证正文/旗标/侧栏同步预览。 */
+  function annoColorOf(id: string | null | undefined): string {
+    if (!id) return bookmarkColorValue(DEFAULT_BOOKMARK_COLOR);
+    const preview = annoColorPreview();
+    const saved = s.bookmarks().find((b) => b.id === id)?.color;
+    return bookmarkColorValue(preview?.id === id ? preview.color : saved);
   }
   /** 行 → 所属块与可视行矩形：按 data-line-start/end 覆盖取最内层块（跨行段落/代码/列表均可） */
   function annoAnchorFor(line: number): { el: HTMLElement; rect: DOMRect | null } | null {
@@ -1246,6 +1266,10 @@ export default function Reader() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "anno-mark";
+      // 正在改色的那条优先驱动旗标颜色（同一行多书签时也能看到即时预览）
+      const previewId = annoColorPreview()?.id;
+      const shown = previewId ? items.find((x) => x.bm.id === previewId) : undefined;
+      btn.style.setProperty("--bm-color", bookmarkColorValue(shown?.bm.color ?? items[0]?.bm.color));
       btn.style.top = Math.max(0, rect.top - vr.top + view.scrollTop + Math.max(0, (rect.height - 18) / 2) - 4) + "px";
       // 悬停信息由自定义卡承载（2026-12-01 需求：替代原生 title）；title 只留给读屏
       btn.setAttribute("aria-label", items.length > 1 ? t("anno.multi", { n: items.length }) : t("anno.markTitle"));
@@ -1282,7 +1306,7 @@ export default function Reader() {
     });
     article.normalize();
   }
-  function wrapQuoteIn(el: HTMLElement, id: string, quote: string) {
+  function wrapQuoteIn(el: HTMLElement, id: string, quote: string, color: string) {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const nodes: Text[] = [];
     const starts: number[] = [];
@@ -1314,6 +1338,7 @@ export default function Reader() {
       const mark = document.createElement("mark");
       mark.className = "anno-hl";
       mark.dataset.annoId = id;
+      mark.style.setProperty("--bm-color", color);
       range.surroundContents(mark);
     } catch {
       /* 跨节点边界包裹失败：保留旗标标记即可 */
@@ -1326,11 +1351,16 @@ export default function Reader() {
       const quote = bmkNorm(r.bm.anchor.quote);
       if (!quote) continue;
       const el = annoElementFor(r.line);
-      if (el) wrapQuoteIn(el, r.bm.id, quote);
+      if (el) wrapQuoteIn(el, r.bm.id, quote, bookmarkColorValue(r.bm.color));
     }
   }
   createEffect(() => {
-    const list = annoResolved();
+    const preview = annoColorPreview();
+    const base = annoResolved();
+    // 预览只替换这一条书签的颜色字段；不改 store、不写盘，取消后由原数据重绘回退。
+    const list = preview
+      ? base.map((r) => (r.bm.id === preview.id ? { ...r, bm: { ...r.bm, color: preview.color } } : r))
+      : base;
     s.mode();
     paintAnnoMarks(list);
     paintAnnoHighlights(list);
@@ -1342,6 +1372,7 @@ export default function Reader() {
         quote: r.bm.anchor.quote ?? "",
         section: r.bm.anchor.section ?? "",
         note: r.bm.note,
+        color: normalizeBookmarkColor(r.bm.color),
       })),
     );
   });
@@ -1420,33 +1451,13 @@ export default function Reader() {
     window.clearTimeout(annoTipTimer);
     annoTipTimer = 0;
   }
-  /** 编辑框自适应：宽按内容最长行（248–420，且不超出窗口），高按正文高度（54–220），
-   *  仅正文区纵向滚动（原型 sizePop 口径）。 */
+  /** 编辑框高度自适应：宽度固定 288（原型口径，不再按备注内容测宽）。
+   *  只有备注区高度在 54–220 之间变化；颜色浮动层是独立 fixed 层，不参与这里的测量。 */
   function sizeAnnoPop() {
     if (!annoPopEl || !annoTaEl || !annoPopEl.isConnected || !annoTaEl.isConnected) return;
     // 先清掉上一轮的窗口高度兜底，按当前内容重新量（窗口放大后能恢复自然尺寸）
     annoPopEl.style.maxHeight = "";
     annoPopEl.style.overflowY = "";
-    if (!annoMeasure) {
-      annoMeasure = document.createElement("span");
-      annoMeasure.setAttribute("aria-hidden", "true");
-      annoMeasure.style.cssText =
-        "position:fixed;left:-10000px;top:-10000px;visibility:hidden;white-space:pre;pointer-events:none";
-      document.body.appendChild(annoMeasure);
-    }
-    const cs = getComputedStyle(annoTaEl);
-    for (const k of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing"] as const) {
-      annoMeasure.style[k] = cs[k];
-    }
-    const text = annoTaEl.value || annoTaEl.placeholder || "";
-    let widest = 0;
-    for (const line of text.split("\n")) {
-      annoMeasure.textContent = line || " ";
-      widest = Math.max(widest, annoMeasure.getBoundingClientRect().width);
-    }
-    const maxW = Math.min(420, window.innerWidth - 24);
-    const minW = Math.min(248, maxW);
-    annoPopEl.style.width = Math.round(Math.max(minW, Math.min(maxW, widest + 68))) + "px";
     annoTaEl.style.height = "auto";
     const naturalH = annoTaEl.scrollHeight;
     let th = Math.round(Math.max(54, Math.min(220, naturalH)));
@@ -1518,13 +1529,19 @@ export default function Reader() {
     hideAnnoTip();
     setAnnoPop({ ids, ax: anchor.ax, ay: anchor.ay, mode: anchor.mode, isNew });
     const first = ids.length === 1 ? ids[0] : null;
+    const bookmark = first ? s.bookmarks().find((b) => b.id === first) : null;
     setAnnoEditId(first);
-    setAnnoNote(first ? (s.bookmarks().find((b) => b.id === first)?.note ?? "") : "");
+    setAnnoNote(bookmark?.note ?? "");
+    setAnnoDraftColor(normalizeBookmarkColor(bookmark?.color));
+    setAnnoColorPreview(null);
+    setAnnoColorOpen(false);
   }
   function closeAnnoPop() {
     setAnnoPop(null);
     setAnnoEditId(null);
     setAnnoNote("");
+    setAnnoColorPreview(null);
+    setAnnoColorOpen(false);
   }
   function cancelAnnoPop() {
     const p = annoPop();
@@ -1538,7 +1555,7 @@ export default function Reader() {
   function saveAnnoPop() {
     const id = annoEditId();
     if (!id) return;
-    s.updateBookmark(id, { note: annoNote().trim() });
+    s.updateBookmark(id, { note: annoNote().trim(), color: annoDraftColor() });
     closeAnnoPop();
     s.toast(t("anno.saved"));
   }
@@ -1551,13 +1568,44 @@ export default function Reader() {
     s.toast(t("anno.deleted"));
   }
   function pickAnnoFromList(id: string) {
+    const bookmark = s.bookmarks().find((b) => b.id === id);
     setAnnoEditId(id);
-    setAnnoNote(s.bookmarks().find((b) => b.id === id)?.note ?? "");
+    setAnnoNote(bookmark?.note ?? "");
+    setAnnoDraftColor(normalizeBookmarkColor(bookmark?.color));
+    setAnnoColorPreview(null);
+    setAnnoColorOpen(false);
     requestAnimationFrame(() => {
       sizeAnnoPop();
       positionAnnoPop();
+      positionAnnoColorStrip();
       focusAnnoTa();
     });
+  }
+  /** 浮动颜色条是独立 fixed 层，只按触发按钮定位；不参与编辑窗尺寸计算。 */
+  function positionAnnoColorStrip() {
+    if (!annoColorOpen() || !annoColorBtnEl || !annoColorStripEl) return;
+    const br = annoColorBtnEl.getBoundingClientRect();
+    const w = annoColorStripEl.offsetWidth;
+    const h = annoColorStripEl.offsetHeight;
+    let left = br.right + 1;
+    let top = br.top + (br.height - h) / 2;
+    if (left + w > window.innerWidth - 8) left = br.left - w - 6;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
+    annoColorStripEl.style.left = left + "px";
+    annoColorStripEl.style.top = top + "px";
+  }
+  function toggleAnnoColorMenu() {
+    setAnnoColorOpen((open) => !open);
+    requestAnimationFrame(positionAnnoColorStrip);
+  }
+  function chooseAnnoColor(color: BookmarkColor) {
+    const id = annoEditId();
+    setAnnoDraftColor(color);
+    // 未保存选色立即预览到正文高亮 / 右侧旗标 / 侧栏；取消或 Esc 时清空预览自动回退。
+    setAnnoColorPreview(id ? { id, color } : null);
+    setAnnoColorOpen(false);
+    annoColorBtnEl?.focus({ preventScroll: true });
   }
 
   /* ── 目标块解析（2026-11-30 真窗缺陷修复）──
@@ -2043,6 +2091,13 @@ export default function Reader() {
         hideAnnoTip();
         return;
       }
+      if (annoColorOpen()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setAnnoColorOpen(false);
+        annoColorBtnEl?.focus({ preventScroll: true });
+        return;
+      }
       if (annoPop()) {
         e.preventDefault();
         e.stopPropagation();
@@ -2070,17 +2125,26 @@ export default function Reader() {
     const onAnnoOutside = (e: MouseEvent) => {
       if (!annoPop()) return;
       const tg = e.target as HTMLElement | null;
-      if (tg?.closest?.(".anno-pop, .anno-mark, .anno-tip")) return;
+      if (tg?.closest?.(".anno-pop, .anno-color-strip, .anno-mark, .anno-tip")) return;
       cancelAnnoPop();
+    };
+    // 点击浮动颜色条之外的任何地方（包括编辑窗内的输入区）只收起颜色层，不关闭编辑窗。
+    const onAnnoColorOutside = (e: MouseEvent) => {
+      if (!annoColorOpen()) return;
+      const tg = e.target as HTMLElement | null;
+      if (tg?.closest?.(".anno-color-strip, .anno-color-flat")) return;
+      setAnnoColorOpen(false);
     };
     const onAnnoResize = () => {
       hideAnnoTip();
       if (annoPop()) {
         sizeAnnoPop();
         positionAnnoPop();
+        positionAnnoColorStrip();
       }
     };
     document.addEventListener("mousedown", onAnnoOutside);
+    document.addEventListener("mousedown", onAnnoColorOutside);
     view.addEventListener("scroll", onAnnoSelHide);
     window.addEventListener("resize", onAnnoResize);
     ui.registerAnnoGoto((id) => {
@@ -2111,11 +2175,10 @@ export default function Reader() {
       document.removeEventListener("click", onReaderDocClick);
       document.removeEventListener("keydown", onReaderEsc, true);
       document.removeEventListener("mousedown", onAnnoOutside);
+      document.removeEventListener("mousedown", onAnnoColorOutside);
       view.removeEventListener("scroll", onAnnoSelHide);
       window.removeEventListener("resize", onAnnoResize);
       window.clearTimeout(annoTipTimer);
-      annoMeasure?.remove();
-      annoMeasure = null;
       ui.registerAnnoGoto(null);
       ui.setAnnoItems([]);
       window.clearTimeout(pencilHideTimer);
@@ -2238,7 +2301,11 @@ export default function Reader() {
             <div
               class="anno-tip"
               role="tooltip"
-              style={{ left: tp().ax + "px", top: tp().ay + "px" }}
+              style={{
+                left: tp().ax + "px",
+                top: tp().ay + "px",
+                "--bm-color": annoColorOf(tp().id),
+              }}
               ref={(el) => {
                 queueMicrotask(() => {
                   const cur = annoTip();
@@ -2280,125 +2347,198 @@ export default function Reader() {
           右下角垃圾桶/关闭/保存小图标；宽高随内容自适应并限制在窗口内 */}
       <Show when={annoPop()}>
         {(p2) => (
-          <div
-            class="anno-pop"
-            classList={{ multi: p2().ids.length > 1 && !annoEditId() }}
-            ref={(el) => {
-              annoPopEl = el;
-              queueMicrotask(() => {
-                sizeAnnoPop();
-                positionAnnoPop();
-                focusAnnoTa();
-              });
-            }}
-            onKeyDown={(e) => {
-              // 保存快捷键 Ctrl+Enter（Mac 上 Meta+Enter 同效）
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                e.stopPropagation();
-                saveAnnoPop();
-              }
-            }}
-            style={{ left: p2().ax + "px", top: p2().ay + "px" }}
-          >
-            <div class="anno-pop-head">
-              <span
-                class="anno-pop-mode-icon"
-                role="img"
-                title={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}
-                aria-label={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}
-              >
-                <svg class="ico">
-                  <use href="#i-bookmark" />
-                </svg>
-              </span>
-              <Show
-                when={p2().ids.length > 1 && !annoEditId()}
-                fallback={
-                  <>
-                    <span class="anno-pop-sec">{annoQuoteOf(annoEditId())}</span>
-                    <span class="anno-pop-line">
-                      {t("reader.lineLabel", {
-                        line: annoEditId() ? annoLineOf(annoEditId()!) : p2().ids[0] ? annoLineOf(p2().ids[0]) : 1,
-                      })}
-                    </span>
-                  </>
+          <>
+            <div
+              class="anno-pop"
+              classList={{ multi: p2().ids.length > 1 && !annoEditId() }}
+              ref={(el) => {
+                annoPopEl = el;
+                queueMicrotask(() => {
+                  sizeAnnoPop();
+                  positionAnnoPop();
+                  focusAnnoTa();
+                });
+              }}
+              onKeyDown={(e) => {
+                // 保存快捷键 Ctrl+Enter（Mac 上 Meta+Enter 同效）
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  saveAnnoPop();
                 }
-              >
-                <span class="anno-pop-sec">
-                  {t("reader.lineLabel", { line: p2().ids[0] ? annoLineOf(p2().ids[0]) : 1 })}
+              }}
+              style={{
+                left: p2().ax + "px",
+                top: p2().ay + "px",
+                "--bm-color": bookmarkColorValue(annoDraftColor()),
+              }}
+            >
+              <div class="anno-pop-head">
+                <span
+                  class="anno-pop-mode-icon"
+                  role="img"
+                  title={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}
+                  aria-label={p2().isNew ? t("anno.newTitle") : t("anno.editTitle")}
+                >
+                  <svg class="ico">
+                    <use href="#i-bookmark" />
+                  </svg>
                 </span>
-                <span class="sp" />
-                <span class="bm-count">{t("anno.count", { n: p2().ids.length })}</span>
+                <Show
+                  when={p2().ids.length > 1 && !annoEditId()}
+                  fallback={
+                    <>
+                      <span class="anno-pop-sec">{annoQuoteOf(annoEditId())}</span>
+                      <span class="anno-pop-line">
+                        {t("reader.lineLabel", {
+                          line: annoEditId() ? annoLineOf(annoEditId()!) : p2().ids[0] ? annoLineOf(p2().ids[0]) : 1,
+                        })}
+                      </span>
+                    </>
+                  }
+                >
+                  <span class="anno-pop-sec">
+                    {t("reader.lineLabel", { line: p2().ids[0] ? annoLineOf(p2().ids[0]) : 1 })}
+                  </span>
+                  <span class="sp" />
+                  <span class="bm-count">{t("anno.count", { n: p2().ids.length })}</span>
+                </Show>
+              </div>
+              <Show when={p2().ids.length > 1 && !annoEditId()}>
+                <div class="bm-list">
+                  <For each={p2().ids}>
+                    {(id, i) => (
+                      <button
+                        type="button"
+                        class="bm-row"
+                        style={{ "--bm-color": annoColorOf(id) }}
+                        onClick={() => pickAnnoFromList(id)}
+                      >
+                        <span class="bm-idx">{i() + 1}</span>
+                        <span class="bm-quote">{annoQuoteOf(id) || t("anno.markTitle")}</span>
+                        <span class="bm-note">{s.bookmarks().find((b) => b.id === id)?.note ?? ""}</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <Show when={p2().ids.length === 1 || annoEditId()}>
+                <textarea
+                  ref={(el) => {
+                    annoTaEl = el;
+                  }}
+                  placeholder={t("anno.notePlaceholder")}
+                  value={annoNote()}
+                  onInput={(e) => {
+                    setAnnoNote(e.currentTarget.value);
+                    requestAnimationFrame(() => {
+                      sizeAnnoPop();
+                      positionAnnoPop();
+                      positionAnnoColorStrip();
+                    });
+                  }}
+                />
+                <div class="anno-pop-actions">
+                  <button
+                    class="anno-color-flat"
+                    type="button"
+                    ref={(el) => {
+                      annoColorBtnEl = el;
+                    }}
+                    title={`${t("anno.color.change")}：${t(bookmarkColorLabelKey(annoDraftColor()))}`}
+                    aria-label={`${t("anno.color.label")}：${t(bookmarkColorLabelKey(annoDraftColor()))}`}
+                    aria-haspopup="listbox"
+                    aria-expanded={annoColorOpen()}
+                    onClick={toggleAnnoColorMenu}
+                  >
+                    <i class="anno-color-dot" />
+                    <svg class="ico">
+                      <use href="#i-chev-r" />
+                    </svg>
+                  </button>
+                  <span class="sp" />
+                  <Show when={!p2().isNew}>
+                    <button
+                      class="anno-icon-btn anno-del"
+                      type="button"
+                      title={t("anno.delete")}
+                      aria-label={t("anno.delete")}
+                      onClick={deleteAnnoNow}
+                    >
+                      <svg class="ico">
+                        <use href="#i-trash" />
+                      </svg>
+                    </button>
+                  </Show>
+                  <button
+                    class="anno-icon-btn"
+                    type="button"
+                    title={t("anno.cancel")}
+                    aria-label={t("anno.cancel")}
+                    onClick={cancelAnnoPop}
+                  >
+                    <svg class="ico">
+                      <use href="#i-x" />
+                    </svg>
+                  </button>
+                  <button
+                    class="anno-icon-btn anno-save"
+                    type="button"
+                    title={t("anno.save")}
+                    aria-label={t("anno.save")}
+                    onClick={saveAnnoPop}
+                  >
+                    <svg class="ico">
+                      <use href="#i-save" />
+                    </svg>
+                  </button>
+                </div>
               </Show>
             </div>
-            <Show when={p2().ids.length > 1 && !annoEditId()}>
-              <div class="bm-list">
-                <For each={p2().ids}>
-                  {(id, i) => (
-                    <button type="button" class="bm-row" onClick={() => pickAnnoFromList(id)}>
-                      <span class="bm-idx">{i() + 1}</span>
-                      <span class="bm-quote">{annoQuoteOf(id) || t("anno.markTitle")}</span>
-                      <span class="bm-note">{s.bookmarks().find((b) => b.id === id)?.note ?? ""}</span>
+            {/* 颜色选择器是编辑窗的兄弟节点：position:fixed 横条，绝不参与编辑窗宽高计算 */}
+            <Show when={annoColorOpen() && (p2().ids.length === 1 || annoEditId())}>
+              <div
+                class="anno-color-strip"
+                role="listbox"
+                aria-label={t("anno.color.label")}
+                ref={(el) => {
+                  annoColorStripEl = el;
+                  positionAnnoColorStrip();
+                }}
+                onKeyDown={(e) => {
+                  const opts = [...e.currentTarget.querySelectorAll<HTMLElement>(".anno-color-option")];
+                  const idx = opts.indexOf(document.activeElement as HTMLElement);
+                  let next = -1;
+                  if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % opts.length;
+                  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + opts.length) % opts.length;
+                  else if (e.key === "Home") next = 0;
+                  else if (e.key === "End") next = opts.length - 1;
+                  if (next >= 0) {
+                    e.preventDefault();
+                    opts[next]?.focus();
+                  }
+                }}
+              >
+                <For each={BOOKMARK_COLOR_OPTIONS}>
+                  {(item) => (
+                    <button
+                      type="button"
+                      class="anno-color-option"
+                      classList={{ on: annoDraftColor() === item.id }}
+                      role="option"
+                      aria-selected={annoDraftColor() === item.id}
+                      title={t(item.labelKey)}
+                      aria-label={t(item.labelKey)}
+                      style={{ "--bm-color": bookmarkColorValue(item.id) }}
+                      onClick={() => chooseAnnoColor(item.id)}
+                    >
+                      <i />
                     </button>
                   )}
                 </For>
               </div>
             </Show>
-            <Show when={p2().ids.length === 1 || annoEditId()}>
-              <textarea
-                ref={(el) => {
-                  annoTaEl = el;
-                }}
-                placeholder={t("anno.notePlaceholder")}
-                value={annoNote()}
-                onInput={(e) => {
-                  setAnnoNote(e.currentTarget.value);
-                  requestAnimationFrame(() => {
-                    sizeAnnoPop();
-                    positionAnnoPop();
-                  });
-                }}
-              />
-              <div class="anno-pop-actions">
-                <Show when={!p2().isNew}>
-                  <button
-                    class="anno-icon-btn anno-del"
-                    type="button"
-                    title={t("anno.delete")}
-                    aria-label={t("anno.delete")}
-                    onClick={deleteAnnoNow}
-                  >
-                    <svg class="ico">
-                      <use href="#i-trash" />
-                    </svg>
-                  </button>
-                </Show>
-                <button
-                  class="anno-icon-btn"
-                  type="button"
-                  title={t("anno.cancel")}
-                  aria-label={t("anno.cancel")}
-                  onClick={cancelAnnoPop}
-                >
-                  <svg class="ico">
-                    <use href="#i-x" />
-                  </svg>
-                </button>
-                <button
-                  class="anno-icon-btn anno-save"
-                  type="button"
-                  title={t("anno.save")}
-                  aria-label={t("anno.save")}
-                  onClick={saveAnnoPop}
-                >
-                  <svg class="ico">
-                    <use href="#i-save" />
-                  </svg>
-                </button>
-              </div>
-            </Show>
-          </div>
+          </>
         )}
       </Show>
     </>

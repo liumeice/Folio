@@ -5,6 +5,7 @@
  *  - 编辑/阅读共享同一份草稿（draftSrc），复选框与编辑器不竞写。 */
 import { createContext, createEffect, createSignal, type JSX, onMount, type ParentProps, useContext } from "solid-js";
 import { api, type FileChangedEvent } from "./api";
+import { normalizeBookmarkColor } from "./bookmarkColors";
 import { DEFAULT_SETTINGS } from "./defaults";
 import { normalizeEol } from "./eol";
 import { swapPathPrefix } from "./filename";
@@ -37,7 +38,7 @@ function outlineSig(outline: readonly { sec: number; line: number; text: string 
   return outline.map((o) => `${o.sec}:${o.line}:${o.text}`).join("\u0001");
 }
 
-import { quitApp } from "./actions";
+import { openExternalPath, quitApp } from "./actions";
 import { bootNavType, dismissSplash, shouldRestoreOnBoot } from "./boot";
 import * as ui from "./ui";
 
@@ -968,7 +969,12 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const now = new Date().toISOString();
     touchBmk(cur.meta.path, {
       ...f,
-      bookmarks: f.bookmarks.map((b) => (b.id === id ? { ...b, ...patch, updatedAt: now } : b)),
+      bookmarks: f.bookmarks.map((b) =>
+        b.id === id
+          ? // 颜色只接受四种语义色；patch 没带 color 时保留原值，绝不因更新备注而丢色。
+            { ...b, ...patch, color: normalizeBookmarkColor(patch.color ?? b.color), updatedAt: now }
+          : b,
+      ),
     });
   }
   function removeBookmark(id: string) {
@@ -993,7 +999,12 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     void (async () => {
       try {
         const f = await api.loadBookmarks(p);
-        setBmkFile(p, f);
+        // 旧 .mk 可能没有 color、或带历史未知值：进入内存时统一落到 teal，
+        // 后续任何保存都写回四种语义色之一，不把脏值继续传播。
+        setBmkFile(
+          p,
+          f ? { ...f, bookmarks: f.bookmarks.map((b) => ({ ...b, color: normalizeBookmarkColor(b.color) })) } : null,
+        );
       } catch (e) {
         setBmkFile(p, null);
         toast(t(api.bmkErrorKey(e)));
@@ -1620,15 +1631,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     requestAnimationFrame(() => requestAnimationFrame(dismissSplash));
     try {
       for (const raw of pending) {
-        if (raw.startsWith("folio://")) {
-          const q = new URLSearchParams(raw.split("?")[1] ?? "");
-          const sec = q.get("sec");
-          const path = q.get("doc");
-          if (path && (path.includes("\\") || path.includes("/") || path.endsWith(".md"))) await openPath(path, sec);
-          else if (path) await openSlug(path, sec);
-        } else {
-          await openPath(raw);
-        }
+        await openExternalPath(store, raw);
       }
     } catch {
       /* ignore */
@@ -1652,11 +1655,18 @@ export function StoreProvider(props: ParentProps): JSX.Element {
 
   function listenTauriOpen() {
     if (!api.isTauriRuntime()) return;
-    void import("./api").then(({ listenOpenEvent, onCloseRequest }) => {
-      listenOpenEvent(async (req) => {
-        if (req.path) await openPath(req.path, req.sec);
+    void import("./api").then(async ({ listenOpenEvent, onCloseRequest }) => {
+      // 必须等 listen 注册完成再调 frontend_ready：Rust 在 ready 之前把事件暂存 pending。
+      await listenOpenEvent(async (req) => {
+        if (req.path) await openExternalPath(store, req.path, req.sec, req.kind, req.source);
         else if (req.slug) await openSlug(req.slug, req.sec);
       });
+      try {
+        const queued = await api.frontendReady();
+        for (const raw of queued) await openExternalPath(store, raw);
+      } catch {
+        /* 积压事件领取失败不阻断启动；后续事件仍由监听器处理 */
+      }
       // UI-02：Alt+F4/任务栏关闭被 Rust 拦成事件打回前端——走与标题栏 ✕ 完全相同的
       // 「落盘位置 → 脏检查 → 确认 → destroy」流程；用户在确认框点取消则窗口保持打开。
       onCloseRequest(() => {

@@ -100,6 +100,7 @@ test("选区建书签：quote/前后文按块内渲染文本截取（1 起行号
   assert.equal(bm.anchor.prefix, "左侧有两个入口：");
   assert.equal(bm.anchor.suffix, "。");
   assert.equal(bm.anchor.sectionLine, 1);
+  assert.equal(bm.color, "teal");
   assert.ok(bm.id.length >= 6);
 });
 

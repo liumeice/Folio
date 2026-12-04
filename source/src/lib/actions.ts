@@ -6,9 +6,10 @@ import { leafNameOf, validateDirName, validateFileName } from "./filename";
 import { detectContentLang } from "./i18n/detect.ts";
 import { formatNumber } from "./i18n/format.ts";
 import { locale, type MessageKey, t, tp } from "./i18n/index.ts";
+import { leaf, normalizeRoot, parseFolioUrl, sameDir } from "./paths";
 import { pdfExportName } from "./pdfname";
 import type { Store } from "./store";
-import type { DocMeta, FormatOptions, FormatResult } from "./types";
+import type { DocMeta, FormatOptions, FormatResult, OpenKind, OpenSource } from "./types";
 import * as ui from "./ui";
 import { checkForUpdate, classifyUpdateError, UPDATE_LAST_CHECK_KEY } from "./updater";
 
@@ -251,26 +252,98 @@ async function runFormatSelection(s: Store, sel: { from: number; to: number; tex
   s.toast(r.warnings.length ? `${msg}（${warnJoin(r.warnings)}）` : msg, 3200);
 }
 
-const leaf = (p: string) => p.split(/[\\/]/).pop() ?? p;
-const sameDir = (a: string, b: string) =>
-  a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+/** 外部唤起统一分流：深链 / 目录 / 文件 / 缺失。运行中事件带 kind/source，冷启动走 pathKind。 */
+export async function openExternalPath(
+  s: Store,
+  raw: string,
+  sec: string | null = null,
+  known?: OpenKind,
+  source?: OpenSource,
+): Promise<void> {
+  if (raw.startsWith("folio://")) {
+    const parsed = parseFolioUrl(raw);
+    if (!parsed) return;
+    if (parsed.slug) {
+      await s.openSlug(parsed.slug, parsed.sec);
+      return;
+    }
+    if (parsed.path) {
+      const k = await api.pathKind(parsed.path).catch(() => "missing" as const);
+      if (k === "dir") {
+        s.toast(t("act.openPath.deepLinkDir"));
+        return;
+      }
+      if (k === "file") {
+        await s.openPath(parsed.path, parsed.sec);
+        return;
+      }
+      s.toast(t("act.openPath.missing", { name: leaf(parsed.path) }));
+    }
+    return;
+  }
+
+  // 冷启动没有 Rust 事件载荷，pathKind 返回 "dir"；统一映射到 OpenKind 的 "folder"
+  const probed = known ?? (await api.pathKind(raw).catch(() => "missing" as const));
+  const kind: OpenKind = probed === "dir" ? "folder" : probed;
+  // 深链只开文档：运行中的 folio-open 事件带 source=deep-link，目录一律拒绝
+  if (source === "deep-link" && kind === "folder") {
+    s.toast(t("act.openPath.deepLinkDir"));
+    return;
+  }
+  if (kind === "folder") {
+    // 资源管理器右键「用 Folio 打开」是明确指向该目录的动作：直接切换，不弹切换确认；
+    // 左侧同时回到「文件夹」页签（2026-12-04 需求方定夺）
+    s.setSide("library");
+    await openFolderByPath(s, raw, { rescanSame: false, confirm: false });
+    return;
+  }
+  if (kind === "file") {
+    await s.openPath(raw, sec);
+    return;
+  }
+  if (kind === "slug") {
+    await s.openSlug(raw, sec);
+    return;
+  }
+  s.toast(t("act.openPath.missing", { name: leaf(raw) }));
+}
+
+export interface OpenFolderOpts {
+  /** true = 「打开文件夹…」选择器；重选当前目录时仍重扫 */
+  rescanSame?: boolean;
+  /** false = 跳过「切换文件夹？」确认（资源管理器右键＝明确指向，直接切换）；默认 true */
+  confirm?: boolean;
+}
+
+let folderChain: Promise<void> = Promise.resolve();
+
+/** 所有文件夹扫描的唯一入口：串行队列，避免库根/库成员交错。 */
+export function openFolderByPath(s: Store, raw: string, opts: OpenFolderOpts = {}): Promise<void> {
+  const run = folderChain.then(() => doOpenFolderByPath(s, raw, opts));
+  folderChain = run.catch(() => undefined);
+  return run;
+}
 
 /** 「打开文件夹…」= 切换文档库（v4 单库策略：同时只允许一个库根）。
  *  顺序是"先选后确认"：选完目录才弹应用内询问框（新旧两路径同屏才有比较价值），
  *  取消/✕/点遮罩/Esc 都零副作用（旧库继续开着）。文案白话口径见 UI 规范 v1.1 §8.6。 */
-export async function pickFolderAndScan(s: Store) {
-  const ps = await pickPaths("dir");
-  if (!ps?.length) return;
-  let dir = ps[0].replace(/[\\/]+$/, "") || ps[0];
-  if (/^[A-Za-z]:$/.test(dir)) dir += "\\"; // 裸盘符必须带分隔符："D:" 是驱动器相对路径的毒源（v5 迁移的教训）
+async function doOpenFolderByPath(s: Store, raw: string, opts: OpenFolderOpts): Promise<void> {
+  const dir = normalizeRoot(raw);
   const cur = s.roots()[0] ?? null;
-  let n = 0;
-  try {
-    n = await api.mdCount(dir);
-  } catch {
-    /* 计数失败不拦确认 */
+
+  if (cur && sameDir(cur, dir) && !opts.rescanSame) {
+    s.setSide("library"); // 明确打开文件夹的动作，左侧回到「文件夹」页签
+    s.toast(t("act.openFolder.alreadyOpen", { name: leaf(dir) }), 1600);
+    return;
   }
-  if (cur && !sameDir(cur, dir)) {
+
+  if (cur && !sameDir(cur, dir) && opts.confirm !== false) {
+    let n = 0;
+    try {
+      n = await api.mdCount(dir);
+    } catch {
+      /* 计数失败不拦确认 */
+    }
     const cn = s.docs().filter((d) => d.inLibrary && !d.builtin).length;
     const ok = await ui.ask({
       icon: "i-folder-open",
@@ -286,12 +359,26 @@ export async function pickFolderAndScan(s: Store) {
     });
     if (!ok) return;
   }
+
   ui.setScanBusy(dir); // 扫描进行中顶部小卡（需求方 2026-11-18 定稿「仅顶部小卡」；扫描走 Rust 后台线程，动画不停）
   try {
     const r = await api.scanFolder(dir);
     s.saveSettings({ libraryRoot: dir });
     await s.refreshDocs();
     s.setSide("library"); // 2026-11-16：打开/切换文件夹后自动切到文档库面板，让结果立刻可见
+    // P0：不完整扫描已保留未读登记；不显示“已打开”成功口径，避免界面说谎
+    if (!r.complete) {
+      s.toast(
+        r.truncated
+          ? t("act.scan.truncatedIncomplete", { count: formatNumber(r.truncated) })
+          : t("act.scan.incomplete", {
+              ioErrors: formatNumber(r.ioErrors),
+              readFailed: formatNumber(r.readFailed),
+            }),
+        3200,
+      );
+      return;
+    }
     // PERF-01：截断口径真实化——truncated>0 时明说"还有多少没登记"，不再让 UI 宣称假数字
     const truncNote = r.truncated
       ? t("act.scan.truncated", { indexed: formatNumber(r.total - r.truncated), truncated: formatNumber(r.truncated) })
@@ -325,10 +412,17 @@ export async function pickFolderAndScan(s: Store) {
       s.toast(t("act.scan.opened", { name: leaf(dir), total: formatNumber(r.total), trunc: truncNote }), 1000);
     }
   } catch (e) {
-    s.toast(t("act.scan.failed") + ui.fmtErr(e));
+    if (ui.apiErrorCode(e) === "scan_busy") s.toast(t("act.scan.busy"));
+    else s.toast(t("act.scan.failed") + ui.fmtErr(e));
   } finally {
     ui.setScanBusy(null); // 统计通知（成功口径含篇数/失败原因）此刻接管，小卡退场
   }
+}
+
+export async function pickFolderAndScan(s: Store) {
+  const ps = await pickPaths("dir");
+  if (!ps?.length) return;
+  await openFolderByPath(s, ps[0], { rescanSame: true });
 }
 
 export async function quitApp(s: Store) {

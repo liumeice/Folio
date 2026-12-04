@@ -174,7 +174,8 @@ pub struct Bookmark {
     pub anchor: BookmarkAnchor,
     #[serde(default)]
     pub note: String,
-    #[serde(default)]
+    /// 语义色名：teal / amber / red / blue。旧文件缺省或未知值在加载时归一到 teal。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(default)]
     pub created_at: String,
@@ -291,4 +292,10 @@ pub struct ScanReport {
     pub prev_demoted: usize,
     /// 达到 scanLimit 上限而被丢弃的文件数（PERF-01：0 = 全部登记完；>0 时 UI 必须如实提示"未索引"）
     pub truncated: usize,
+    /// false = 本次存在 read_dir/read_md 失败或截断；未执行「未扫描文档」清理
+    pub complete: bool,
+    /// read_dir 失败次数（子目录不可读等）
+    pub io_errors: usize,
+    /// 文件存在但 read_md 失败次数
+    pub read_failed: usize,
 }
