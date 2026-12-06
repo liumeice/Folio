@@ -439,12 +439,18 @@ export function highlightAll(q: string) {
 
 /** 跨文档跳转：先声明待高亮查询与目标节，Reader 渲染完成后 take 并应用 */
 let pendingHighlightValue = "";
-let pendingHit: { sec: number | null; text: string | null } | null = null;
-export function setPendingHighlight(q: string, hit?: { sec: number | null; text: string | null }) {
+let pendingHit: { sec: number | null; text: string | null; line?: number | null } | null = null;
+export function setPendingHighlight(
+  q: string,
+  hit?: { sec: number | null; text: string | null; line?: number | null },
+) {
   pendingHighlightValue = q;
   pendingHit = hit ?? null;
 }
-export function takePendingHighlight(): [string, { sec: number | null; text: string | null } | null] {
+export function takePendingHighlight(): [
+  string,
+  { sec: number | null; text: string | null; line?: number | null } | null,
+] {
   const v: [string, typeof pendingHit] = [pendingHighlightValue, pendingHit];
   pendingHighlightValue = "";
   pendingHit = null;
@@ -455,6 +461,15 @@ export function takePendingHighlight(): [string, { sec: number | null; text: str
 let sectionNav: { dir: (d: number) => void; toTop: () => void } | null = null;
 export function registerSectionNav(h: { dir: (d: number) => void; toTop: () => void } | null) {
   sectionNav = h;
+}
+/* Reader 注册的搜索命中行定位：同文档搜索跳转按源码行精确落位（不再只到章节首命中） */
+type SearchReveal = (line: number, sec: number | null, text: string | null) => void;
+let searchReveal: SearchReveal | null = null;
+export function registerSearchReveal(fn: SearchReveal | null) {
+  searchReveal = fn;
+}
+export function revealSearchHit(line: number, sec: number | null, text: string | null) {
+  searchReveal?.(line, sec, text);
 }
 export function navSection(d: number) {
   sectionNav?.dir(d);
@@ -606,6 +621,18 @@ export function showHitNav(startIdx: number) {
   focusMark(hitIdx());
 }
 
+/** 只同步浮动条起点与当前标记，不滚动（跨文档搜索已按源码行一次落位，不能再触发第二段滚动） */
+export function setHitNav(startIdx: number, flash = false) {
+  setHitIdx(Math.max(0, Math.min(startIdx, Math.max(0, marks.length - 1))));
+  setHitNavVisible(marks.length > 0);
+  marks.forEach((m) => m.classList.remove("cur", "search-flash"));
+  const m = marks[hitIdx()];
+  if (m) {
+    m.classList.add("cur");
+    if (flash) flashMark(m);
+  }
+}
+
 /** 某节范围内第一个命中 mark 的下标；找不到返回 0（浮动条起始位置） */
 export function firstMarkOfSection(secAnchor: number | null, secText: string | null): number {
   if (!articleEl || !marks.length) return 0;
@@ -625,11 +652,20 @@ export function firstMarkOfSection(secAnchor: number | null, secText: string | n
   return 0;
 }
 
+/** 当前命中闪一次背景（伪元素动画），结束后回到普通命中底色 */
+function flashMark(m: HTMLElement) {
+  m.classList.remove("search-flash");
+  void m.offsetWidth; // 连续定位/连点 F3 时重启动画
+  m.classList.add("search-flash");
+  m.addEventListener("animationend", () => m.classList.remove("search-flash"), { once: true });
+}
+
 function focusMark(i: number) {
-  marks.forEach((m) => m.classList.remove("cur"));
+  marks.forEach((m) => m.classList.remove("cur", "search-flash"));
   const m = marks[i];
   if (m) {
     m.classList.add("cur");
+    flashMark(m);
     m.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 }

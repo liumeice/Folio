@@ -258,8 +258,10 @@ svg{display:block}
 /* ── 阅读窗源码行号（需求 2026-11-30，样式按原型 folio-annotation-bookmark-prototype）──
  * 绝对定位层在 prose 左内边距带内；小号等宽、右对齐、低透明度；只读显示不参与交互。 */
 .lineno-gutter{position:absolute;left:14px;top:0;width:36px;pointer-events:none;z-index:1}
-/* 行号显示时正文左内边距加宽：gutter 列（14–42px）与正文之间留出呼吸距，窄窗不重叠 */
-.view.has-lineno .prose{padding-left:56px}
+/* 行号显示时正文左内边距加宽：gutter 列（14–42px）+ 铅笔位（24px）与正文之间留出呼吸距。
+ * 窄窗下铅笔按「正文左缘 −34px」定位，56px 内边距会让铅笔压到行号上；88px 把铅笔完整留在
+ * 行号右侧（54–78px），行号列与铅笔互不重叠。 */
+.view.has-lineno .prose{padding-left:88px}
 .lineno{position:absolute;left:0;width:28px;text-align:right;font-family:var(--font-mono);font-size:10px;line-height:16px;
   color:var(--text-3);opacity:.48;font-variant-numeric:tabular-nums;user-select:none}
 /* gutter 左侧淡色底带（同原型 #scroll-area 渐变口径） */
@@ -686,8 +688,21 @@ svg{display:block}
 .codeblock pre{margin:0;padding:14px 16px;overflow:auto;font-family:var(--font-mono);
   font-size:var(--code-fs,12.5px);line-height:1.68;color:var(--text);white-space:pre;
   background:color-mix(in srgb,var(--bg-frame) 22%,var(--bg-view))}
-.prose mark.hit{background:var(--mark-hl);color:inherit;border-radius:3px;padding:0 2px}
-.prose mark.hit.cur{box-shadow:0 0 0 2px var(--accent)}
+/* 搜索命中：居中的带状底色，逐行片段复用（跨行命中不会铺满整行）；当前命中不描边，跳转时闪一次 */
+@property --hit-bg{syntax:"<color>";inherits:false;initial-value:transparent}
+.prose mark.hit{
+  --hit-bg:var(--mark-hl);
+  color:inherit;border-radius:3px;padding:0 2px;
+  background-image:linear-gradient(transparent 12%,var(--hit-bg) 12%,var(--hit-bg) 88%,transparent 88%);
+  -webkit-box-decoration-break:clone;
+  box-decoration-break:clone;
+}
+.prose mark.hit.cur{box-shadow:none}
+.prose mark.hit.search-flash{animation:searchHitBgFlash .9s ease-out 1}
+@keyframes searchHitBgFlash{
+  0%{--hit-bg:color-mix(in srgb,var(--accent) 28%,var(--mark-hl))}
+  100%{--hit-bg:var(--mark-hl)}
+}
 .flash{animation:flashBg 1.5s ease 1;border-radius:5px}
 @keyframes flashBg{0%{background:var(--accent-bg);box-shadow:0 0 0 8px var(--accent-bg)}100%{background:transparent;box-shadow:none}}
 .empty-state{max-width:540px;margin:16vh auto 0;text-align:center;color:var(--text-2);padding:0 24px;font-family:var(--font-ui)}
@@ -884,6 +899,21 @@ svg{display:block}
 .dirtydot{width:7px;height:7px;border-radius:50%;background:var(--amber);flex:none}
 #status-dot{color:var(--amber)}
 .win.focus .rail,.win.focus .side,.win.focus .pane-bar,.win.focus .crumb-bar,.win.focus .status{display:none}
+/* ---- 搜索命中浮动条（跳转后保留，可循环） ---- */
+.hitnav{position:absolute;left:50%;transform:translateX(-50%);bottom:42px;z-index:150;display:flex;
+  align-items:center;gap:10px;height:32px;padding:0 12px;border-radius:16px;background:var(--bg-raise);
+  border:1px solid var(--line-hi);box-shadow:var(--shadow-pop);font-size:11.5px;color:var(--text-2);white-space:nowrap}
+.hitnav b{color:var(--accent);font-family:var(--font-mono);font-weight:600}
+.hitnav button{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;cursor:pointer;color:var(--text-2)}
+.hitnav button:hover{background:var(--bg-hover);color:var(--text)}
+.hitnav .hn-search{width:auto;display:inline-flex;align-items:center;gap:5px;padding:0 8px;font-size:11.5px;color:var(--text-2)}
+/* 「Enter 下一处 / Esc 清除」提示本身也是鼠标可点的动作 */
+.hitnav .hn-hints{display:inline-flex;align-items:center;gap:4px}
+.hitnav .hn-hint{width:auto;height:22px;display:inline-flex;align-items:center;gap:4px;padding:0 4px;
+  border-radius:5px;font-size:11.5px;color:var(--text-2);cursor:pointer;transition:background .12s,color .12s}
+.hitnav .hn-hint:hover{background:var(--bg-hover);color:var(--text)}
+.hitnav kbd{font-family:var(--font-mono);font-size:10px;padding:1px 5px;border-radius:4px;
+  background:var(--bg-side);border:1px solid var(--line);color:var(--text-3)}
 .win.focus .hitnav{bottom:12px}
 
 /* ---- overlays ---- */
@@ -896,9 +926,21 @@ svg{display:block}
 #pick-overlay .modal,#ask-overlay .modal{box-shadow:var(--shadow-win)}
 /* 2026-11-16：640→760——pal-foot（4 组键位提示 + 右侧范围状态）在 640 下换行溢出固定 38px 行高 */
 .pal{width:760px;max-width:92vw;background:var(--bg-raise);border:1px solid var(--line-hi);border-radius:14px;box-shadow:var(--shadow-pop);overflow:hidden}
+#search-overlay .pal.lib{width:860px}
 .pal-in{display:flex;align-items:center;gap:11px;height:52px;padding:0 16px;border-bottom:1px solid var(--line)}
 .pal-in .ico{color:var(--text-3);width:18px;height:18px}
-.pal-in input{flex:1;font-size:15px;color:var(--text);min-width:0}
+.pal-in input{flex:1;font-size:15px;color:var(--text);min-width:0;background:transparent;box-shadow:none}
+.pal-in input:focus,.pal-in input:focus-visible{background:transparent;box-shadow:none}
+.pal-in input::selection{background:var(--selection-bg);color:inherit}
+/* Chromium/WebView2 自动填充会给输入框铺浅蓝底：用主题底色内阴影压掉 */
+.pal-in input:-webkit-autofill,
+.pal-in input:-webkit-autofill:hover,
+.pal-in input:-webkit-autofill:focus{
+  -webkit-box-shadow:0 0 0 100px var(--bg-raise) inset;
+  -webkit-text-fill-color:var(--text);
+  caret-color:var(--text);
+  transition:background-color 9999s ease-out 0s;
+}
 .pal-in input::placeholder{color:var(--text-3)}
 /* 搜索范围：极简文字切换（书签色筛选同口径：无底、无框，激活=正文色+加粗） */
 .pal-scope{display:flex;align-items:center;flex:none}
@@ -909,20 +951,44 @@ svg{display:block}
 .pal-scope button + button{position:relative}
 .pal-scope button + button::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
   width:1px;height:11px;background:var(--line)}
-.pal-list{max-height:46vh;overflow:auto;padding:4px 0 10px}
+.pal-x{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;flex:none;
+  color:var(--text-3);cursor:pointer;transition:background .12s,color .12s}
+.pal-x:hover{background:var(--bg-hover);color:var(--text)}
+.pal-x .ico{width:14px;height:14px}
+/* 全库搜索双栏：左树列出文件夹全部文件，右侧只渲染选中文件的命中 */
+.sr-body{display:flex;min-height:0;max-height:46vh}
+.sr-body.tree-on{height:46vh}
+.sr-tree{width:210px;flex:none;overflow:auto;padding:5px 0 8px;background:var(--bg-side);
+  border-right:1px solid var(--line)}
+.sr-tree[hidden]{display:none}
+.sr-tree .tfold{display:flex;align-items:center;gap:6px;height:26px;padding:0 10px;
+  font-size:10.5px;font-weight:600;letter-spacing:.05em;color:var(--text-3);white-space:nowrap}
+.sr-tree .tfold .ico{width:12px;height:12px;flex:none;opacity:.75}
+.sr-tree .tfile{display:flex;align-items:center;gap:6px;width:100%;height:27px;padding:0 10px;
+  color:var(--text-2);font-size:11.5px;text-align:left;cursor:pointer;position:relative;
+  transition:background .12s,color .12s}
+.sr-tree .tfile:hover{background:var(--bg-hover);color:var(--text)}
+.sr-tree .tfile.on{background:var(--accent-bg);color:var(--text)}
+.sr-tree .tfile.on::after{content:"";position:absolute;left:0;top:5px;bottom:5px;width:2px;
+  border-radius:2px;background:var(--accent)}
+.sr-tree .tfile.on .tname{font-weight:600;color:var(--accent)}
+.sr-tree .tfile .ico{width:12px;height:12px;flex:none;opacity:.8}
+.sr-tree .tfile .tname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-tree .tfile .tcnt{flex:none;font-family:var(--font-mono);font-size:10px;color:var(--text-3)}
+.sr-tree .tfile.on .tcnt{color:var(--accent)}
+.pal-list{flex:1;min-width:0;max-height:none;overflow:auto;padding:4px 0 10px}
 .sr-empty{padding:26px 16px;color:var(--text-3);font-size:12.5px;text-align:center;line-height:2}
-.hit{padding:9px 18px;cursor:pointer;border-left:2px solid transparent}
-.hit:hover,.hit.sel{background:var(--bg-hover);border-left-color:var(--accent)}
-.hit .hf{font-size:11px;color:var(--text-3);display:flex;align-items:center;gap:6px;margin-bottom:3px}
-.hit .hcount{font-family:var(--font-mono);font-size:10.5px;color:var(--text-3);margin-left:auto}
-.hit .hx{font-family:var(--font-ui);font-size:12.5px;color:var(--text-2);line-height:1.65}
-.hit .hx em{font-style:normal;background:var(--mark-hl);color:var(--text);border-radius:3px;padding:0 2px}
-.hgrp{display:flex;align-items:center;gap:7px;padding:8px 18px 3px;margin-top:5px;font-size:11px;font-weight:600;color:var(--accent);border-top:1px solid var(--line)}
-.hgrp:first-child{border-top:none;margin-top:0}
-.hgrp em{font-style:normal;background:var(--mark-hl);color:var(--text);border-radius:3px;padding:0 2px}
-.hgrp .hcount{font-family:var(--font-mono);font-size:10.5px;font-weight:400;color:var(--text-3);margin-left:8px}
-.hgrp.hit{cursor:pointer;padding:8px 18px 3px;border-left:2px solid transparent}
-.hgrp.hit:hover,.hgrp.hit.sel{background:var(--bg-hover);border-left-color:var(--accent)}
+/* 结果三列：序号（右对齐）· 匹配文本（最多两行）· 第 N 行 · M 处（右对齐） */
+#search-results .hit{padding:9px 18px;cursor:pointer;border-left:2px solid transparent;transition:background .12s;
+  display:grid;grid-template-columns:22px minmax(0,1fr) auto;column-gap:8px;align-items:start}
+#search-results .hit:hover,#search-results .hit.sel{background:var(--bg-hover);border-left-color:var(--accent)}
+#search-results .hit .hidx{justify-self:end;text-align:right;font-family:var(--font-mono);font-size:10px;
+  font-weight:600;color:var(--accent);line-height:20px;font-variant-numeric:tabular-nums}
+#search-results .hit .hmeta{font-family:var(--font-mono);font-size:10px;color:var(--text-3);white-space:nowrap;
+  line-height:20px;text-align:right;font-variant-numeric:tabular-nums}
+#search-results .hit .hx{font-family:var(--font-ui);font-size:12.5px;color:var(--text-2);line-height:1.65;
+  min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#search-results .hit .hx em{font-style:normal;background:var(--mark-hl);color:var(--text);border-radius:3px;padding:0 2px}
 .pal-foot{display:flex;align-items:center;gap:14px;height:38px;padding:0 16px;border-top:1px solid var(--line);background:var(--bg-chrome);font-size:11.5px;color:var(--text-3)}
 .pal-foot .sp{flex:1}
 .pal-foot kbd{font-family:var(--font-mono);font-size:10px;font-weight:500;padding:1px 5px;border-radius:5px;background:var(--bg-raise);border:1px solid var(--line);border-bottom-width:2px;color:var(--text-2)}

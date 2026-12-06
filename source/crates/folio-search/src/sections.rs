@@ -12,6 +12,10 @@ pub struct Section {
     pub body: String,
     /// 该节标题文本（供标题命中）
     pub title: String,
+    /// 标题所在源码行（1 起）；开头块为 0
+    pub title_line: i64,
+    /// 正文第一行所在源码行（1 起）
+    pub body_start: i64,
     pub is_doc_start: bool,
 }
 
@@ -26,6 +30,8 @@ pub fn sections(src: &str) -> Vec<Section> {
             anchor: None,
             body: lines.join("\n"),
             title: String::new(),
+            title_line: 0,
+            body_start: 1,
             is_doc_start: true,
         }];
     }
@@ -38,12 +44,15 @@ pub fn sections(src: &str) -> Vec<Section> {
                 anchor: None,
                 body: prelude,
                 title: String::new(),
+                title_line: 0,
+                body_start: 1,
                 is_doc_start: true,
             });
         }
     }
     for (idx, h) in hs.iter().enumerate() {
-        let start = h.line.max(0) as usize + 1;
+        let hline = h.line.max(0) as usize;
+        let start = hline + 1;
         let end = hs.get(idx + 1).map(|n| n.line.max(0) as usize).unwrap_or(lines.len());
         let body = if start < end { lines[start..end].join("\n") } else { String::new() };
         out.push(Section {
@@ -51,6 +60,8 @@ pub fn sections(src: &str) -> Vec<Section> {
             anchor: Some(h.sec),
             body,
             title: h.text.clone(),
+            title_line: hline as i64 + 1,
+            body_start: start as i64 + 1,
             is_doc_start: false,
         });
     }
@@ -70,8 +81,9 @@ pub fn hits_for_doc(
 }
 
 /// 已分节文本的命中装配（性能评审 P1-2）：命令层可缓存 `sections`，
-/// 连续输入/重复查询不再逐候选文件读盘 + 重新分节。片段构造仍按当前 query 现算，
-/// 不改变「单点真相=磁盘（或调用方提供的当前缓冲）」与命中口径。
+/// 连续输入/重复查询不再逐候选文件读盘 + 重新分节。
+/// 2026-12-06 定夺：命中按**源码行**产出（一行一条，count=该行出现次数），不再按章节正文块聚合——
+/// 结果列表因此可以纯按行号排列，不会出现「第 10 行 / 2 处」但第二处在别的行。
 pub fn hits_for_sections(
     doc_id: i64,
     doc_path: &str,
@@ -96,12 +108,22 @@ pub fn hits_for_sections(
                     sec_anchor: sec.anchor,
                     snippet: snip,
                     count,
+                    line: sec.title_line,
                     is_heading: true,
                 });
+                if hits.len() >= limit {
+                    break;
+                }
             }
         }
-        let (snip, count) = crate::snippet(&sec.body, query);
-        if count > 0 {
+        for (idx, line) in sec.body.lines().enumerate() {
+            if hits.len() >= limit {
+                break;
+            }
+            let (snip, count) = crate::snippet(line, query);
+            if count == 0 {
+                continue;
+            }
             hits.push(SearchHit {
                 doc_id,
                 doc_path: doc_path.to_string(),
@@ -110,6 +132,7 @@ pub fn hits_for_sections(
                 sec_anchor: sec.anchor,
                 snippet: snip,
                 count,
+                line: sec.body_start + idx as i64,
                 is_heading: false,
             });
         }
@@ -139,7 +162,39 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert!(hits[0].is_heading);
         assert_eq!(hits[0].sec, "大纲");
+        assert_eq!(hits[0].line, 1);
         assert!(!hits[1].is_heading);
+        assert_eq!(hits[1].line, 3);
+        assert_eq!(hits[1].count, 2);
+    }
+
+    #[test]
+    fn one_hit_per_matching_line_with_line_local_count() {
+        let src = "# S\n\n阅读第一处\n\n阅读第二处 阅读\n";
+        let hits = hits_for_doc(1, "p.md", "doc", src, "阅读", 10);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].line, 3);
+        assert_eq!(hits[0].count, 1);
+        assert_eq!(hits[1].line, 5);
+        assert_eq!(hits[1].count, 2);
+    }
+
+    #[test]
+    fn body_hit_line_points_at_matching_line() {
+        let src = "# A\n\n第一行\n\n这里才有目标词\n";
+        let hits = hits_for_doc(1, "p.md", "doc", src, "目标词", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].line, 5);
+    }
+
+    #[test]
+    fn doc_start_and_no_heading_lines() {
+        let src = "开头目标词\n\n第二行\n";
+        let hits = hits_for_doc(1, "p.md", "doc", src, "目标词", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].line, 1);
+        let no_heading = hits_for_doc(1, "p.md", "doc", "只有目标词", "目标词", 10);
+        assert_eq!(no_heading[0].line, 1);
     }
 
     #[test]
@@ -151,8 +206,8 @@ mod tests {
         assert_eq!(direct.len(), cached.len());
         for (a, b) in direct.iter().zip(cached.iter()) {
             assert_eq!(
-                (a.sec.as_str(), a.sec_anchor, a.count, a.is_heading, a.snippet.as_str()),
-                (b.sec.as_str(), b.sec_anchor, b.count, b.is_heading, b.snippet.as_str())
+                (a.sec.as_str(), a.sec_anchor, a.count, a.line, a.is_heading, a.snippet.as_str()),
+                (b.sec.as_str(), b.sec_anchor, b.count, b.line, b.is_heading, b.snippet.as_str())
             );
         }
     }

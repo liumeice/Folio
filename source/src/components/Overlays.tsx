@@ -839,9 +839,32 @@ export function HitNav() {
             <use href="#i-chev-d" />
           </svg>
         </button>
-        <span>
-          <kbd>Enter</kbd> {t("hitnav.nextWord")} · <kbd>Esc</kbd> {t("common.action.clear")}
+        <span class="hn-hints">
+          <button
+            type="button"
+            class="hn-hint"
+            title={t("common.action.clear")}
+            onClick={() => {
+              ui.setSearchOpen(false);
+              ui.clearHits();
+            }}
+          >
+            <kbd>Esc</kbd> {t("common.action.clear")}
+          </button>
         </span>
+        <button
+          type="button"
+          class="hn-search"
+          title={ui.searchOpen() ? t("hitnav.hideSearchTitle") : t("hitnav.showSearchTitle")}
+          aria-label={ui.searchOpen() ? t("hitnav.hideSearchTitle") : t("hitnav.showSearchTitle")}
+          aria-expanded={ui.searchOpen()}
+          onClick={() => ui.setSearchOpen(!ui.searchOpen())}
+        >
+          <svg class="ico ico-14">
+            <use href={ui.searchOpen() ? "#i-minus" : "#i-search"} />
+          </svg>
+          <span>{ui.searchOpen() ? t("hitnav.hideSearch") : t("hitnav.backToSearch")}</span>
+        </button>
       </div>
     </Show>
   );

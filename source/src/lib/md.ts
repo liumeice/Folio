@@ -1694,7 +1694,13 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
           li.arr[li.tagIdx + 1] = (cur ? cur + "\n" : "") + renderInline(joined, defs);
         } else {
           if (blank && listStack.length) listStack[listStack.length - 1].loose = true; // 空行后的项内段落=loose 信号（audit 5.2-e）
-          li.arr.splice(li.closeIdx, 0, (imgOnly ? '<p class="imgrow">' : "<p>") + renderInline(joined, defs) + "</p>");
+          li.arr.splice(
+            li.closeIdx,
+            0,
+            (imgOnly ? `<p class="imgrow"${LA(paraStart, paraEnd)}>` : `<p${LA(paraStart, paraEnd)}>`) +
+              renderInline(joined, defs) +
+              "</p>",
+          );
           li.closeIdx++; // 文档顺序（第六批）
         }
         lastContentEntry = owner; // 空行归属：cmark 段落也是「最后一块内容」

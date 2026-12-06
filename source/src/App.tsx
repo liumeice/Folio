@@ -367,9 +367,10 @@ export default function App() {
       if (ui.hitNavVisible()) ui.stepHit(ev.shiftKey ? -1 : 1);
       return;
     }
-    if (k === "Enter" && ui.hitNavVisible()) {
+    // 命中条可见时，↑ / ↓ = 上一处 / 下一处（替代旧的 Enter 下一处）
+    if (!ev.altKey && !mod && ui.hitNavVisible() && (k === "ArrowUp" || k === "ArrowDown")) {
       ev.preventDefault();
-      ui.stepHit(ev.shiftKey ? -1 : 1);
+      ui.stepHit(k === "ArrowUp" ? -1 : 1);
       return;
     }
     if (ev.altKey && k === "ArrowLeft") {

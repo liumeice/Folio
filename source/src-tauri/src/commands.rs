@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCAN_LIMIT: usize = 2000;
-const SEARCH_DOC_CANDIDATES: i64 = 64;
+// 全库搜索按「文件」返回概览（每个文件一条），候选上限要能覆盖常见库规模；
+// 前端 library 范围自己限 500 个文件，真正的逐行结果在选中文件后单独查。
+const SEARCH_DOC_CANDIDATES: i64 = 1000;
 const DEFAULT_HIT_LIMIT: i64 = 200;
 
 pub fn outline_of(src: &str) -> Vec<OutlineItem> {
@@ -493,33 +495,66 @@ pub fn search(db: &Arc<Db>, q: &SearchQuery) -> Result<Vec<SearchHit>> {
             hits = folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, &src, &q.text, limit as usize);
         }
         SearchScope::Library => {
-            let ids = match &p {
-                Plan::Fts { match_expr } => db.search_doc_ids(Some(match_expr), None, SEARCH_DOC_CANDIDATES)?,
-                // 1–2 字：先按字符位图预筛候选，避免 LIKE 全库正文；位图不支持时回退原 LIKE
-                Plan::Like { pattern, needle } => match db.search_short_doc_ids(needle, SEARCH_DOC_CANDIDATES)? {
-                    Some(ids) => ids,
-                    None => db.search_doc_ids(None, Some(pattern), SEARCH_DOC_CANDIDATES)?,
-                },
-            };
-            for id in ids {
-                if hits.len() >= limit as usize {
-                    break;
+            // 全库概览：**每个文件只回一条**，count 改为该文件总出现次数。
+            // 这样大文件不会用逐行命中吃满 limit、把其他文件挤出左树；左树计数也随之准确。
+            // 选中文件后，前端用 Current 范围按 docId 单独加载完整逐行结果。
+            match &p {
+                // ≥3 字走 FTS：概览计数直接用索引里的正文，不为 500 个文件逐篇读盘分节。
+                Plan::Fts { match_expr } => {
+                    for (id, total) in db.search_doc_counts(match_expr, &q.text, SEARCH_DOC_CANDIDATES)? {
+                        if hits.len() >= limit as usize {
+                            break;
+                        }
+                        if total <= 0 {
+                            continue;
+                        }
+                        let Ok(meta) = db.doc_by_id(id) else { continue };
+                        if !Path::new(&meta.path).is_file() {
+                            continue; // 索引在、文件没了：与逐篇读盘路径同口径，静默跳过
+                        }
+                        hits.push(SearchHit {
+                            doc_id: id,
+                            doc_path: meta.path,
+                            doc_title: meta.title,
+                            sec: String::new(),
+                            sec_anchor: None,
+                            snippet: String::new(),
+                            count: total,
+                            line: 1, // 概览行不展示；选中文件后由 Current 查询给出真实行号/片段
+                            is_heading: false,
+                        });
+                    }
                 }
-                let Ok(meta) = db.doc_by_id(id) else { continue };
-                let room = limit as usize - hits.len();
-                // 分节缓存命中 → 不再读盘/重新分节；miss 时现读（单点真相仍是磁盘，戳由 metadata 校验）
-                if let Some(secs) = cached_sections(&meta) {
-                    hits.extend(folio_search::hits_for_sections(
-                        meta.id,
-                        &meta.path,
-                        &meta.title,
-                        &secs,
-                        &q.text,
-                        room,
-                    ));
-                } else {
-                    let Ok(src) = fs::read_md(Path::new(&meta.path)) else { continue };
-                    hits.extend(folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, &src, &q.text, room));
+                // 1–2 字：先按字符位图预筛候选，避免 LIKE 全库正文；位图不支持时回退原 LIKE。
+                // 候选有限，保留分节精算（短查询通常候选少）。
+                Plan::Like { pattern, needle } => {
+                    let ids = match db.search_short_doc_ids(needle, SEARCH_DOC_CANDIDATES)? {
+                        Some(ids) => ids,
+                        None => db.search_doc_ids(None, Some(pattern), SEARCH_DOC_CANDIDATES)?,
+                    };
+                    for id in ids {
+                        if hits.len() >= limit as usize {
+                            break;
+                        }
+                        let Ok(meta) = db.doc_by_id(id) else { continue };
+                        // 分节缓存命中 → 不再读盘/重新分节；miss 时现读（单点真相仍是磁盘，戳由 metadata 校验）
+                        let doc_hits = if let Some(secs) = cached_sections(&meta) {
+                            folio_search::hits_for_sections(
+                                meta.id,
+                                &meta.path,
+                                &meta.title,
+                                &secs,
+                                &q.text,
+                                usize::MAX,
+                            )
+                        } else {
+                            let Ok(src) = fs::read_md(Path::new(&meta.path)) else { continue };
+                            folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, &src, &q.text, usize::MAX)
+                        };
+                        let Some(first) = doc_hits.first() else { continue };
+                        let total = doc_hits.iter().map(|h| h.count).sum::<i64>();
+                        hits.push(SearchHit { count: total, ..first.clone() });
+                    }
                 }
             }
         }
@@ -892,6 +927,35 @@ mod tests {
         assert!(validate_file_name(&long).is_ok());
         let too_long = "名".repeat(253) + ".md";
         assert!(matches!(validate_file_name(&too_long), Err(folio_core::CoreError::Invalid(c)) if c == "TOO_LONG"));
+    }
+
+    #[test]
+    fn library_search_overview_returns_every_file_and_total_counts() {
+        // 回归：过去按逐行命中吃全局 limit，一个高命中文件就能把其他文件全部挤掉。
+        // 现在全库范围每个文件只回一条概览，count=该文件总出现次数。
+        let dir = std::env::temp_dir().join("folio-cmd-search-overview");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(&dir.join("f.db")).unwrap());
+        let many = dir.join("many.md");
+        let one = dir.join("one.md");
+        let many_src = (1..=230).map(|i| format!("CLAUDE line {i}\n")).collect::<String>();
+        std::fs::write(&many, &many_src).unwrap();
+        std::fs::write(&one, "CLAUDE only once\n").unwrap();
+        let ma = db.upsert_document(&many, &many_src, true).unwrap();
+        let mb = db.upsert_document(&one, "CLAUDE only once\n", true).unwrap();
+
+        let q =
+            SearchQuery { text: "CLAUDE".into(), scope: SearchScope::Library, limit: Some(10), ..Default::default() };
+        let hits = search(&db, &q).unwrap();
+        assert_eq!(hits.len(), 2, "两个命中文件都必须出现在概览里");
+        let ha = hits.iter().find(|h| h.doc_id == ma.id).expect("big file present");
+        let hb = hits.iter().find(|h| h.doc_id == mb.id).expect("small file present");
+        assert_eq!(ha.count, 230, "概览 count 是该文件总出现次数，不是首行次数");
+        assert_eq!(hb.count, 1);
+        assert_eq!(ha.line, 1, "概览保留首条命中的行号/片段（左树只取文件与计数）");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

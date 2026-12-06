@@ -487,14 +487,29 @@ async function apiDbInfo(): Promise<DbInfo> {
 /** 清空本地数据库（设置页入口，设计无先例、需求 2026-11-24）：
  *  Tauri 侧删 SQLite 内的索引/历史/进度/库根/设置与 FTS，不动磁盘文件；浏览器 mock 清演示数据。 */
 async function apiResetDatabase(): Promise<number> {
-  if (isTauri) return invoke<number>("reset_database");
   let n = 0;
-  try {
-    const docs = JSON.parse(localStorage.getItem(LS_KEY) || "[]") as unknown[];
-    n = docs.length;
-    for (const k of Object.keys(localStorage)) {
-      if (k.startsWith(LS_KEY) || k === "folio:localePref" || k === "folio:localeResolved") localStorage.removeItem(k);
+  if (isTauri) {
+    n = await invoke<number>("reset_database");
+  } else {
+    try {
+      const docs = JSON.parse(localStorage.getItem(LS_KEY) || "[]") as unknown[];
+      n = docs.length;
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith(LS_KEY) || k === "folio:localePref" || k === "folio:localeResolved")
+          localStorage.removeItem(k);
+      }
+    } catch {
+      /* 隐私模式：忽略 */
     }
+  }
+  /* 前端本地状态也要清：会话页签不删，reload 后启动恢复会把文档重新 open_doc、重新登记，
+   * 看起来就是「清空数据库没生效」。tabsEmpty=1 同时阻止回落到「恢复上次一篇」。
+   * 语言首帧镜像（boot-locale.js 读的 localStorage）也清掉，让设置回到跟随系统。 */
+  try {
+    localStorage.removeItem("folio:sessionTabs");
+    localStorage.setItem("folio:tabsEmpty", "1");
+    localStorage.removeItem("folio:localePref");
+    localStorage.removeItem("folio:localeResolved");
   } catch {
     /* 隐私模式：忽略 */
   }
@@ -685,6 +700,52 @@ function swapBuiltinMockDocs(docs: MockDoc[]): boolean {
     }
   }
   return changed;
+}
+
+/** 单个 mock 文档的逐行命中；limit=Infinity 时收集全部（Library 概览据此算文件总次数） */
+function collectMockDocHits(d: MockDoc, ql: string, limit: number): SearchHit[] {
+  const hits: SearchHit[] = [];
+  const full = toFull(d);
+  const secs = sectionize(full);
+  for (const s of secs) {
+    if (hits.length >= limit) break;
+    if (!s.isStart) {
+      const [snip, c] = snipOf(s.title, ql);
+      if (c) {
+        hits.push({
+          docId: d.id,
+          docPath: d.path,
+          docTitle: full.meta.title,
+          sec: s.title,
+          secAnchor: s.anchor,
+          snippet: snip,
+          count: c,
+          line: s.titleLine,
+          isHeading: true,
+        });
+        if (hits.length >= limit) break;
+      }
+    }
+    // 一行一条命中（count 只数本行），结果因此可以纯按源码行号排列
+    const lines = s.body.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (hits.length >= limit) break;
+      const [snip, c] = snipOf(lines[i], ql);
+      if (!c) continue;
+      hits.push({
+        docId: d.id,
+        docPath: d.path,
+        docTitle: full.meta.title,
+        sec: s.isStart ? "" : s.title,
+        secAnchor: s.anchor,
+        snippet: snip,
+        count: c,
+        line: s.bodyStart + i,
+        isHeading: false,
+      });
+    }
+  }
+  return hits;
 }
 
 const mock = {
@@ -953,42 +1014,23 @@ const mock = {
     const ql = q.text.trim().toLowerCase();
     if (!ql) return [];
     const limit = q.limit ?? 200;
-    const hits: SearchHit[] = [];
-    const pool = this.docs().filter((d) => (q.docId ? d.id === q.docId : true));
-    for (const d of pool) {
-      const full = toFull(d);
-      const secs = sectionize(full);
-      for (const s of secs) {
-        if (hits.length >= limit) break;
-        if (!s.isStart) {
-          const [snip, c] = snipOf(s.title, ql);
-          if (c) {
-            hits.push({
-              docId: d.id,
-              docPath: d.path,
-              docTitle: full.meta.title,
-              sec: s.title,
-              secAnchor: s.anchor,
-              snippet: snip,
-              count: c,
-              isHeading: true,
-            });
-          }
-        }
-        const [snip, c] = snipOf(s.body, ql);
-        if (c) {
-          hits.push({
-            docId: d.id,
-            docPath: d.path,
-            docTitle: full.meta.title,
-            sec: s.isStart ? "" : s.title,
-            secAnchor: s.anchor,
-            snippet: snip,
-            count: c,
-            isHeading: false,
-          });
-        }
+    // 全库概览：每个文件一条，count=该文件总次数（与 Rust search 的 Library 分支同口径）；
+    // 选中文件的逐行结果由 SearchPalette 再发 Current 请求。
+    if (q.scope === "library") {
+      const out: SearchHit[] = [];
+      for (const d of this.docs()) {
+        if (out.length >= limit) break;
+        const all = collectMockDocHits(d, ql, Number.POSITIVE_INFINITY);
+        const first = all[0];
+        if (!first) continue;
+        out.push({ ...first, count: all.reduce((a, h) => a + h.count, 0) });
       }
+      return out;
+    }
+    const pool = this.docs().filter((d) => (q.docId ? d.id === q.docId : true));
+    const hits: SearchHit[] = [];
+    for (const d of pool) {
+      hits.push(...collectMockDocHits(d, ql, limit - hits.length));
       if (hits.length >= limit) break;
     }
     return hits;
@@ -1029,21 +1071,44 @@ const mock = {
   },
 };
 
-function sectionize(full: DocFull): { title: string; body: string; anchor: number | null; isStart: boolean }[] {
+function sectionize(
+  full: DocFull,
+): { title: string; body: string; anchor: number | null; isStart: boolean; titleLine: number; bodyStart: number }[] {
   const lines = full.src.split("\n");
-  const out: { title: string; body: string; anchor: number | null; isStart: boolean }[] = [];
+  const out: {
+    title: string;
+    body: string;
+    anchor: number | null;
+    isStart: boolean;
+    titleLine: number;
+    bodyStart: number;
+  }[] = [];
   const hs = full.outline;
   if (!hs.length) {
-    out.push({ title: "", body: full.src, anchor: null, isStart: true });
+    out.push({ title: "", body: full.src, anchor: null, isStart: true, titleLine: 0, bodyStart: 1 });
     return out;
   }
   if (hs[0].line > 0) {
-    out.push({ title: "", body: lines.slice(0, hs[0].line).join("\n"), anchor: null, isStart: true });
+    out.push({
+      title: "",
+      body: lines.slice(0, hs[0].line).join("\n"),
+      anchor: null,
+      isStart: true,
+      titleLine: 0,
+      bodyStart: 1,
+    });
   }
   hs.forEach((h, idx) => {
     const start = h.line + 1;
     const end = idx + 1 < hs.length ? hs[idx + 1].line : lines.length;
-    out.push({ title: h.text, body: lines.slice(start, end).join("\n"), anchor: h.sec, isStart: false });
+    out.push({
+      title: h.text,
+      body: lines.slice(start, end).join("\n"),
+      anchor: h.sec,
+      isStart: false,
+      titleLine: h.line + 1,
+      bodyStart: start + 1,
+    });
   });
   return out;
 }

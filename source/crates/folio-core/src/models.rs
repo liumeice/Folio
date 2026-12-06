@@ -112,8 +112,10 @@ pub struct SearchHit {
     pub sec_anchor: Option<i64>,
     /// 展示片段（命中词以 « » 包裹，前端替换为 <em>）
     pub snippet: String,
-    /// 该块内命中次数
+    /// 该块内命中次数；全库概览（scope=Library，每文件只回一条）时为该文件全文总出现次数
     pub count: i64,
+    /// 命中所在源码行（1 起；标题命中取标题行，正文命中取块内首个命中行）
+    pub line: i64,
     /// 是否命中在标题本身（前端把分组头渲染为可点行）
     pub is_heading: bool,
 }

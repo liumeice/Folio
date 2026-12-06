@@ -145,7 +145,10 @@ export interface SearchHit {
   secAnchor: number | null;
   /** 命中词以 « » 包裹（渲染时替换为 <em>，先经 escape） */
   snippet: string;
+  /** 本行命中次数；全库概览（每文件一条）时为该文件总出现次数 */
   count: number;
+  /** 命中所在源码行（1 起；标题命中取标题行，正文命中取块内首个命中行） */
+  line: number;
   isHeading: boolean;
 }
 

@@ -270,7 +270,10 @@ test("第四批·标记切换开新表 / 表格入项 / 项内定义 / 多段项
   const df = mdToHtml("- [ref-f]: /url\n\n见 [ref-f]\n");
   assert.ok(df.includes('href="/url"') && df.includes("<li"), "项内定义注册且项体空：" + df);
   const mp = mdToHtml("- 第一段\n\n  第二段。\n");
-  assert.ok(mp.includes("<p>第一段</p>") && mp.includes("<p>第二段。</p>"), "loose 项两段各包 <p>：" + mp);
+  assert.ok(
+    /<p[^>]*>第一段<\/p>/.test(mp) && /<p[^>]*>第二段。<\/p>/.test(mp),
+    "loose 项两段各包 <p>（续行段带行锚）：" + mp,
+  );
 });
 
 test("第三档·audit 4.6-c/4.7-c/6.7-a：HTML 块起始白名单、定义不打断段落、alt 实体透传", () => {
@@ -442,6 +445,7 @@ test("loose 有序列表：空行分条=同一列表；续行正文/项内 callo
   assert.equal((h.match(/<ol[\s>]/g) ?? []).length, 1, "loose 条目不得断列表：" + h);
   assert.ok(h.includes('<ol start="1"'), h);
   assert.ok(/<li data-line-start="0" data-line-end="2">/.test(h), "续行正文并进 li、行锚尾随扩行：" + h);
+  assert.ok(/<p data-line-start="2" data-line-end="2">正文一<\/p>/.test(h), "项内续行段落自带行锚：" + h);
   assert.ok(/<li data-line-start="4" data-line-end="7">/.test(h), "项内 TIP callout 并进 li 且扩行");
   assert.ok(h.includes("提示") && h.includes("<strong>C</strong>"), h);
 });

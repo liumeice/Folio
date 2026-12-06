@@ -474,6 +474,28 @@ impl Db {
         })
     }
 
+    /// 全库概览计数（FTS 路径）：每个命中文档在正文里的出现次数。
+    /// 只做统计、不构造片段；左树文件计数与状态栏用它，避免为几十万字库逐篇读盘分节。
+    /// 正文列本身含标题行，所以不再叠加 title 列，避免标题被数两次。
+    pub fn search_doc_counts(&self, fts_expr: &str, needle: &str, limit: i64) -> Result<Vec<(i64, i64)>> {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_read(|c| {
+            let mut st = c.prepare(
+                "SELECT CAST(doc AS INTEGER),
+                        (length(body) - length(replace(lower(body), lower(?2), ''))) / length(?2)
+                 FROM docs_fts
+                 WHERE docs_fts MATCH ?1
+                 ORDER BY bm25(docs_fts)
+                 LIMIT ?3",
+            )?;
+            let rows = st.query_map(params![fts_expr, needle, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
     /// 1–2 字短查询：按 doc_chars 位图预筛候选文档，避免 `body LIKE '%x%'` 全库扫描。
     /// `None` = 查询长度/字符超出位图范围（或表未就绪），调用方回退 LIKE。
     /// 候选只保证「字出现过」；顺序/完整词由命令层的精确 section 搜索继续验证。
@@ -656,18 +678,25 @@ impl Db {
     /// 文件夹登记 / 全部设置与 FTS 一并删除。只动 SQLite 内的数据，**不碰磁盘上的任何文件**。
     /// 返回删除前的 documents 行数（供界面提示）。
     pub fn wipe_all(&self) -> Result<usize> {
-        self.with_tx(|c| {
+        let n = self.with_tx(|c| {
             let docs: i64 = c.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))?;
             c.execute("DELETE FROM documents", [])?;
             c.execute("DELETE FROM positions", [])?;
             c.execute("DELETE FROM recents", [])?;
             c.execute("DELETE FROM roots", [])?;
             c.execute("DELETE FROM settings", [])?;
+            // 短查询预筛位图也是本地库数据，必须一起清（旧实现漏了这张表）
+            c.execute("DELETE FROM doc_chars", [])?;
             // FTS：有触发器时已随 documents 清空；独立表时补两刀（两种 schema 都安全）
             let _ = c.execute("INSERT INTO docs_fts(docs_fts) VALUES('delete-all')", []);
             let _ = c.execute("DELETE FROM docs_fts", []);
             Ok(docs as usize)
-        })
+        })?;
+        // 删除只释放页、不缩文件：尽力 VACUUM + 截断 WAL，让「清空」在磁盘大小上也成立。
+        // 被其他连接瞬时占用时失败不影响数据已清空（best effort）。
+        let _ = self.with_conn(|c| c.execute_batch("VACUUM"));
+        let _ = self.with_conn(|c| c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"));
+        Ok(n)
     }
 
     pub fn clear_recents(&self) -> Result<RecentReport> {
@@ -1035,6 +1064,38 @@ mod tests {
         assert_eq!(db.search_doc_ids(Some("\"大纲联动\""), None, 50).unwrap().len(), 1);
         assert_eq!(db.search_doc_ids(None, Some("%大纲%"), 50).unwrap().len(), 1);
         assert!(db.search_doc_ids(None, Some("%不存在的词%"), 50).unwrap().is_empty());
+        // 概览计数：正文出现次数（大小写不敏感，标题行也计入正文）
+        let p2 = doc_file(&dir, "u.md", "# CLAUDE\n\nCLAUDE and claude\n");
+        let m2 = db.upsert_document(&p2, "# CLAUDE\n\nCLAUDE and claude\n", true).unwrap();
+        let counts = db.search_doc_counts("\"CLAUDE\"", "CLAUDE", 50).unwrap();
+        assert_eq!(counts, vec![(m2.id, 3)], "标题 1 + 正文 2 = 3 次");
+    }
+
+    #[test]
+    fn wipe_all_clears_every_table_including_doc_chars() {
+        let (db, dir) = tmp_db("wipe");
+        let src = "# A\n\n大纲";
+        let p = doc_file(&dir, "a.md", src);
+        let m = db.upsert_document(&p, src, true).unwrap();
+        db.save_position(
+            m.id,
+            &Position { ratio: 0.5, sec: None, sec_text: None, sec_off: 0.0, sec_line_off: -1.0, updated_at: 1 },
+        )
+        .unwrap();
+        db.record_recent(m.id, 1).unwrap();
+        db.set_settings(&Settings { theme: "light".into(), ..Default::default() }).unwrap();
+        db.add_root(&dir.to_string_lossy()).unwrap();
+        let count = |sql: &str| -> i64 { db.with_read(|c| c.query_row(sql, [], |r| r.get(0))).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM doc_chars"), 1, "先确认位图表确有数据");
+
+        assert_eq!(db.wipe_all().unwrap(), 1);
+        assert_eq!(db.doc_count().unwrap(), 0);
+        assert!(db.positions().unwrap().is_empty());
+        assert!(db.list_recents().unwrap().is_empty());
+        assert!(db.list_roots().unwrap().is_empty());
+        assert_eq!(db.settings().unwrap().theme, Settings::default().theme);
+        assert_eq!(count("SELECT COUNT(*) FROM doc_chars"), 0, "位图表必须一起清空");
+        assert_eq!(count("SELECT COUNT(*) FROM docs_fts"), 0);
     }
 
     #[test]

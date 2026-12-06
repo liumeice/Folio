@@ -187,8 +187,27 @@ export default function Reader() {
     return s.current()?.meta.id === doc.meta.id;
   }
 
-  /** 小数行号 → 阅读窗像素并落位 */
-  function scrollToLine(line: number, doc: DocFull) {
+  /** 落位后把浮动条当前命中对到目标纵向位置附近的命中（搜索默认视口 1/4 处） */
+  function focusHitAtFraction(sec: number | null, text: string | null, frac = 0.25) {
+    if (!view || !article) return;
+    const areaTop = view.getBoundingClientRect().top;
+    const targetY = areaTop + view.clientHeight * frac;
+    const marks = [...article.querySelectorAll<HTMLElement>("mark.hit")];
+    let best = -1;
+    let bestD = Number.POSITIVE_INFINITY;
+    marks.forEach((m, i) => {
+      const r = m.getBoundingClientRect();
+      const d = Math.abs((r.top + r.bottom) / 2 - targetY);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    ui.setHitNav(best >= 0 ? best : ui.firstMarkOfSection(sec, text), true);
+  }
+
+  /** 小数行号 → 阅读窗像素并落位；topFrac=把目标行留在视口顶部的比例（搜索用 0.25） */
+  function scrollToLine(line: number, doc: DocFull, topFrac = 0) {
     lastTopLine = line;
     const A = anchors(doc);
     if (!A) {
@@ -200,7 +219,7 @@ export default function Reader() {
     const y = pxFromLine(A.blks, line, A.docLines);
     if (y != null)
       programScroll(() => {
-        view.scrollTop = y;
+        view.scrollTop = Math.max(0, y - view.clientHeight * topFrac);
       });
   }
   /** 勾选保存的"同文"判定：归一化行尾 + 抹平勾选状态（[ ] / [x]），其余字节必须一致。
@@ -247,6 +266,14 @@ export default function Reader() {
 
   /* ── 渲染（同文档对象不重刷：编辑⇄阅读互切只需要 nav，不需要重渲染） ── */
   let lastRendered: DocFull | null | undefined;
+  /** 跨文档搜索首跳：等排版稳定后一次性落位（避免先滚一次、再校正一次的二次跳转） */
+  let pendingSearchFocus: {
+    seq: number;
+    docId: number;
+    line: number | null;
+    sec: number | null;
+    text: string | null;
+  } | null = null;
   let lastSoftBr = false; // 软换行显示策略（设置项）：变化要整篇重渲染
   let renderSeq = 0; // 防异步图片/高亮落到更新的渲染结果上
   createEffect(() => {
@@ -286,14 +313,30 @@ export default function Reader() {
       // 只跳过 DOM 重建；下方 rAF 里的 applyNav（像素原位还原）仍要执行
       if (!sameSrc) render(doc);
     }
-    requestAnimationFrame(() => {
-      applyNav(nav, doc);
-      if (nav) s.clearNav();
-      const [pq, hit] = ui.takePendingHighlight();
-      if (pq) {
-        ui.highlightAll(pq);
-        if (ui.hitCount()) ui.showHitNav(ui.firstMarkOfSection(hit?.sec ?? null, hit?.text ?? null));
+    // 跨文档搜索：先不滚（也不应用保存位置），等排版稳定后只滚一次到命中行
+    const [pq, hit] = ui.takePendingHighlight();
+    let searchPending = false;
+    if (pq) {
+      ui.highlightAll(pq);
+      if (ui.hitCount()) {
+        const startIdx = ui.firstMarkOfSection(hit?.sec ?? null, hit?.text ?? null);
+        ui.setHitNav(startIdx); // 只亮出浮动条，不滚动
+        pendingSearchFocus = {
+          seq: renderSeq,
+          docId: doc.meta.id,
+          line: hit?.line ?? null,
+          sec: hit?.sec ?? null,
+          text: hit?.text ?? null,
+        };
+        searchPending = true;
+        programScroll(() => {
+          view.scrollTop = 0; // 搜索首跳从顶部起算，避免沿用上一篇的滚动位置
+        });
       }
+    }
+    requestAnimationFrame(() => {
+      if (!searchPending) applyNav(nav, doc); // 搜索待定位时，保存位置不再单独滚一次
+      if (nav) s.clearNav();
     });
   });
 
@@ -321,6 +364,7 @@ export default function Reader() {
 
   function render(doc: DocFull) {
     ui.clearHits(); // 旧命中标记随 DOM 消亡，浮动条状态同步清零
+    pendingSearchFocus = null; // 新一版 DOM：旧的搜索落位作废
     const seq = ++renderSeq;
     curDoc = doc;
     anchorsCache = null; // 新 DOM：锚点表作废
@@ -416,6 +460,17 @@ export default function Reader() {
         if (seq === renderSeq && sameDoc(doc)) {
           layoutEpoch++;
           replayNav(doc);
+          if (pendingSearchFocus && pendingSearchFocus.seq === seq && pendingSearchFocus.docId === doc.meta.id) {
+            const focus = pendingSearchFocus;
+            pendingSearchFocus = null;
+            if (focus.line != null && focus.line > 0) {
+              // 稳定后按源码行一次落位：目标行留在视口从上往下 1/4 处
+              scrollToLine(focus.line - 1, doc, 0.25);
+              focusHitAtFraction(focus.sec, focus.text, 0.25);
+            } else if (ui.hitCount()) {
+              ui.showHitNav(ui.firstMarkOfSection(focus.sec, focus.text));
+            }
+          }
         }
       });
     } finally {
@@ -2034,6 +2089,12 @@ export default function Reader() {
   onMount(() => {
     ui.registerArticle(article);
     ui.registerSectionNav({ dir: jumpSection, toTop });
+    ui.registerSearchReveal((line, sec, text) => {
+      const doc = curDoc;
+      if (!doc || s.mode() === "edit") return;
+      scrollToLine(Math.max(0, line - 1), doc, 0.25); // 源码行落在视口从上往下 1/4 处
+      focusHitAtFraction(sec, text, 0.25);
+    });
     s.providePositionSource(currentPosition);
     // 编辑⇄阅读同步桥（v1.2 一把尺）：视口顶的小数源码行号即交接值
     ui.registerViewBridge({
@@ -2227,6 +2288,7 @@ export default function Reader() {
       window.clearTimeout(linenoTimer);
       ui.registerArticle(null);
       ui.registerSectionNav(null);
+      ui.registerSearchReveal(null);
       ui.registerViewBridge(null);
       registerAnchorCompensate(null);
       ro?.disconnect();
