@@ -49,14 +49,14 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
     "@playwright/test": "^1.65.2",
-    "@tauri-apps/cli": "^2.1.0",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^22.20.7",
+    "@types/node": "^26.6.11",
     "jsdom": "^31.0.1",
     "knip": "^6.50.0",
-    "typescript": "~5.8.2",
-    "vite": "^6.0.0",
-    "vite-plugin-solid": "^2.11.0"
+    "typescript": "~7.0.2",
+    "vite": "^8.4.1",
+    "vite-plugin-solid": "^2.11.17"
   },
   "engines": {
     "node": ">=22.20"
