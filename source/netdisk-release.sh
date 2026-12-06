@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 百度网盘镜像（可选步骤，2026-12-03 解绑）：
 #   GitHub release 发布后，把安装包/便携版/源码包推到 /Folio/<版本号>/。
+#   默认不创建分享链接；需要时 NETDISK_SHARE=1 ./netdisk-release.sh <版本号>。
 #   缺 token、缺 python、缺文件时明确跳过，不阻塞 GitHub 发布。
 # 用法：./netdisk-release.sh 1.0.0
 # 依赖：BAIDU_NETDISK_ACCESS_TOKEN、NETDISK_MCP_PY（MCP venv 的 python.exe）、NETDISK_MCP_DIR。
@@ -25,8 +26,9 @@ fi
 REPO=liumeice/Folio
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
-EXTRA=()   # 调试老版本时可用 NETDISK_NO_SHARE=1 只验证上传幂等、不新建分享
-[ "${NETDISK_NO_SHARE:-0}" = "1" ] && EXTRA=(--no-share)
+# 2026-12-05 需求方定夺：默认不为每个版本建分享链接；确需分享时 NETDISK_SHARE=1
+EXTRA=()
+[ "${NETDISK_SHARE:-0}" = "1" ] && EXTRA=(--share)
 
 cg() {
   local url="$1" out="$2"

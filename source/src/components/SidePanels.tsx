@@ -781,7 +781,7 @@ export function BookmarksPanel() {
                         <span class="anno-meta-sec">{it.section}</span>
                         <span class="sep">·</span>
                       </Show>
-                      <span>{t("reader.lineLabel", { line: it.line })}</span>
+                      <span class="anno-meta-line">{t("reader.lineLabel", { line: it.line })}</span>
                       {it.state === "moved" ? <span>· {t("anno.moved")}</span> : null}
                     </div>
                   </div>
@@ -815,7 +815,7 @@ export function BookmarksPanel() {
                           <span class="anno-meta-sec">{it.section}</span>
                           <span class="sep">·</span>
                         </Show>
-                        <span>{t("reader.lineLabel", { line: it.line })}</span>
+                        <span class="anno-meta-line">{t("reader.lineLabel", { line: it.line })}</span>
                       </div>
                     </div>
                   )}

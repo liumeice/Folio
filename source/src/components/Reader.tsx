@@ -2147,18 +2147,56 @@ export default function Reader() {
     document.addEventListener("mousedown", onAnnoColorOutside);
     view.addEventListener("scroll", onAnnoSelHide);
     window.addEventListener("resize", onAnnoResize);
+    let annoGotoToken = 0;
     ui.registerAnnoGoto((id) => {
+      const token = ++annoGotoToken;
       const r = annoResolved().find((x) => x.bm.id === id);
       if (!r) return;
       const a = annoAnchorFor(r.line);
       if (!a) return;
-      a.el.scrollIntoView({ behavior: "smooth", block: "center" });
-      a.el.classList.remove("flash");
-      void a.el.offsetWidth;
-      a.el.classList.add("flash");
-      window.setTimeout(() => a.el.classList.remove("flash"), 1600);
-      const rect = a.rect ?? a.el.getBoundingClientRect();
-      openAnnoPop([id], { ax: rect.left + rect.width / 2, ay: rect.bottom, mode: "sel" }, false);
+      const findMark = () =>
+        Array.from(article.querySelectorAll<HTMLElement>("mark.anno-hl")).find((m) => m.dataset.annoId === id) ?? null;
+      /** 阅读位置滚定后再量锚点：与直接点击正文书签高亮使用同一锚点口径。 */
+      const flashAndOpen = () => {
+        if (token !== annoGotoToken) return;
+        const mark = findMark();
+        const line = annoAnchorFor(r.line);
+        const target = mark ?? a.el;
+        const rect = mark?.getBoundingClientRect() ?? line?.rect ?? a.el.getBoundingClientRect();
+        target.classList.remove("flash");
+        void target.offsetWidth;
+        target.classList.add("flash");
+        window.setTimeout(() => target.classList.remove("flash"), 1600);
+        openAnnoPop([id], { ax: rect.left + rect.width / 2, ay: rect.bottom, mode: "sel" }, false);
+      };
+      const target = findMark() ?? a.el;
+      const vr = view.getBoundingClientRect();
+      const tr = target.getBoundingClientRect();
+      // 文本完整可见：直接按当前高亮位置弹窗；否则先平滑滚动，等滚动稳定后再量位置。
+      const fullyVisible = tr.top >= vr.top + 8 && tr.bottom <= vr.bottom - 8;
+      if (fullyVisible) {
+        flashAndOpen();
+        return;
+      }
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      let lastTop = view.scrollTop;
+      let steadyFrames = 0;
+      let frames = 0;
+      const waitScroll = () => {
+        if (token !== annoGotoToken) return;
+        frames++;
+        const top = view.scrollTop;
+        if (Math.abs(top - lastTop) < 0.5) steadyFrames++;
+        else steadyFrames = 0;
+        lastTop = top;
+        // 3 帧稳定≈滚动结束；长文档平滑滚动最多等约 2 秒。
+        if (steadyFrames >= 3 || frames > 120) {
+          flashAndOpen();
+          return;
+        }
+        requestAnimationFrame(waitScroll);
+      };
+      requestAnimationFrame(waitScroll);
     });
     article.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement).closest(".co-head")) {

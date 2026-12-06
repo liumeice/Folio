@@ -1,6 +1,6 @@
 /* 命令面板（FR-6）：输入即搜（防抖 200ms，首字符立即）、文档→§ 分组、
  * 标题命中=分组头即结果行、Enter/F3 循环、跳转先退出编辑（v1 P0-3）。 */
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { api } from "../lib/api";
 import { locale, t, tp } from "../lib/i18n";
 import { formatNumber } from "../lib/i18n/format";
@@ -12,7 +12,8 @@ import * as ui from "../lib/ui";
 const [query, setQuery] = createSignal("");
 const [hits, setHits] = createSignal<SearchHit[]>([]);
 const [sel, setSel] = createSignal(0);
-const idleStatus = () => t("sr.scope.idle");
+// 空闲状态跟随范围（untrack：语言 effect 只跟 locale，不因切范围把结果状态刷回 idle）
+const idleStatus = () => t(untrack(ui.searchScope) === "library" ? "sr.scope.idleAll" : "sr.scope.idle");
 const [status, setStatus] = createSignal(idleStatus());
 let inputEl!: HTMLInputElement;
 let debTimer: number | undefined;
@@ -184,6 +185,14 @@ export default function SearchPalette() {
     setRows(out);
   });
 
+  // 范围切换：纯文字分段（与书签色筛选同口径），点当前段不重复检索
+  function setScope(next: "current" | "library") {
+    if (ui.searchScope() === next) return;
+    ui.setSearchScope(next);
+    if (query()) runQuery(query());
+    else setStatus(idleStatus());
+  }
+
   function secHtml(text: string): string {
     const q = query().trim();
     if (!q) return escapeHtml(text);
@@ -225,24 +234,26 @@ export default function SearchPalette() {
             onInput={(e) => onInput(e.currentTarget.value)}
             onKeyDown={onKey}
           />
-          <button
-            style={{
-              "font-size": "11px",
-              color: "var(--text-3)",
-              border: "1px solid var(--line)",
-              "border-radius": "6px",
-              padding: "3px 7px",
-              cursor: "pointer",
-            }}
-            title={t("sr.switchScopeTitle")}
-            onClick={() => {
-              ui.setSearchScope(ui.searchScope() === "library" ? "current" : "library");
-              if (query()) runQuery(query());
-              else setStatus(idleStatus());
-            }}
-          >
-            {ui.searchScope() === "library" ? t("sr.scope.all") : t("sr.scope.current")}
-          </button>
+          <div class="pal-scope" role="group" aria-label={t("sr.scope.group")}>
+            <button
+              type="button"
+              classList={{ on: ui.searchScope() === "current" }}
+              aria-pressed={ui.searchScope() === "current"}
+              title={t("sr.scope.currentTitle")}
+              onClick={() => setScope("current")}
+            >
+              {t("sr.scope.current")}
+            </button>
+            <button
+              type="button"
+              classList={{ on: ui.searchScope() === "library" }}
+              aria-pressed={ui.searchScope() === "library"}
+              title={t("sr.scope.allTitle")}
+              onClick={() => setScope("library")}
+            >
+              {t("sr.scope.all")}
+            </button>
+          </div>
         </div>
         <div class="pal-list" id="search-results">
           <Show when={!query().trim() && !hits().length}>

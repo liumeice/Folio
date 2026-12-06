@@ -351,9 +351,13 @@ export const zhCN = {
   "reader.empty.hint2": "用菜单「文件 → 打开文件夹…」登记整个文档目录。",
 
   /* ── 全文搜索面板 ── */
-  "sr.scope.idle": "范围：当前文档 · 点右上角可搜索全部文档",
+  "sr.scope.idle": "范围：当前文档 · 右侧可搜全部文档",
+  "sr.scope.idleAll": "范围：全部文档 · 右侧可切回当前文档",
+  "sr.scope.group": "搜索范围",
   "sr.scope.all": "全部文档",
   "sr.scope.current": "当前文档",
+  "sr.scope.currentTitle": "仅搜索当前文档",
+  "sr.scope.allTitle": "搜索全部文档（包括只打开过、没放进文件夹的文件）",
   "sr.status.matches.one": "{count} 处匹配（{scope}{capped}）",
   "sr.status.matches.other": "{count} 处匹配（{scope}{capped}）",
   "sr.status.capped": " · 只显示前 200 条",
@@ -362,7 +366,6 @@ export const zhCN = {
   "sr.startOfDoc": "文档开头",
   "sr.placeholder.all": "搜索全部文档…",
   "sr.placeholder.current": "搜索当前文档…",
-  "sr.switchScopeTitle": "切换搜索范围：当前文档 ⇄ 全部文档（包括只打开过、没放进文件夹的文件）",
   "sr.empty.scope": "范围：{scope}",
   "sr.empty.scopeAll": "全部文档（包括只打开过、没放进文件夹的文件）",
   "sr.empty.scopeCurrent": "仅当前文档",

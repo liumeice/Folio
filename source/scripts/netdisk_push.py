@@ -1,11 +1,12 @@
-"""百度网盘 MCP 推送：把编译产物推到 /Folio/<版本号>/ 并建永久分享链接。
+"""百度网盘 MCP 推送：把编译产物推到 /Folio/<版本号>/。
 
 需求方规则（2026-11-19）：每次编译发版后推送五件套——
 便携版主程序、GitHub release 的两个安装包、两个源代码包（tag 归档 zip/tar.gz）。
+2026-12-05 需求方定夺：默认**不再**为每个版本创建分享链接；确需分享时用 --share。
 
 用法（通常经 netdisk-release.sh 调用；手动亦可）：
   BAIDU_NETDISK_ACCESS_TOKEN=*** <mcp-venv>/Scripts/python.exe -I scripts/netdisk_push.py
-      [--no-share] <版本号> <本地文件1> [本地文件2 ...]
+      [--share] <版本号> <本地文件1> [本地文件2 ...]
 
 依赖百度网盘 MCP 服务（github.com/baidu-netdisk/mcp）：SSE 远程服务负责建目录/分享，
 stdio 本地服务负责读盘上传。位置默认 NETDISK_MCP_DIR（可用同名环境变量覆盖）。
@@ -52,8 +53,8 @@ async def call(sess, tool, args):
 
 async def main():
     args = sys.argv[1:]
-    no_share = args[:1] == ["--no-share"]
-    if no_share:
+    share = args[:1] == ["--share"]
+    if share:
         args = args[1:]
     version, files = args[0], args[1:]
     vdir = f"/Folio/{version}"
@@ -115,8 +116,9 @@ async def main():
             for it in lst.get("list", []):
                 print(f"  - {it['filename']}  {it['size']} bytes")
 
-            # 永久分享链接
-            if no_share:
+            # 分享链接（默认不建；仅 --share 时按需创建永久链接）
+            if not share:
+                print("不创建分享链接（如需：追加 --share）")
                 return
             en, d = await call(net, "file_sharelink_set", {
                 "fsid_list": json.dumps([fsid]), "period": 0})

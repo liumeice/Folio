@@ -61,6 +61,13 @@ test("彩色书签：悬停卡备注 2px 与编辑窗 textarea 4px 互不影响"
   assert.doesNotMatch(textarea, /padding-left:2px/);
 });
 
+test("彩色书签：卡片章节/行号信息左对齐，行号下移 2px", () => {
+  const meta = rule(".anno-meta");
+  assert.match(meta, /justify-content:flex-start/);
+  assert.doesNotMatch(meta, /justify-content:center/);
+  assert.match(rule(".anno-meta .sep,.anno-meta-line"), /top:2px/);
+});
+
 test("彩色书签：正文高亮继承正文颜色，不染成书签色", () => {
   const highlight = rule(".prose mark.anno-hl");
   assert.match(highlight, /color:inherit/);

@@ -410,12 +410,15 @@ svg{display:block}
   background:transparent;color:var(--text-3);cursor:pointer}
 .anno-act:hover{background:var(--bg-active);color:var(--text)}
 .anno-act .ico{width:12px;height:12px}
-.anno-meta{display:flex;align-items:center;gap:4px;margin-top:8px;color:var(--text-3);
+.anno-meta{display:flex;align-items:center;justify-content:flex-start;gap:4px;margin-top:8px;color:var(--text-3);
   font-family:var(--font-mono);font-size:9.5px;letter-spacing:.01em;line-height:1.5;min-width:0}
 .anno-meta .sep{opacity:.55}
+/* 行号字体的基线比章节字体略高：分隔点与行号整体下移 2px，视觉上落在同一基线。 */
+.anno-meta .sep,.anno-meta-line{position:relative;top:2px}
 .anno-meta-sec{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-family:var(--font-ui);font-size:9.5px}
-.anno-note{margin-top:5px;color:var(--text);font-size:12.5px;line-height:1.5;display:-webkit-box;
+/* 备注字号比引用大，拉丁字符的字形左边距会多占 1px；光学左对齐到引用/行号。 */
+.anno-note{margin-top:5px;margin-left:-1px;color:var(--text);font-size:12.5px;line-height:1.5;display:-webkit-box;
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .anno-empty{padding:26px 10px;text-align:center;color:var(--text-3);font-size:12px;line-height:1.7}
 .anno-sep-title{margin:10px 2px 4px;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
@@ -897,6 +900,15 @@ svg{display:block}
 .pal-in .ico{color:var(--text-3);width:18px;height:18px}
 .pal-in input{flex:1;font-size:15px;color:var(--text);min-width:0}
 .pal-in input::placeholder{color:var(--text-3)}
+/* 搜索范围：极简文字切换（书签色筛选同口径：无底、无框，激活=正文色+加粗） */
+.pal-scope{display:flex;align-items:center;flex:none}
+.pal-scope button{display:inline-flex;align-items:center;padding:3px 6px;border-radius:6px;
+  font-size:11.5px;color:var(--text-3);cursor:pointer;white-space:nowrap;transition:color .14s}
+.pal-scope button:hover{color:var(--text-2)}
+.pal-scope button.on{color:var(--text);font-weight:600}
+.pal-scope button + button{position:relative}
+.pal-scope button + button::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
+  width:1px;height:11px;background:var(--line)}
 .pal-list{max-height:46vh;overflow:auto;padding:4px 0 10px}
 .sr-empty{padding:26px 16px;color:var(--text-3);font-size:12.5px;text-align:center;line-height:2}
 .hit{padding:9px 18px;cursor:pointer;border-left:2px solid transparent}

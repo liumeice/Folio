@@ -100,6 +100,9 @@ test-results/
 blob-report/
 source/sbom.cdx.json
 
+# ---------- 本地归档（临时/历史文件，不入库） ----------
+/archived/
+
 # ---------- 临时文件与系统杂项 ----------
 *.tmp
 *.bak
