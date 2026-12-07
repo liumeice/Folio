@@ -34,6 +34,7 @@ import {
 } from "@codemirror/view";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { formatSelectionOrDocument } from "../lib/actions";
+import { api } from "../lib/api";
 import { editLabel, historyDepths, redoOnce, undoOnce } from "../lib/editorHistory";
 import {
   emptyJournal,
@@ -70,9 +71,11 @@ import { mdStructural } from "../lib/mdStructural";
 import { mdHighlight } from "../lib/mdstyle";
 import { renderMermaid } from "../lib/mermaidRender";
 import { SYNC_EPSILON } from "../lib/nav";
+import { hydrateObsidian, owFailText } from "../lib/owHydrate";
 import { buildRenderOptions } from "../lib/renderOptions";
 import { useStore } from "../lib/store";
 import { commonEditRange } from "../lib/textedit";
+import type { OwResolved } from "../lib/types";
 import * as ui from "../lib/ui";
 import { renderZenuml } from "../lib/zenumlRender";
 
@@ -285,16 +288,40 @@ export default function EditorPane() {
   function previewSource(): string {
     return view ? view.state.doc.toString() : s.draftSrc();
   }
+  /** 分栏预览渲染选项：与阅读窗同口径（Obsidian 块级嵌入按 live 产出占位，再由 hydrateObsidian 填充）。 */
+  function previewRenderOptions() {
+    return buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "live" });
+  }
   function renderPreview() {
     if (!split()) return;
     const el = previewEl;
     if (!el) return;
     const seq = ++previewSeq;
     setSoftBreakBr(s.settings().softBreakBr === true);
-    el.innerHTML = mdToHtml(
-      previewSource(),
-      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
-    );
+    el.innerHTML = mdToHtml(previewSource(), previewRenderOptions());
+    // Obsidian 链接/嵌入水合：与阅读窗共用同一实现（目标解析、图片/媒体、笔记嵌入递归）。
+    // 预览每 140ms 防抖重渲一次，异步回填按 seq 判活，旧结果不落到新 DOM。
+    const docPath = s.current()?.meta.path ?? "";
+    if (s.settings().obsidianSyntax === true && docPath) {
+      void hydrateObsidian({
+        root: el,
+        docPath,
+        vaultRoot: s.settings().libraryRoot,
+        renderOptions: previewRenderOptions,
+        isStale: () => seq !== previewSeq || previewEl !== el,
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          if (seq === previewSeq && previewEl) {
+            // 嵌入正文是水合后才插入的：补一次代码着色（已着色的块按 data-hl 幂等跳过）
+            void import("../lib/codehl").then((m) => {
+              if (seq === previewSeq && previewEl) void m.highlightCodeBlocks(previewEl);
+            });
+            schedulePreviewSelectionSync();
+            syncPreviewFromEditor();
+          }
+        });
+    }
     schedulePreviewSelectionSync();
     void import("../lib/codehl").then((m) => {
       if (seq === previewSeq && previewEl) {
@@ -317,25 +344,11 @@ export default function EditorPane() {
     const el = previewEl;
     if (!el) return;
     const theme = s.settings().theme;
-    await typesetMathIn(
-      el,
-      undefined,
-      undefined,
-      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
-    );
+    await typesetMathIn(el, undefined, undefined, previewRenderOptions());
     if (seq !== previewSeq || !previewEl) return;
-    await renderMermaid(
-      el,
-      undefined,
-      theme,
-      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
-    );
+    await renderMermaid(el, undefined, theme, previewRenderOptions());
     if (seq !== previewSeq || !previewEl) return;
-    await renderZenuml(
-      el,
-      theme,
-      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
-    );
+    await renderZenuml(el, theme, previewRenderOptions());
     if (seq !== previewSeq || !previewEl) return;
     schedulePreviewSelectionSync();
     syncPreviewFromEditor();
@@ -714,6 +727,52 @@ export default function EditorPane() {
       window.open(url, "_blank", "noopener");
     }
   }
+  function decodeSafe(s0: string): string {
+    try {
+      return decodeURIComponent(s0);
+    } catch {
+      return s0;
+    }
+  }
+  /** 预览内 Wiki 链接点击：与阅读窗 handleOwLink 同口径（打开目标页签 / 系统打开本地文件）。 */
+  async function handlePreviewOwLink(el: HTMLElement) {
+    if (el.hasAttribute("data-ow-block") || el.dataset.owAnchorKind === "block") {
+      s.toast(t("markdown.ow.blockUnsupported"));
+      return;
+    }
+    const status = el.dataset.owState as OwResolved["status"] | undefined;
+    if (!status || (status !== "ok" && status !== "ambiguous")) {
+      s.toast(status ? owFailText(status) : t("markdown.ow.linkMissing"));
+      return;
+    }
+    if (status === "ambiguous") s.toast(t("markdown.ow.linkAmbiguous"));
+    const path = el.dataset.owPath || "";
+    const kind = el.dataset.owKind || "doc";
+    if (!path) {
+      s.toast(t("markdown.ow.linkMissing"));
+      return;
+    }
+    if (kind === "doc") {
+      const anchor = el.dataset.owAnchorKind === "heading" ? el.dataset.owAnchor || "" : "";
+      const cur = s.current();
+      if (cur && decodeSafe(cur.meta.path).toLowerCase() === decodeSafe(path).toLowerCase()) {
+        if (anchor) s.requestHeading(anchor.split("#"));
+        return;
+      }
+      void s.openAt(path, anchor ? { kind: "heading", path: anchor.split("#") } : null);
+      return;
+    }
+    if (kind === "pdf" || kind === "image" || kind === "audio" || kind === "video") {
+      const cur = s.current();
+      try {
+        await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
+      } catch {
+        s.toast(t("reader.linkUnsupported", { url: path.length > 48 ? path.slice(0, 48) + "…" : path }));
+      }
+      return;
+    }
+    s.toast(t("markdown.ow.unsupported"));
+  }
   function onPreviewClick(e: MouseEvent) {
     const tgt = e.target as HTMLElement;
     // 代码块复制钮与阅读窗同口径（只读预览里仍可用，不是编辑控件）
@@ -724,6 +783,20 @@ export default function EditorPane() {
         ?.writeText(code)
         .then(() => s.toast(tp("reader.codeCopied", code.length, { count: code.length })))
         .catch(() => s.toast(t("reader.copyFailedClipboard")));
+      return;
+    }
+    // Obsidian 不支持的写法（搜索式链接等）：与阅读窗同样提示
+    const uns = tgt.closest<HTMLElement>("[data-ow-uns]");
+    if (uns) {
+      e.preventDefault();
+      s.toast(t("markdown.ow.unsupported"));
+      return;
+    }
+    // Wiki 链接：目标解析/状态由 hydrateObsidian 回填，点击走 store 导航
+    const ow = tgt.closest<HTMLElement>("[data-ow-link]");
+    if (ow) {
+      e.preventDefault();
+      void handlePreviewOwLink(ow);
       return;
     }
     // 链接不在预览内部打开：外链交给系统浏览器（避免 WebView 整页跳走）
@@ -1423,17 +1496,8 @@ export default function EditorPane() {
       () => s.settings().theme,
       (theme, prev) => {
         if (prev === undefined || theme === prev || !split() || !previewEl) return;
-        void renderMermaid(
-          previewEl,
-          undefined,
-          theme,
-          buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
-        );
-        void renderZenuml(
-          previewEl,
-          theme,
-          buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
-        );
+        void renderMermaid(previewEl, undefined, theme, previewRenderOptions());
+        void renderZenuml(previewEl, theme, previewRenderOptions());
       },
       { defer: true },
     ),
