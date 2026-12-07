@@ -230,6 +230,43 @@
       "secCount": 0,
       "headings": [],
       "tasks": []
+    },
+    {
+      "id": "MD-C-012",
+      "description": "列表项内段落被反缩进编号闭合：非 1 有序项继续成项，任务序号同步",
+      "src": "1. a\nbody\n3. [ ] t\n",
+      "wordCount": 12,
+      "headCount": 0,
+      "secCount": 0,
+      "headings": [],
+      "tasks": [
+        {
+          "nth": 0,
+          "expected": "1. a\nbody\n3. [x] t\n"
+        }
+      ]
+    },
+    {
+      "id": "MD-C-013",
+      "description": "Obsidian Wiki 语法不改变标题/任务/字数坐标",
+      "src": "# 标题\n\n[[Note]] 和 ![[pic.png|600]]\n\n- [ ] 任务\n",
+      "wordCount": 33,
+      "headCount": 1,
+      "secCount": 0,
+      "headings": [
+        {
+          "sec": 1,
+          "level": 1,
+          "text": "标题",
+          "line": 0
+        }
+      ],
+      "tasks": [
+        {
+          "nth": 0,
+          "expected": "# 标题\n\n[[Note]] 和 ![[pic.png|600]]\n\n- [x] 任务\n"
+        }
+      ]
     }
   ]
 }

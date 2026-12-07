@@ -9,6 +9,8 @@
  *  - 三常量各司其职且**互不串用**（串用即累计漂移，方案 §3-R3 的 70px/80px 教训）：
  *      SYNC_TOP 只用于交接采样线；ACTIVE_SEC_ZONE 只用于大纲高亮；HEAD_OFFSET 只用于标题锚点留白。 */
 
+import { normalizeOwHeading } from "./obsidian.ts";
+
 export type NavRequest =
   | {
       kind: "restore";
@@ -155,6 +157,39 @@ export function secFracFromTopline(
 }
 
 /** 章节 → 该章节起始源码行（找不到返回 null；大纲点击/Alt+↑↓ 跳章用） */
+/** Obsidian 标题锚（N-OBS-01）：按 `#一级#二级` 的层级链在 outline 里逐级下钻。
+ *  标题文本与锚点都做 normalizeOwHeading；重复标题取第一个；找不到返回 null。 */
+export function resolveHeadingPath(
+  outline: { sec: number; level: number; text: string }[],
+  path: string[],
+): number | null {
+  const want = path.map(normalizeOwHeading).filter(Boolean);
+  if (!want.length) return null;
+  let start = -1;
+  let level = 0;
+  let pi = 0;
+  for (const h of outline) {
+    const text = normalizeOwHeading(h.text);
+    if (pi === 0) {
+      if (text === want[0]) {
+        start = h.sec;
+        level = h.level;
+        pi = 1;
+        if (pi >= want.length) return start;
+      }
+      continue;
+    }
+    if (pi < want.length && h.level > level && text === want[pi]) {
+      pi++;
+      level = h.level;
+      if (pi >= want.length) return start;
+    }
+  }
+  return null;
+}
+
+export type DocAnchor = { kind: "heading"; path: string[] } | { kind: "block"; id: string };
+
 export function lineForSec(outline: { sec: number; line: number }[], sec: number): number | null {
   const i = outline.findIndex((o) => o.sec === sec);
   return i < 0 ? null : outline[i].line;

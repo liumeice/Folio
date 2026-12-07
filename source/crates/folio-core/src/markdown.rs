@@ -164,9 +164,16 @@ pub(crate) fn line_kinds(src: &str) -> Vec<Kind> {
     let mut fence: Option<(char, usize)> = None;
     let mut prev: Kind = Kind::Blank; // 上一非空行的种类
     let mut adj_par = false; // 紧邻上一行是段落正文（空行即复位——Setext 必须贴着段落）
+    let mut para_item_col: Option<usize> = None; // 当前段落所属列表项的内容列（↔ md.ts KindState.paraItemCol）
+    let mut list_item_col: Option<usize> = None; // 最近列表项的内容列（↔ md.ts KindState.listItemCol）
+    let mut prev_blank = false; // 上一行是空行（↔ md.ts KindState.prevBlank）
     let start_idx = fm_end.map_or(0, |e| e + 1);
     for idx in start_idx..lines.len() {
         let raw = lines[idx];
+        let was_blank = prev_blank;
+        // GFM 5.2 补充（↔ md.ts nextKind 的 closesItem）：段落属于列表项时，本行缩进若小于
+        // 项内容列，列表项容器先于段落闭合 → 后续标记不算“打断段落”，非 1 有序/空项都能起新项。
+        let closes_item = adj_par && para_item_col.is_some_and(|c| indent_col(raw) < c);
         let k = match fence {
             Some(open) => {
                 if fence_close(raw, open) {
@@ -212,13 +219,15 @@ pub(crate) fn line_kinds(src: &str) -> Vec<Kind> {
                     let t = raw.trim();
                     if t.starts_with('#') {
                         Kind::Head
-                    } else if adj_par && (t.chars().all(|c| c == '=') || t.chars().all(|c| c == '-')) {
+                    } else if adj_par && !closes_item && (t.chars().all(|c| c == '=') || t.chars().all(|c| c == '-')) {
                         // Setext 下划线：整行同一字符（=→h1，-→h2），只接**紧邻**段落（空行断开→落到 hr；
-                        // 与 md.ts 块层的段落缓冲同判据；hr 与 setext 的先后按此判定）
+                        // 与 md.ts 块层的段落缓冲同判据；hr 与 setext 的先后按此判定）。
+                        // 反缩进到项内容列之前时列表项先闭合，不再充当该项段落的 Setext
+                        // （"---"→Hr、"-"→空列表项、"==="→懒延续正文，GFM 实测）。
                         Kind::Setext(if t.starts_with('=') { 1 } else { 2 })
                     } else if is_hr(t) {
                         Kind::Hr
-                    } else if list_start(raw, adj_par) {
+                    } else if list_start(raw, adj_par && !closes_item) {
                         Kind::List
                     } else if t.starts_with('>') {
                         Kind::Quote
@@ -230,9 +239,24 @@ pub(crate) fn line_kinds(src: &str) -> Vec<Kind> {
                 }
             }
         };
+        // 段落归属（↔ md.ts nextKind 尾部）：紧贴列表行（含空行后缩进到内容列）的段落属于该项；
+        // 空行 + 反缩进正文则列表已闭合，段落回到顶层——后续非 1 编号不得再被吞成项。
+        if k == Kind::Para {
+            if !adj_par {
+                para_item_col = list_item_col.filter(|&c| prev == Kind::List && (!was_blank || indent_col(raw) >= c));
+            }
+        } else {
+            para_item_col = None;
+            if k == Kind::List {
+                if let Some((_, content_col)) = list_item_cols(raw) {
+                    list_item_col = Some(content_col);
+                }
+            }
+        }
         if k != Kind::Blank {
             prev = k;
         }
+        prev_blank = k == Kind::Blank;
         adj_par = k == Kind::Para;
         out[idx] = k;
     }
@@ -446,8 +470,57 @@ fn after_list_marker(line: &str) -> Option<&str> {
     Some(&line[chars[j].0..])
 }
 
+/// 列表行列模型（line_kinds 用；↔ md.ts listItemParts）：返回（标记起始列, 内容列）。
+/// 标记后 1~4 空格 → 内容列=右边界+空格数；≥5 空格或空项 → 右边界+1。
+/// 深层缩进只与 <4 列的行比较，`indent_col` 的 8 列早停不影响判定（已批准宽松口径）。
+fn list_item_cols(line: &str) -> Option<(usize, usize)> {
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut i = 0usize;
+    let mut col = 0usize;
+    while i < chars.len() && (chars[i].1 == ' ' || chars[i].1 == '\t') {
+        col = if chars[i].1 == ' ' { col + 1 } else { col + 4 - (col % 4) };
+        i += 1;
+    }
+    if i >= chars.len() {
+        return None;
+    }
+    let marker_start = i;
+    let mut j = i;
+    if matches!(chars[i].1, '-' | '*' | '+') {
+        j += 1;
+    } else {
+        let mut k = i;
+        while k < chars.len() && chars[k].1.is_ascii_digit() {
+            k += 1;
+        }
+        if k == i || k - i > 9 || k >= chars.len() || !matches!(chars[k].1, '.' | ')') {
+            return None;
+        }
+        j = k + 1;
+    }
+    let marker_col = col;
+    let m_end = marker_col + (j - marker_start); // 标记全 ASCII，字符数=列宽
+    if j >= chars.len() {
+        return Some((marker_col, m_end + 1)); // 空项（"-"/"1." 即整行）
+    }
+    if !matches!(chars[j].1, ' ' | '\t') {
+        return None;
+    }
+    let mut sp_cols = 0usize; // 标记后空白自身的列宽（↔ TS indentCol(spAfter) 从 0 起算）
+    let mut k = j;
+    while k < chars.len() && matches!(chars[k].1, ' ' | '\t') {
+        sp_cols = if chars[k].1 == ' ' { sp_cols + 1 } else { sp_cols + 4 - (sp_cols % 4) };
+        k += 1;
+    }
+    let has_content = k < chars.len();
+    let content_col = if !has_content || sp_cols >= 5 { m_end + 1 } else { m_end + sp_cols };
+    Some((marker_col, content_col))
+}
+
 /// 列表行起始（line_kinds 用；↔ md.ts isListStartKind，CC 5.2 打断段落三条件，audit 5.2-a）：
 /// 标记命中即可；打断紧邻段落时——空项不得打断；有序项数字必须是 1。
+/// 例外：段落属于列表项且本行反缩进到项内容列之前（closes_item），列表项容器先闭合，
+/// 新标记不再算“打断段落”——任何编号/空项都可起新项（GFM 实测口径）。
 fn list_start(line: &str, interrupting_para: bool) -> bool {
     let Some(rest) = after_list_marker(line) else { return false };
     if !interrupting_para {
@@ -666,6 +739,16 @@ mod tests {
         assert!(toggle_task("para\n-\n", 0).is_none(), "空项不打断段落（setext 语境另有覆盖）");
         // 大纲：段落后的 "2. x" 不是列表也不是标题
         assert_eq!(headings("para\n2. # 不是标题\n").len(), 0);
+        // GFM 5.2 补充（2026-12-07，↔ md.ts listItemParts 同料）：列表项内段落被反缩进编号
+        // 闭合后，项容器先闭合，非 1 有序项继续成项——顶层段落仍受 CC「非 1 不打断」约束
+        assert_eq!(line_kinds("1. a\nbody\n3. b\n")[2], Kind::List, "项内反缩进标记起新项");
+        assert!(toggle_task("1. a\nbody\n3. [ ] t\n", 0).unwrap().contains("[x] t"), "任务坐标同步");
+        assert_eq!(line_kinds("1. a\nbody\n 3. b\n")[2], Kind::List, "1 列 < 内容列 3：闭合");
+        assert_eq!(line_kinds("1. a\nbody\n   3. b\n")[2], Kind::Para, "3 列 = 内容列：仍懒延续");
+        assert_eq!(line_kinds("para\n2. item\n")[1], Kind::Para, "顶层非 1 序号不打断");
+        // 反缩进后 "-" 是空项、"---" 是 Hr，不再充当项内段落的 Setext
+        assert_eq!(line_kinds("1. a\nbody\n-\n")[2], Kind::List);
+        assert_eq!(line_kinds("1. a\nbody\n---\n")[2], Kind::Hr);
     }
 
     #[test]

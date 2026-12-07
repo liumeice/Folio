@@ -5,7 +5,7 @@
 import { locale, t } from "./i18n";
 import type { RenderOptions } from "./md";
 
-export function buildRenderOptions(): RenderOptions {
+export function buildRenderOptions(opts?: { obsidianSyntax?: boolean; embed?: "live" | "static" }): RenderOptions {
   return {
     callout: {
       note: t("editor.callout.note"),
@@ -31,5 +31,23 @@ export function buildRenderOptions(): RenderOptions {
     zenumlRenderError: t("markdown.zenuml.renderError"),
     zenumlAlt: t("markdown.zenuml.alt"),
     uiLang: locale(),
+    obsidianSyntax: opts?.obsidianSyntax !== false,
+    embed: opts?.embed ?? "static",
+    ow: {
+      embedLoading: t("markdown.ow.embedLoading"),
+      embedMissing: t("markdown.ow.embedMissing"),
+      embedDepth: t("markdown.ow.embedDepth"),
+      embedCycle: t("markdown.ow.embedCycle"),
+      embedNoHeading: t("markdown.ow.embedNoHeading"),
+      embedUnsupported: t("markdown.ow.embedUnsupported"),
+      embedInline: t("markdown.ow.embedInline"),
+      blockUnsupported: t("markdown.ow.blockUnsupported"),
+      mediaMissing: t("markdown.ow.mediaMissing"),
+      linkMissing: t("markdown.ow.linkMissing"),
+      linkAmbiguous: t("markdown.ow.linkAmbiguous"),
+      linkOutside: t("markdown.ow.linkOutside"),
+      unsupported: t("markdown.ow.unsupported"),
+      pdfTitle: t("markdown.ow.pdfLinkTitle"),
+    },
   };
 }

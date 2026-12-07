@@ -295,6 +295,21 @@ export function primeArticleImages(timeoutMs = 3000): Promise<void> {
   return Promise.race([Promise.all(waits).then(() => undefined), new Promise<void>((r) => setTimeout(r, timeoutMs))]);
 }
 
+/** N-OBS-01：等笔记/画布嵌入全部完成（不再有 data-ow-state=loading）；超时按现状导出。 */
+export function primeArticleObsidian(timeoutMs = 5000): Promise<void> {
+  if (!articleEl) return Promise.resolve();
+  const pending = () => !!articleEl?.querySelector('[data-ow-embed][data-ow-state="loading"]');
+  if (!pending()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => {
+      if (!pending() || Date.now() - t0 > timeoutMs) return resolve();
+      setTimeout(tick, 60);
+    };
+    tick();
+  });
+}
+
 /** 阅读窗底色 → `#RRGGBB`（导出 PDF 传给 Rust 当页边距衬底色；取不到按白纸）。 */
 export function viewBgHex(): string {
   const v = articleEl?.closest?.(".view") ?? document.querySelector(".view");
@@ -408,6 +423,8 @@ export function highlightAll(q: string) {
       if (!t.parentElement || t.parentElement.tagName === "MARK") return NodeFilter.FILTER_REJECT;
       // MathJax/Mermaid 排版产物（svg/mjx-container）内部不许塞 <mark>——SVG 命名空间下会拆坏图形
       if (t.parentElement.closest("svg, mjx-container")) return NodeFilter.FILTER_REJECT;
+      // 嵌入正文不属于宿主源文本坐标：搜索高亮/「第 N 处命中」不得扫进去（N-OBS-01 §9.5）
+      if (t.parentElement.closest("[data-ow-embed]")) return NodeFilter.FILTER_REJECT;
       return t.data.toLowerCase().includes(query) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
     },
   });
@@ -609,7 +626,20 @@ export function takePendingEditorCursor(): { line: number; off: number | null } 
 /** 导出清洗（方案 §4.5）：块锚/预估高度是阅读窗内部坐标，导出文件一律剥除。
  *  md.ts 产出的 min-height 恰为占位预估串，按同形状剥；data-sec/data-task 保留（PDF 书签/回写依赖）。 */
 export function cleanExportHtml(html: string): string {
-  return html.replace(/ data-line-start="-?\d+" data-line-end="-?\d+"/g, "").replace(/ style="min-height:\d+px"/g, ""); // 仅 f-block 占位预估用此形状（md.ts 单点产出）
+  return (
+    html
+      // N-OBS-01：Wiki 链接导出为纯文本 span（P0/P1 不写死链；嵌入正文已静态化）
+      .replace(/<a\b[^>]*\bclass="[^"]*\bow-link\b[^"]*"[^>]*>([\s\S]*?)<\/a>/g, '<span class="ow-link">$1</span>')
+      // 音视频不随行导出：换成文件名文本，避免留下 asset: 死链
+      .replace(
+        /<(audio|video)\b[^>]*\bdata-ow-target="([^"]*)"[^>]*>[\s\S]*?<\/\1>/g,
+        '<span class="ow-media-missing">$2</span>',
+      )
+      .replace(/ data-ow-[a-z-]+="[^"]*"/g, "")
+      .replace(/ data-folio-local="[^"]*"/g, "")
+      .replace(/ data-line-start="-?\d+" data-line-end="-?\d+"/g, "")
+      .replace(/ style="min-height:\d+px"/g, "")
+  ); // 仅 f-block 占位预估用此形状（md.ts 单点产出）
 }
 export function currentQuery() {
   return pendingQuery;
@@ -639,7 +669,10 @@ export function firstMarkOfSection(secAnchor: number | null, secText: string | n
   let from: Element | null = null;
   if (secAnchor != null) from = articleEl.querySelector(`[data-sec="${secAnchor}"]`);
   if (!from && secText)
-    from = [...articleEl.querySelectorAll("h1,h2,h3,h4,h5,h6")].find((x) => x.textContent === secText) || null;
+    from =
+      [...articleEl.querySelectorAll("h1,h2,h3,h4,h5,h6")].find(
+        (x) => !x.closest("[data-ow-embed]") && x.textContent === secText,
+      ) || null;
   if (!from) return 0;
   let to: Element | null = from.nextElementSibling;
   while (to && !/^H[1-6]$/.test(to.tagName)) to = to.nextElementSibling;

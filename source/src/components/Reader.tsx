@@ -17,7 +17,15 @@ import { t, tp } from "../lib/i18n";
 import { detectContentLang } from "../lib/i18n/detect";
 import { formatNumber } from "../lib/i18n/format";
 import { typesetMathIn } from "../lib/mathjax";
-import { flipTaskInSrc, mdToHtml, type RenderOptions, setSoftBreakBr, taskOrdinalOf } from "../lib/md";
+import {
+  flipTaskInSrc,
+  headingsOfSrc,
+  mdToHtml,
+  type RenderOptions,
+  renderEmbeddedHtml,
+  setSoftBreakBr,
+  taskOrdinalOf,
+} from "../lib/md";
 import { renderMermaid } from "../lib/mermaidRender";
 import {
   ACTIVE_SEC_ZONE,
@@ -30,10 +38,11 @@ import {
   registerAnchorCompensate,
   SYNC_EPSILON,
 } from "../lib/nav";
+import { normalizeOwHeading, owBaseName } from "../lib/obsidian";
 import { buildRenderOptions } from "../lib/renderOptions";
 import { useStore } from "../lib/store";
 import { commonEditRange } from "../lib/textedit";
-import type { DocFull } from "../lib/types";
+import type { DocFull, OwResolved, OwTargetRef } from "../lib/types";
 import * as ui from "../lib/ui";
 import { countWords } from "../lib/wordcount";
 import { renderZenuml } from "../lib/zenumlRender";
@@ -107,7 +116,9 @@ export default function Reader() {
 
   /* 渲染 chrome 文案（P4b，设计 §4.6.1）：随 locale() 重算；mdToHtml/图表渲染器共用这一份。
    * callout 五标签复用 editor.callout.*（与编辑右键菜单同术语）。 */
-  const renderOptions = createMemo<RenderOptions>(() => buildRenderOptions());
+  const renderOptions = createMemo<RenderOptions>(() =>
+    buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "live" }),
+  );
 
   /* ══ 滚动同步坐标设施（方案 v1.2 §4.1/§4.2）══
    * 一把尺：小数源码行号 lineFloat；阅读窗几何一律经 data-line-start/end 锚点块表换算。 */
@@ -117,6 +128,7 @@ export default function Reader() {
   let _settleDeadline = 0;
   let scrollGuardUntil = 0; // 程序滚动豁免窗（ms）
   let pendingImages: Promise<void> = Promise.resolve();
+  let pendingObsidian: Promise<void> = Promise.resolve();
   let lastTopLine = 0; // 视口顶行号（设置变更后原位还原用）
   let lastWordCount = 0; // 最近一次渲染的字数（任务勾选 fast path 增量维护）
   let curDoc: DocFull | null = null; // 补偿路径同步读文档（避开信号）
@@ -275,13 +287,15 @@ export default function Reader() {
     text: string | null;
   } | null = null;
   let lastSoftBr = false; // 软换行显示策略（设置项）：变化要整篇重渲染
+  let lastOwSyntax = false; // Obsidian 语法开关（N-OBS-01）：变化同样整篇重渲染
   let renderSeq = 0; // 防异步图片/高亮落到更新的渲染结果上
   createEffect(() => {
     // v1.1：预览态渲染预览草稿（displayDoc 预览优先），返回编辑后回到磁盘文档
     const doc = s.displayDoc();
     const nav = s.navRequest();
-    // 设置项依赖（需求 2026-11-23）：读取即注册依赖，开关切换时本 effect 重跑并重渲染
+    // 设置项依赖（需求 2026-11-23 / N-OBS-01）：读取即注册依赖，开关切换时本 effect 重跑并重渲染
     const softBr = s.settings().softBreakBr === true;
+    const owSyntax = s.settings().obsidianSyntax === true;
     // 编辑态不渲染隐藏的阅读视图（评审 P2-2）：格式化大文档时省掉一次整篇 mdToHtml；
     // mode 是本 effect 的依赖，endEdit 设回 read 时会重跑并按新正文补渲染。
     if (s.mode() === "edit") return;
@@ -295,7 +309,7 @@ export default function Reader() {
       }
       return;
     }
-    if (doc !== lastRendered || softBr !== lastSoftBr) {
+    if (doc !== lastRendered || softBr !== lastSoftBr || owSyntax !== lastOwSyntax) {
       /* 阅读态勾选/保存的快路径：勾选点击处理器已手动把新 doc 登记为 lastRendered，
        * 保存产生的同文新对象 src 与 lastRendered 完全一致——两者都可跳过 DOM 重建
        *（整篇重渲染会重建图片元素导致位置跳动，2026-11-24）。
@@ -305,10 +319,12 @@ export default function Reader() {
       const sameSrc =
         lastRendered != null &&
         softBr === lastSoftBr &&
+        owSyntax === lastOwSyntax &&
         doc.meta.id === lastRendered.meta.id &&
         doc.src === lastRendered.src;
       lastRendered = doc;
       lastSoftBr = softBr;
+      lastOwSyntax = owSyntax;
       setSoftBreakBr(softBr); // 渲染前落开关（App 级 effect 已设一次，这里兜顺序）
       // 只跳过 DOM 重建；下方 rAF 里的 applyNav（像素原位还原）仍要执行
       if (!sameSrc) render(doc);
@@ -402,13 +418,20 @@ export default function Reader() {
       const run = () => {
         if (seq !== renderSeq) return;
         performance.mark("folio:images:start");
-        pendingImages = hydrateImages(doc, seq).finally(() => {
-          // v1.2：图片水合收编进 typesetDone 组成项（二轮评审 3.2）
-          performance.mark("folio:images:end");
-          performance.measure("folio:images", "folio:images:start", "folio:images:end");
-        });
-        void import("../lib/codehl").then((m) => {
-          if (seq === renderSeq) void m.highlightCodeBlocks(article);
+        // N-OBS-01：先水合 Wiki 链接/嵌入（嵌入会新增图片），再跑普通图片水合
+        pendingObsidian = hydrateObsidian(doc, seq).catch(() => undefined);
+        pendingImages = pendingObsidian
+          .then(() => hydrateImages(doc, seq))
+          .finally(() => {
+            // v1.2：图片水合收编进 typesetDone 组成项（二轮评审 3.2）
+            performance.mark("folio:images:end");
+            performance.measure("folio:images", "folio:images:start", "folio:images:end");
+          });
+        void pendingObsidian.then(() => {
+          if (seq !== renderSeq) return;
+          void import("../lib/codehl").then((m) => {
+            if (seq === renderSeq) void m.highlightCodeBlocks(article);
+          });
         });
         void typesetDoc(doc, seq); // 公式 → 图表（内部自守卫；库缺失时各自退化 pre，不惊主流程）
       };
@@ -660,75 +683,87 @@ export default function Reader() {
   }
 
   async function hydrateImages(doc: DocFull, seq: number) {
-    const locals: { img: HTMLImageElement; src: string; key: string }[] = [];
+    type Local = { img: HTMLImageElement; src: string; lookup: string; base: string; key: string };
+    const locals: Local[] = [];
+    const setSize = (img: HTMLImageElement, w?: number, h?: number) => {
+      // 尺寸图片（Wiki 嵌入 / ![Alt|600]）只由行内样式控制，不写 width/height 属性
+      if (img.classList.contains("ow-sized") || /(?:^|;)\s*width:/.test(img.getAttribute("style") || "")) return;
+      if (w && h && !img.getAttribute("width")) {
+        img.width = w;
+        img.height = h;
+      }
+    };
     // 整段扫描批进一次补偿：缓存命中图的尺寸写回是同步布局改动，批前批后各测一次可见锚（不逐图测，防布局抖动）
     compensateDom(() => {
       article.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
+        if (img.dataset.owHydrated) return; // Wiki 图片已由 hydrateObsidian 处理
         const src = img.getAttribute("src") || "";
         if (/^(https?:|data:|blob:|asset:)/i.test(src) || /^https?:\/\/asset\.localhost/i.test(src)) {
           const known = imgIntrinsic.get(src);
-          if (known && !img.getAttribute("width")) {
-            img.width = known.w;
-            img.height = known.h;
-          }
+          if (known) setSize(img, known.w, known.h);
           watchImg(img, src);
           if (!known) watchLateShift(img); // 已知尺寸的图不再迟到，无需二次补偿
           return;
         }
         if (!s.isTauri) return; // 浏览器 mock 无本地文件系统，保留原样
-        const key = doc.meta.path + "|" + src;
+        const base = img.closest<HTMLElement>("[data-ow-base]")?.dataset.owBase || doc.meta.path;
+        const lookup = /%[0-9A-Fa-f]{2}/.test(src) ? decodeSafe(src) : src;
+        const key = base + "|" + src;
         const c = imgCacheGet(key);
         if (c !== undefined) {
           if (c) {
             const know = imgIntrinsic.get(src);
-            const sized = (c.w > 0 && c.h > 0) || !!know;
-            const w = c.w > 0 ? c.w : know?.w,
-              h = c.h > 0 ? c.h : know?.h;
-            if (sized && w && h) {
-              img.width = w;
-              img.height = h;
-            }
+            setSize(img, c.w > 0 ? c.w : know?.w, c.h > 0 ? c.h : know?.h);
             img.src = c.url;
             img.dataset.folioLocal = c.path; // FR-13.1 导出随行：src 已被 asset URL 顶掉，磁盘路径留痕于此
             watchImg(img, src); // 记录固有尺寸供下次渲染
-            if (!sized) watchLateShift(img); // 已占位定高的图不再迟到补偿（防切换累计漂移）
           } else markMissing(img, src);
           return;
         }
-        locals.push({ img, src, key });
+        locals.push({ img, src, lookup, base, key });
       });
     });
     if (!locals.length) return;
-    const uniq = [...new Set(locals.map((l) => l.src))];
+    // 按 base 分组：嵌入正文里的相对图按嵌入源文档解析（§7.5）
+    const groups = new Map<string, { queries: Set<string>; locals: Local[] }>();
+    for (const l of locals) {
+      let g = groups.get(l.base);
+      if (!g) {
+        g = { queries: new Set(), locals: [] };
+        groups.set(l.base, g);
+      }
+      g.queries.add(l.lookup);
+      if (l.lookup !== l.src) g.queries.add(l.src); // 解码失败时按原样兜底
+      g.locals.push(l);
+    }
     try {
-      // P1-7：整篇文档一次 IPC 批量解析磁盘路径与尺寸（P2-3）；asset URL 转换是本地纯计算（P2-7 缓存）
-      const info = await api.resolveImages(doc.meta.path, uniq);
-      const urls = await api.toAssetSrcs(info.map((r) => (r ? r[0] : null)));
-      if (seq !== renderSeq || !sameDoc(doc)) return; // 文档已切换/已重渲，旧结果不再应用
-      const bySrc = new Map<string, { url: string; path: string; w: number; h: number } | null>(
-        uniq.map((u, i) => [
-          u,
-          info[i] && urls[i] ? { url: urls[i]!, path: info[i]![0], w: info[i]![1], h: info[i]![2] } : null,
-        ]),
+      const resolved = new Map<string, { url: string; path: string; w: number; h: number } | null>();
+      await Promise.all(
+        [...groups.entries()].map(async ([base, g]) => {
+          const uniq = [...g.queries];
+          const info = await api.resolveImages(base, uniq);
+          const urls = await api.toAssetSrcs(info.map((r) => (r ? r[0] : null)));
+          uniq.forEach((u, i) => {
+            resolved.set(
+              base + "\0" + u,
+              info[i] && urls[i] ? { url: urls[i]!, path: info[i]![0], w: info[i]![1], h: info[i]![2] } : null,
+            );
+          });
+        }),
       );
+      if (seq !== renderSeq || !sameDoc(doc)) return; // 文档已切换/已重渲，旧结果不再应用
       compensateDom(() => {
         for (const l of locals) {
-          const r = bySrc.get(l.src) ?? null;
+          const r = resolved.get(l.base + "\0" + l.lookup) ?? resolved.get(l.base + "\0" + l.src) ?? null;
           imgCacheSet(l.key, r ? { url: r.url, path: r.path, w: r.w, h: r.h } : null);
           if (r) {
             const know = imgIntrinsic.get(l.src);
-            const sized = (r.w > 0 && r.h > 0) || !!know;
-            const w = r.w > 0 ? r.w : know?.w,
-              h = r.h > 0 ? r.h : know?.h;
-            if (sized && w && h && !l.img.getAttribute("width")) {
-              l.img.width = w;
-              l.img.height = h; // P2-3：先占位后加载，消除到达回流
-            }
+            setSize(l.img, r.w > 0 ? r.w : know?.w, r.h > 0 ? r.h : know?.h);
             l.img.src = r.url;
             l.img.title = r.path;
             l.img.dataset.folioLocal = r.path; // FR-13.1 导出随行：src 已被 asset URL 顶掉，磁盘路径留痕于此
             watchImg(l.img, l.src);
-            if (!sized) watchLateShift(l.img); // 同缓存分支：已定高不补偿
+            if (!(r.w > 0 && r.h > 0) && !know) watchLateShift(l.img);
           } else {
             markMissing(l.img, l.src);
           }
@@ -740,6 +775,304 @@ export default function Reader() {
         markMissing(l.img, l.src);
       }
     }
+  }
+
+  /* ── Obsidian 链接/嵌入水合（N-OBS-01 §7.5）──────────────────────────────
+   * 解析全部走 Rust；这里只发一次批量 IPC、回填链接/图片/媒体/笔记嵌入。
+   * 嵌入递归：深度 ≤ 2、单文档 ≤ 20、循环链检测；正文插入后清宿主坐标属性。 */
+  function owFailText(status: OwResolved["status"]): string {
+    if (status === "ambiguous") return t("markdown.ow.linkAmbiguous");
+    if (status === "outside") return t("markdown.ow.linkOutside");
+    if (status === "unsupported") return t("markdown.ow.unsupported");
+    return t("markdown.ow.linkMissing");
+  }
+
+  function owEmbedError(el: HTMLElement, msg: string) {
+    el.dataset.owState = "broken";
+    el.classList.add("ow-broken");
+    const b = el.querySelector(".ow-embed-loading");
+    if (!b) return;
+    const box = document.createElement("div");
+    box.className = "ow-embed-error";
+    box.textContent = "⚠ " + msg;
+    b.replaceWith(box);
+  }
+
+  function cleanEmbedDom(root: HTMLElement) {
+    root.querySelectorAll("[data-line-start],[data-line-end],[data-sec],[data-task]").forEach((el) => {
+      el.removeAttribute("data-line-start");
+      el.removeAttribute("data-line-end");
+      el.removeAttribute("data-sec");
+      el.removeAttribute("data-task");
+    });
+    root.querySelectorAll('[id^="sec-"],[id^="fn-"],[id^="fnref-"]').forEach((el) => el.removeAttribute("id"));
+  }
+
+  /** 章节切片（§7.4）：`#一级#二级` 按 outline 层级链下钻；找不到返回 null。 */
+  function sliceEmbedByHeading(src: string, anchor: string): string | null {
+    const want = anchor.split("#").map(normalizeOwHeading).filter(Boolean);
+    if (!want.length) return src;
+    const hs = headingsOfSrc(src);
+    let startIdx = -1;
+    let level = 0;
+    let pi = 0;
+    for (let k = 0; k < hs.length; k++) {
+      const h = hs[k];
+      const text = normalizeOwHeading(h.text);
+      if (pi === 0) {
+        if (text === want[0]) {
+          startIdx = k;
+          level = h.level;
+          pi = 1;
+          if (pi >= want.length) break;
+        }
+        continue;
+      }
+      if (pi < want.length && h.level > level && text === want[pi]) {
+        pi++;
+        level = h.level;
+        if (pi >= want.length) break;
+      }
+    }
+    if (startIdx < 0 || pi < want.length) return null;
+    const lines = src.replace(/\r\n?/g, "\n").split("\n");
+    let end = lines.length;
+    for (let k = startIdx + 1; k < hs.length; k++) {
+      if (hs[k].level <= level) {
+        end = hs[k].line;
+        break;
+      }
+    }
+    return lines.slice(hs[startIdx].line, end).join("\n");
+  }
+
+  async function hydrateObsidian(doc: DocFull, seq: number): Promise<void> {
+    if (!s.settings().obsidianSyntax) return;
+    const vaultRoot = s.settings().libraryRoot;
+    const budget = { n: 0 };
+
+    async function hydrateRoot(rootEl: ParentNode, basePath: string, depth: number, chain: string[]): Promise<void> {
+      // 标准 Markdown 相对链接收编到同一解析/点击链路（文档目录优先，vault 回退）
+      rootEl.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
+        if (a.dataset.owHydrated || a.classList.contains("ow-link")) return;
+        const href = (a.getAttribute("href") || "").trim();
+        if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return;
+        const [rawPath, rawFrag] = href.split("#");
+        const path = decodeSafe(rawPath.split("?")[0]);
+        if (!/\.(md|markdown|txt)$/i.test(path)) return;
+        a.dataset.owLink = "1";
+        a.dataset.owStandard = "1";
+        a.dataset.owTarget = path;
+        a.classList.add("ow-link");
+        a.removeAttribute("target");
+        if (rawFrag) {
+          a.dataset.owAnchorKind = "heading";
+          a.dataset.owAnchor = decodeSafe(rawFrag);
+        }
+      });
+
+      type Item = { el: HTMLElement; type: "link" | "image" | "media" | "embed"; base: string };
+      const items: Item[] = [];
+      const refs: OwTargetRef[] = [];
+      const seen = new Set<string>();
+      const push = (el: HTMLElement, type: Item["type"], mode: "link" | "embed", preferBase = false) => {
+        if (el.dataset.owHydrated) return;
+        const base = el.closest<HTMLElement>("[data-ow-base]")?.dataset.owBase || basePath;
+        const target = el.dataset.owTarget ?? "";
+        if (type === "link" && el.hasAttribute("data-ow-block")) {
+          el.dataset.owHydrated = "1";
+          el.classList.add("ow-broken");
+          el.title = t("markdown.ow.blockUnsupported");
+          return;
+        }
+        if (!target) {
+          // 同文档链接：路径即宿主；空锚点无动作
+          el.dataset.owHydrated = "1";
+          el.dataset.owState = "ok";
+          el.dataset.owPath = basePath;
+          el.dataset.owKind = "doc";
+          return;
+        }
+        const key = base + "\0" + mode + "\0" + target;
+        if (seen.has(key)) {
+          // 同一目标多个 DOM：单独入 items，但只发一次 ref
+          items.push({ el, type, base });
+        } else {
+          seen.add(key);
+          items.push({ el, type, base });
+          refs.push({ target, mode, basePath: base, preferBase });
+        }
+      };
+
+      rootEl
+        .querySelectorAll<HTMLElement>("[data-ow-link]")
+        .forEach((el) => push(el, "link", "link", el.dataset.owStandard === "1"));
+      rootEl
+        .querySelectorAll<HTMLImageElement>('img[data-ow-embed="image"]')
+        .forEach((el) => push(el, "image", "embed"));
+      rootEl
+        .querySelectorAll<HTMLMediaElement>("audio[data-ow-embed],video[data-ow-embed]")
+        .forEach((el) => push(el, "media", "embed"));
+      rootEl
+        .querySelectorAll<HTMLElement>('[data-ow-embed="note"],[data-ow-embed="canvas"],[data-ow-embed="base"]')
+        .forEach((el) => push(el, "embed", "embed"));
+
+      if (!items.length) return;
+      const resolved = await api.resolveObsidianTargets(vaultRoot, refs);
+      if (seq !== renderSeq || !sameDoc(doc)) return;
+      const byKey = new Map<string, OwResolved>();
+      for (let i = 0; i < refs.length; i++)
+        byKey.set(refs[i].basePath + "\0" + refs[i].mode + "\0" + refs[i].target, resolved[i]);
+
+      const assets: (string | null)[] = resolved.map((r) =>
+        (r.status === "ok" || r.status === "ambiguous") &&
+        r.path &&
+        (r.kind === "image" || r.kind === "audio" || r.kind === "video")
+          ? r.path
+          : null,
+      );
+      const assetUrls = await api.toAssetSrcs(assets);
+      if (seq !== renderSeq || !sameDoc(doc)) return;
+
+      for (const it of items) {
+        const r = byKey.get(
+          it.base + "\0" + (it.type === "link" ? "link" : "embed") + "\0" + (it.el.dataset.owTarget ?? ""),
+        );
+        if (!r) continue;
+        if (it.type === "link") {
+          it.el.dataset.owHydrated = "1";
+          it.el.dataset.owState = r.status;
+          if ((r.status === "ok" || r.status === "ambiguous") && r.path) {
+            it.el.dataset.owPath = r.path;
+            it.el.dataset.owKind = r.kind;
+            if (r.status === "ambiguous") {
+              it.el.classList.add("ow-ambiguous");
+              it.el.title = t("markdown.ow.linkAmbiguous");
+            }
+            if (r.kind === "pdf") it.el.title = t("markdown.ow.pdfLinkTitle");
+          } else {
+            it.el.classList.add("ow-broken");
+            it.el.title = owFailText(r.status);
+          }
+          continue;
+        }
+        if (it.type === "image") {
+          const img = it.el as HTMLImageElement;
+          img.dataset.owHydrated = "1";
+          const idx = resolved.indexOf(r);
+          const url = assetUrls[idx];
+          if ((r.status === "ok" || r.status === "ambiguous") && r.path && url) {
+            img.src = url;
+            img.dataset.folioLocal = r.path;
+            img.dataset.owPath = r.path;
+            img.dataset.owState = r.status;
+            img.dataset.owKind = "image";
+          } else {
+            img.dataset.owState = r.status;
+            img.classList.add("img-missing");
+            img.alt = owBaseName(img.dataset.owTarget || "") + " · " + owFailText(r.status);
+            img.title = img.alt;
+          }
+          continue;
+        }
+        if (it.type === "media") {
+          const media = it.el as HTMLMediaElement;
+          media.dataset.owHydrated = "1";
+          const idx = resolved.indexOf(r);
+          const url = assetUrls[idx];
+          if ((r.status === "ok" || r.status === "ambiguous") && r.path && url) {
+            media.src = url;
+            media.dataset.owPath = r.path;
+            media.dataset.owState = r.status;
+          } else {
+            const ph = document.createElement("span");
+            ph.className = "ow-media-missing";
+            ph.textContent = "⚠ " + (media.dataset.owTarget || "") + " · " + owFailText(r.status);
+            media.replaceWith(ph);
+          }
+          continue;
+        }
+        // 笔记/画布/数据库块级嵌入
+        const el = it.el;
+        el.dataset.owHydrated = "1";
+        if ((r.status !== "ok" && r.status !== "ambiguous") || !r.path) {
+          owEmbedError(el, owFailText(r.status));
+          continue;
+        }
+        if (r.kind === "canvas" || r.kind === "base") {
+          el.dataset.owState = "ready";
+          const b = el.querySelector(".ow-embed-loading");
+          if (b) {
+            const card = document.createElement("div");
+            card.className = "ow-broken-card";
+            card.textContent = (r.kind === "canvas" ? "Canvas" : "Base") + " · " + t("markdown.ow.embedUnsupported");
+            b.replaceWith(card);
+          }
+          continue;
+        }
+        if (r.kind !== "doc") {
+          owEmbedError(el, t("markdown.ow.embedUnsupported"));
+          continue;
+        }
+        if (chain.includes(r.path)) {
+          owEmbedError(el, t("markdown.ow.embedCycle") + " · " + owBaseName(r.path));
+          continue;
+        }
+        if (depth >= 2) {
+          owEmbedError(el, t("markdown.ow.embedDepth") + " · " + owBaseName(r.path));
+          continue;
+        }
+        if (budget.n >= 20) {
+          owEmbedError(el, t("markdown.ow.embedDepth"));
+          continue;
+        }
+        const anchorKind = el.dataset.owAnchorKind || (el.dataset.owAnchor ? "heading" : "none");
+        if (anchorKind === "block") {
+          owEmbedError(el, t("markdown.ow.blockUnsupported"));
+          continue;
+        }
+        let src: string;
+        try {
+          src = await api.readEmbedDoc(doc.meta.path, vaultRoot, r.path);
+        } catch {
+          owEmbedError(el, t("markdown.ow.embedMissing"));
+          continue;
+        }
+        if (seq !== renderSeq || !sameDoc(doc)) return;
+        let body = src;
+        if (anchorKind === "heading" && el.dataset.owAnchor) {
+          const sliced = sliceEmbedByHeading(body, el.dataset.owAnchor);
+          if (sliced == null) {
+            owEmbedError(el, t("markdown.ow.embedNoHeading"));
+            continue;
+          }
+          body = sliced;
+        }
+        budget.n++;
+        const holder = document.createElement("div");
+        holder.innerHTML = renderEmbeddedHtml(body, {
+          basePath: r.path,
+          depth: depth + 1,
+          renderOptions: renderOptions(),
+        });
+        const box = holder.firstElementChild as HTMLElement | null;
+        if (!box) {
+          owEmbedError(el, t("markdown.ow.embedMissing"));
+          continue;
+        }
+        cleanEmbedDom(box);
+        el.querySelector(".ow-embed-loading")?.remove();
+        el.appendChild(box);
+        el.dataset.owState = "ready";
+        const st = el.querySelector(".eh-status");
+        if (st) st.textContent = owBaseName(r.path);
+        applyColorChips(box);
+        await hydrateRoot(box, r.path, depth + 1, chain.concat([r.path]));
+        if (seq !== renderSeq || !sameDoc(doc)) return;
+      }
+    }
+
+    await hydrateRoot(article, doc.meta.path, 0, [doc.meta.path]);
   }
 
   /* ── 滚动联动（FR-3.2）与位置源（FR-4.1/4.3） ── */
@@ -1919,6 +2252,51 @@ export default function Reader() {
   });
 
   /* ── 正文交互：复制代码块 / 任务勾选 / 外链拦截 / 图片放大 ── */
+  /** Obsidian Wiki 链接点击（N-OBS-01 §7.6）：文档目标走 openAt/requestHeading；
+   *  图片/音频/视频/PDF 交系统默认程序；断链/越界/不支持给 toast。 */
+  async function handleOwLink(el: HTMLElement) {
+    if (el.dataset.owUns === "search") {
+      s.toast(t("markdown.ow.unsupported"));
+      return;
+    }
+    if (el.hasAttribute("data-ow-block") || el.dataset.owAnchorKind === "block") {
+      s.toast(t("markdown.ow.blockUnsupported"));
+      return;
+    }
+    const status = el.dataset.owState as OwResolved["status"] | undefined;
+    if (!status || (status !== "ok" && status !== "ambiguous")) {
+      s.toast(status ? owFailText(status) : t("markdown.ow.linkMissing"));
+      return;
+    }
+    if (status === "ambiguous") s.toast(t("markdown.ow.linkAmbiguous"));
+    const path = el.dataset.owPath || "";
+    const kind = el.dataset.owKind || "doc";
+    if (!path) {
+      s.toast(t("markdown.ow.linkMissing"));
+      return;
+    }
+    if (kind === "doc") {
+      const anchor = el.dataset.owAnchorKind === "heading" ? el.dataset.owAnchor || "" : "";
+      const cur = s.current();
+      if (cur && decodeSafe(cur.meta.path).toLowerCase() === decodeSafe(path).toLowerCase()) {
+        if (anchor) s.requestHeading(anchor.split("#"));
+        return;
+      }
+      void s.openAt(path, anchor ? { kind: "heading", path: anchor.split("#") } : null);
+      return;
+    }
+    if (kind === "pdf" || kind === "image" || kind === "audio" || kind === "video") {
+      const cur = s.current();
+      try {
+        await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
+      } catch {
+        s.toast(t("reader.linkUnsupported", { url: clip(path) }));
+      }
+      return;
+    }
+    s.toast(t("markdown.ow.unsupported"));
+  }
+
   async function onArticleClick(e: MouseEvent) {
     const tgt = e.target as HTMLElement; // 命名避开 i18n 的 t()
     // 标注高亮点击 → 打开备注浮层（原型同交互）
@@ -2013,6 +2391,19 @@ export default function Reader() {
       const prevSec = s.activeSec();
       s.applySaved(next);
       s.setActiveSec(prevSec); // applySaved→setDoc 会清空 activeSec；勾选不该让大纲高亮闪断
+      return;
+    }
+
+    const uns = tgt.closest<HTMLElement>("[data-ow-uns]");
+    if (uns) {
+      e.preventDefault();
+      s.toast(t("markdown.ow.unsupported"));
+      return;
+    }
+    const ow = tgt.closest<HTMLElement>("[data-ow-link]");
+    if (ow) {
+      e.preventDefault();
+      await handleOwLink(ow);
       return;
     }
 

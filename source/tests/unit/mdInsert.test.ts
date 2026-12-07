@@ -14,6 +14,9 @@ import {
   listOp,
   prefixLinesOp,
   tableOp,
+  toggleListOp,
+  toggleQuoteOp,
+  toggleWrapOp,
   wrapOp,
   yamlOp,
 } from "../../src/lib/mdInsert.ts";
@@ -206,4 +209,114 @@ test("有序列表续号：同缩进上一条编号 +1；被非列表行截断�
   assert.equal(listOp("1. one\n\n", 7, 7, "ol").insert, "2. ");
   assert.equal(listOp("para\n", 5, 5, "ol").insert, "1. ");
   assert.equal(listOp("1. one\ntext\n\n", 13, 13, "ol").insert, "1. ", "中间非列表行截断");
+});
+
+/* ── 格式切换（N-CTX-02，2026-12-07）────────────────────────── */
+
+test("切换·加粗：应用 → 取消（内文/含标记），选区保持内文", () => {
+  const on = toggleWrapOp("hello", 0, 5, "bold");
+  assert.ok(on);
+  assert.equal(apply("hello", on), "**hello**");
+  assert.deepEqual([on.selFrom, on.selTo], [2, 7]);
+
+  const off = toggleWrapOp("**hello**", 2, 7, "bold");
+  assert.ok(off);
+  assert.equal(apply("**hello**", off), "hello");
+  assert.deepEqual([off.selFrom, off.selTo], [0, 5]);
+
+  const all = toggleWrapOp("**hello**", 0, 9, "bold");
+  assert.ok(all);
+  assert.equal(apply("**hello**", all), "hello");
+  assert.deepEqual([all.selFrom, all.selTo], [0, 5]);
+});
+
+test("切换·斜体不把粗体误判成斜体；*** 叠层按样式去一层", () => {
+  const addItalic = toggleWrapOp("**hello**", 2, 7, "italic");
+  assert.ok(addItalic);
+  assert.equal(apply("**hello**", addItalic), "***hello***");
+  assert.deepEqual([addItalic.selFrom, addItalic.selTo], [3, 8]);
+
+  const rmBold = toggleWrapOp("***hello***", 3, 8, "bold");
+  assert.ok(rmBold);
+  assert.equal(apply("***hello***", rmBold), "*hello*");
+  assert.deepEqual([rmBold.selFrom, rmBold.selTo], [1, 6]);
+
+  const rmItalic = toggleWrapOp("***hello***", 3, 8, "italic");
+  assert.ok(rmItalic);
+  assert.equal(apply("***hello***", rmItalic), "**hello**");
+  assert.deepEqual([rmItalic.selFrom, rmItalic.selTo], [2, 7]);
+});
+
+test("切换·删除线/行内代码；残缺标记返回 null；转义标记按字面量应用", () => {
+  const strike = toggleWrapOp("~~hello~~", 2, 7, "strike");
+  assert.ok(strike);
+  assert.equal(apply("~~hello~~", strike), "hello");
+
+  const code = toggleWrapOp("`hello`", 1, 6, "code");
+  assert.ok(code);
+  assert.equal(apply("`hello`", code), "hello");
+
+  assert.equal(toggleWrapOp("*hello", 1, 6, "italic"), null, "只有左标记：不写");
+  assert.equal(toggleWrapOp("hello*", 0, 5, "italic"), null, "只有右标记：不写");
+  assert.equal(toggleWrapOp("abc", 1, 1, "bold"), null, "无选区不生成空标记");
+
+  const esc = toggleWrapOp("\\*a\\*", 2, 3, "italic");
+  assert.ok(esc);
+  assert.equal(apply("\\*a\\*", esc), "\\**a*\\*", "转义星号不算可取消标记");
+});
+
+test("切换·多行加粗往返", () => {
+  const src = "a\nb";
+  const on = toggleWrapOp(src, 0, 3, "bold");
+  assert.ok(on);
+  assert.equal(apply(src, on), "**a\nb**");
+  assert.deepEqual([on.selFrom, on.selTo], [2, 5]);
+
+  const off = toggleWrapOp("**a\nb**", 2, 5, "bold");
+  assert.ok(off);
+  assert.equal(apply("**a\nb**", off), "a\nb");
+  assert.deepEqual([off.selFrom, off.selTo], [0, 3]);
+});
+
+test("切换·列表：选区同类取消、混合转换；单光标保留追加语义", () => {
+  const off = toggleListOp("- a\n- b", 0, 7, "ul");
+  assert.equal(apply("- a\n- b", off), "a\nb");
+  assert.deepEqual([off.selFrom, off.selTo], [0, 3]);
+
+  const mixed = toggleListOp("- a\nb", 0, 5, "ul");
+  assert.equal(apply("- a\nb", mixed), "- a\n- b");
+  assert.deepEqual([mixed.selFrom, mixed.selTo], [0, 7]);
+
+  const olOff = toggleListOp("1. a\n2. b", 0, 10, "ol");
+  assert.equal(apply("1. a\n2. b", olOff), "a\nb");
+
+  const taskOff = toggleListOp("- [ ] a", 0, 7, "task");
+  assert.equal(apply("- [ ] a", taskOff), "a");
+
+  // 2026-12-07 需求方补充：无选区不切换，保持 N-CTX-01 的同类追加
+  const append = toggleListOp("- a", 3, 3, "ul");
+  assert.equal(apply("- a", append), "- a\n- ");
+  assert.deepEqual([append.selFrom, append.selTo], [6, 6]);
+
+  const add = toggleListOp("a", 1, 1, "ul");
+  assert.equal(apply("a", add), "- a");
+  assert.deepEqual([add.selFrom, add.selTo], [2, 2]);
+});
+
+test("切换·引用：选区全引用取消、混合加引用、单光标取消/应用", () => {
+  const off = toggleQuoteOp("> a\n> b", 0, 7);
+  assert.equal(apply("> a\n> b", off), "a\nb");
+  assert.deepEqual([off.selFrom, off.selTo], [0, 3]);
+
+  const on = toggleQuoteOp("a\nb", 0, 3);
+  assert.equal(apply("a\nb", on), "> a\n> b");
+  assert.deepEqual([on.selFrom, on.selTo], [0, 7]);
+
+  const cancel = toggleQuoteOp("> a", 3, 3);
+  assert.equal(apply("> a", cancel), "a");
+  assert.deepEqual([cancel.selFrom, cancel.selTo], [1, 1]);
+
+  const add = toggleQuoteOp("a", 1, 1);
+  assert.equal(apply("a", add), "> a");
+  assert.deepEqual([add.selFrom, add.selTo], [2, 2]);
 });

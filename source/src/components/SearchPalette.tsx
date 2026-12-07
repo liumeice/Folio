@@ -272,7 +272,7 @@ export default function SearchPalette() {
   function onKey(ev: KeyboardEvent) {
     // UI-03：只吞自己消费的键。此前对**所有**按键 stopPropagation，
     // 搜索框里的 Ctrl+S/Ctrl+F 到不了全局处理，可能漏给浏览器默认行为（弹"保存网页"）。
-    const handled = ev.key === "Escape" || ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Enter";
+    const handled = ev.key === "Escape" || ev.key === "ArrowDown" || ev.key === "ArrowUp";
     if (!handled) return;
     ev.stopPropagation();
     if (ev.key === "Escape") {
@@ -288,9 +288,6 @@ export default function SearchPalette() {
       ev.preventDefault();
       if (n) setSel(sel() < 0 ? n - 1 : (sel() - 1 + n) % n);
       scrollSel();
-    } else if (ev.key === "Enter") {
-      ev.preventDefault();
-      if (sel() >= 0) void jump(sel());
     }
   }
   function scrollSel() {
@@ -496,9 +493,6 @@ export default function SearchPalette() {
           <span>
             <kbd>↑</kbd>
             <kbd>↓</kbd> {t("sr.footer.select")}
-          </span>
-          <span>
-            <kbd>Enter</kbd> {t("sr.footer.go")}
           </span>
           <span>
             <kbd>F3</kbd> {t("sr.footer.cycle")}

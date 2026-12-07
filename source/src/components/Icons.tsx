@@ -309,6 +309,11 @@ export default function Icons() {
           <circle cx="12" cy="12" r="8.5" />
           <path d="M12 11.2v5M12 8h.01" />
         </symbol>
+        {/* 页签右键「关闭其他页签」（prototype/tab-ctxmenu.html）：前后两张卡片，前卡完整 */}
+        <symbol id="i-close-others" viewBox="0 0 24 24">
+          <path d="M9.2 4.5h8.3a2 2 0 0 1 2 2v9.8a2 2 0 0 1-2 2h-1.4" />
+          <rect x="3.5" y="8" width="11.6" height="11.5" rx="2" />
+        </symbol>
         {/* 目录树「重命名」（2026-11-20）：线性铅笔，与 ui-iconset-18 同族收口 */}
         <symbol id="i-edit" viewBox="0 0 24 24">
           <path d="M4.4 19.6l.8-3.9L16.2 5.5a1.7 1.7 0 0 1 2.4 0l.4.4a1.7 1.7 0 0 1 0 2.4L8.3 18.8l-3.9.8Z" />

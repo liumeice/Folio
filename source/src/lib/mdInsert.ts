@@ -240,6 +240,93 @@ export function wrapOp(src: string, from: number, to: number, style: WrapKind): 
   return { from, to, insert, selFrom: from + l.length, selTo: from + l.length + sel.length };
 }
 
+/* ── 格式切换（N-CTX-02，2026-12-07）──────────────
+ * 纯字符串判定：只认菜单自身产生的规范标记；判定失败返回 null，由编辑器不写入。
+ * 语义：第一次应用，第二次取消；一次 EditOp 仍是一个 CM6 事务。 */
+
+type InlineWrap = Exclude<WrapKind, "link">;
+
+interface WrapSpec {
+  ch: string; // 标记字符
+  unit: number; // 本样式占用的标记长度
+  layerOk: (run: number) => boolean; // 该长度 run 是否可视为本样式的一层
+}
+
+const WRAP_SPEC: Record<InlineWrap, WrapSpec> = {
+  bold: { ch: "*", unit: 2, layerOk: (n) => n >= 2 },
+  italic: { ch: "*", unit: 1, layerOk: (n) => n === 1 || n === 3 },
+  strike: { ch: "~", unit: 2, layerOk: (n) => n === 2 },
+  code: { ch: "`", unit: 1, layerOk: (n) => n === 1 },
+};
+
+const runBefore = (src: string, pos: number, ch: string): number => {
+  let n = 0;
+  for (let i = pos - 1; i >= 0 && src[i] === ch; i--) n++;
+  return n;
+};
+const runAfter = (src: string, pos: number, ch: string): number => {
+  let n = 0;
+  for (let i = pos; i < src.length && src[i] === ch; i++) n++;
+  return n;
+};
+/** run 起点前有奇数个反斜杠 → 该 run 是字面量，不是标记 */
+const isEscaped = (src: string, runStart: number): boolean => {
+  let n = 0;
+  for (let i = runStart - 1; i >= 0 && src[i] === "\\"; i--) n++;
+  return n % 2 === 1;
+};
+
+/** 行内格式切换：选区含标记 / 两侧紧邻标记 → 去掉一层；残缺标记 → null；否则应用。 */
+export function toggleWrapOp(src: string, from: number, to: number, style: InlineWrap): EditOp | null {
+  if (from >= to) return null; // P0：无选区由菜单置灰；不在此处造空标记
+  const spec = WRAP_SPEC[style];
+  const sel = src.slice(from, to);
+
+  // 1) 选区自身含标记：去掉一层，保留更长 run 的剩余层（*** → 去粗留斜 / 去斜留粗）
+  let a = runAfter(src, from, spec.ch);
+  let b = runBefore(src, to, spec.ch);
+  if (a > 0 && isEscaped(src, from)) a = 0;
+  if (b > 0 && isEscaped(src, to - b)) b = 0;
+  if (a > 0 || b > 0) {
+    if (a !== b || !spec.layerOk(a)) return null;
+    if (a + b > sel.length) return null;
+    const inner = sel.slice(a, sel.length - b);
+    if (style === "code" && inner.includes("`")) return null;
+    const keep = spec.ch.repeat(a - spec.unit);
+    return {
+      from,
+      to,
+      insert: keep + inner + keep,
+      selFrom: from + keep.length,
+      selTo: from + keep.length + inner.length,
+    };
+  }
+
+  // 2) 选区两侧紧邻标记：去掉一层；run 更长时保留外层
+  let left = runBefore(src, from, spec.ch);
+  let right = runAfter(src, to, spec.ch);
+  if (left > 0 && isEscaped(src, from - left)) left = 0;
+  if (right > 0 && isEscaped(src, to)) right = 0;
+  if (left > 0 || right > 0) {
+    if (left !== right) return null; // 标记残缺，不写
+    if (!spec.layerOk(left)) return wrapOp(src, from, to, style); // 如 **text** 点斜体 → 应用斜体
+    if (style === "code" && sel.includes("`")) return null;
+    const leftStart = from - left;
+    const keep = spec.ch.repeat(left - spec.unit);
+    const selFrom = leftStart + keep.length;
+    return {
+      from: leftStart,
+      to: to + right,
+      insert: keep + sel + keep,
+      selFrom,
+      selTo: selFrom + sel.length,
+    };
+  }
+
+  // 3) 无标记 → 应用
+  return wrapOp(src, from, to, style);
+}
+
 /* ── 列表 ─────────────────────────────────────── */
 
 const LIST_RE = /^(\s*)(- \[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)(.*)$/;
@@ -329,4 +416,57 @@ export function listOp(src: string, from: number, to: number, kind: ListKind): E
     selFrom: line.start + indent.length + m.length,
     selTo: line.start + indent.length + m.length,
   };
+}
+
+/** 列表切换（N-CTX-02）：**有选区**时，全为同类列表 → 去掉标记；否则转换。
+ *  单光标（无选区）保持 N-CTX-01 旧语义：同类追加、异类换标记、普通行转列表。
+ *  转换/取消后保持行选区，供第二次右键在同一范围取消。 */
+export function toggleListOp(src: string, from: number, to: number, kind: ListKind): EditOp {
+  if (from !== to) {
+    const { a, b } = lineRange(src, from, to);
+    const lines = src.slice(a.start, b.end).split("\n");
+    const nonEmpty = lines.filter((l) => l.trim() !== "");
+    const allSame = nonEmpty.length > 0 && nonEmpty.every((l) => parseList(l)?.kind === kind);
+    if (allSame) {
+      const insert = lines
+        .map((line) => {
+          const p = parseList(line);
+          return p ? p.rest : line;
+        })
+        .join("\n");
+      return { from: a.start, to: b.end, insert, selFrom: a.start, selTo: a.start + insert.length };
+    }
+    const op = listOp(src, from, to, kind);
+    return { ...op, selFrom: op.from, selTo: op.from + op.insert.length };
+  }
+
+  // 2026-12-07 需求方补充：切换只针对“选区含文本”；单光标不改旧追加语义
+  return listOp(src, from, to, kind);
+}
+
+const QUOTE_RE = /^(\s*)>[ \t]?/;
+
+/** 引用切换（N-CTX-02）：全部已引用 → 去掉一层 >；否则全部加 >；单光标同理。 */
+export function toggleQuoteOp(src: string, from: number, to: number): EditOp {
+  if (from !== to) {
+    const { a, b } = lineRange(src, from, to);
+    const lines = src.slice(a.start, b.end).split("\n");
+    const nonEmpty = lines.filter((l) => l.trim() !== "");
+    const allQuoted = nonEmpty.length > 0 && nonEmpty.every((l) => QUOTE_RE.test(l));
+    if (allQuoted) {
+      const insert = lines.map((l) => (l.trim() === "" ? l : l.replace(QUOTE_RE, "$1"))).join("\n");
+      return { from: a.start, to: b.end, insert, selFrom: a.start, selTo: a.start + insert.length };
+    }
+    const op = prefixLinesOp(src, from, to, "quote");
+    return { ...op, selFrom: op.from, selTo: op.from + op.insert.length };
+  }
+
+  const line = lineAt(src, from);
+  if (QUOTE_RE.test(line.text)) {
+    const insert = line.text.replace(QUOTE_RE, "$1");
+    const removed = line.text.length - insert.length;
+    const caret = Math.max(line.start, from - removed);
+    return { from: line.start, to: line.end, insert, selFrom: caret, selTo: caret };
+  }
+  return prefixLinesOp(src, from, to, "quote");
 }

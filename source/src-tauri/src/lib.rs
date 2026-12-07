@@ -2,17 +2,20 @@
 //! 约定：所有阻塞 IO 进 spawn_blocking；错误统一压成 String 交给前端 toast。
 
 pub mod commands;
+pub mod obsidian;
 pub mod watcher;
 
 use folio_core::{DocFull, DocMeta, Position, RecentDoc, RecentReport, ScanReport, SearchHit, SearchQuery, Settings};
 use folio_db::Db;
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
 #[cfg(desktop)]
 use tauri::{PhysicalPosition, PhysicalSize};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     db: Arc<Db>,
@@ -26,6 +29,8 @@ pub struct AppState {
     scanning: AtomicBool,
     /// 前端已注册 folio-open 监听；此前的外部唤起先入 pending
     frontend_ready: AtomicBool,
+    /// Obsidian 唯一名索引缓存（N-OBS-01）：库根 → 索引；扫描/删根/改名时失效
+    vault_index: Mutex<Option<(String, Arc<obsidian::VaultIndex>)>>,
 }
 
 /// 崩溃日志目录（setup 里由 app_log_dir 初始化；panic hook 可能早于 setup 触发，
@@ -269,6 +274,190 @@ async fn spawn_db<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(move || f(&db)).await.map_err(join_err)?.map_err(CommandError::from_core)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ObsidianTarget {
+    target: String,
+    /// "link" | "embed"（单文件模式边界不同）
+    mode: Option<String>,
+    /// 解析相对路径的基准文档
+    base_path: Option<String>,
+    /// 标准 Markdown 链接：文档目录优先、vault 回退
+    prefer_base: Option<bool>,
+}
+
+fn missing_link() -> obsidian::ResolvedLink {
+    obsidian::ResolvedLink {
+        status: "missing".into(),
+        kind: obsidian::LinkKind::Unsupported,
+        path: None,
+        ambiguous: false,
+    }
+}
+
+/// 批量解析 Wiki/嵌入目标。返回数组与入参同序；命中媒体时加入 asset scope。
+#[tauri::command]
+async fn resolve_obsidian_targets(
+    app: AppHandle,
+    vault_root: Option<String>,
+    items: Vec<ObsidianTarget>,
+    state: State<'_, AppState>,
+) -> Result<Vec<obsidian::ResolvedLink>, CommandError> {
+    let root_path = vault_root.as_deref().map(PathBuf::from);
+    let cache_key = root_path.as_ref().map(|r| r.to_string_lossy().to_lowercase());
+    let cached = cache_key.as_ref().and_then(|k| {
+        state.vault_index.lock().ok().and_then(|c| c.as_ref().filter(|(key, _)| key == k).map(|(_, v)| v.clone()))
+    });
+    let (out, built) = tauri::async_runtime::spawn_blocking(move || {
+        let root = root_path;
+        let index = match cached {
+            Some(ix) => Some(ix),
+            None => root.as_ref().map(|r| Arc::new(obsidian::VaultIndex::build(r))),
+        };
+        let out = items
+            .iter()
+            .map(|it| {
+                let Some(base) = it.base_path.as_deref().filter(|s| !s.is_empty()) else {
+                    return missing_link();
+                };
+                let base = PathBuf::from(base);
+                let eff = root.as_ref().filter(|r| obsidian::within(r, &base)).cloned();
+                let mode = if it.mode.as_deref() == Some("embed") {
+                    obsidian::LinkMode::Embed
+                } else {
+                    obsidian::LinkMode::Link
+                };
+                obsidian::resolve(
+                    &base,
+                    eff.as_deref(),
+                    &it.target,
+                    mode,
+                    index.as_deref(),
+                    it.prefer_base.unwrap_or(false),
+                )
+            })
+            .collect::<Vec<_>>();
+        (out, index)
+    })
+    .await
+    .map_err(join_err)?;
+    if let (Some(key), Some(idx)) = (cache_key, built) {
+        if let Ok(mut c) = state.vault_index.lock() {
+            if c.as_ref().is_none_or(|(k, _)| k != &key) {
+                *c = Some((key, idx));
+            }
+        }
+    }
+    for r in &out {
+        if r.status != "ok" {
+            continue;
+        }
+        if let Some(p) = &r.path {
+            if matches!(r.kind, obsidian::LinkKind::Image | obsidian::LinkKind::Audio | obsidian::LinkKind::Video) {
+                let _ = app.asset_protocol_scope().allow_file(Path::new(p));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 读取笔记嵌入正文（只允许 md/markdown/txt；库模式在库根内，单文件模式在文档目录内）。
+#[tauri::command]
+async fn read_embed_doc(base_path: String, vault_root: Option<String>, path: String) -> Result<String, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if path.starts_with("\\\\") || path.contains("://") {
+            return Err(CommandError::new("outside", "UNC/scheme path rejected"));
+        }
+        let p = PathBuf::from(&path);
+        if !p.is_absolute() {
+            return Err(CommandError::new("outside", "embed path must be absolute"));
+        }
+        let ext = obsidian::ext_of(&p);
+        if !matches!(ext.as_str(), "md" | "markdown" | "txt") {
+            return Err(CommandError::new("unsupported", "embed type not allowed"));
+        }
+        if !p.is_file() {
+            return Err(CommandError::new("not_found", path));
+        }
+        let base = Path::new(&base_path);
+        match vault_root.as_deref().map(PathBuf::from) {
+            Some(root) if obsidian::within(&root, base) => {
+                if !obsidian::within(&root, &p) {
+                    return Err(CommandError::new("outside", "embed outside vault"));
+                }
+            }
+            _ => {
+                let dir = base.parent().unwrap_or(Path::new("."));
+                if !obsidian::within(dir, &p) {
+                    return Err(CommandError::new("outside", "embed outside document directory"));
+                }
+            }
+        }
+        let meta = std::fs::metadata(&p).map_err(io_err)?;
+        if meta.len() > 1024 * 1024 {
+            return Err(CommandError::new("unsupported", "embed too large"));
+        }
+        let (src, _enc) = folio_fs::read_md_dec(&p)?;
+        Ok(src)
+    })
+    .await
+    .map_err(join_err)?
+}
+
+/// 校验后交系统默认程序打开（图片/音频/视频/PDF）。不信任 DOM 路径：
+/// 库模式必须在库根内；单文件模式只放行白名单扩展名。
+#[tauri::command]
+async fn open_local_file(
+    app: AppHandle,
+    base_path: String,
+    vault_root: Option<String>,
+    path: String,
+) -> Result<(), CommandError> {
+    if path.starts_with("\\\\") || path.contains("://") {
+        return Err(CommandError::new("outside", "UNC/scheme path rejected"));
+    }
+    let p = PathBuf::from(&path);
+    if !p.is_absolute() || !p.is_file() {
+        return Err(CommandError::new("not_found", path));
+    }
+    let ext = obsidian::ext_of(&p);
+    if !matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "svg"
+            | "bmp"
+            | "avif"
+            | "mp3"
+            | "wav"
+            | "ogg"
+            | "flac"
+            | "m4a"
+            | "webm"
+            | "3gp"
+            | "mp4"
+            | "mov"
+            | "mkv"
+            | "ogv"
+            | "pdf"
+    ) {
+        return Err(CommandError::new("unsupported", "file type not allowed"));
+    }
+    if let Some(root) = vault_root.as_deref().map(PathBuf::from) {
+        let base = Path::new(&base_path);
+        if obsidian::within(&root, base) && !obsidian::within(&root, &p) {
+            return Err(CommandError::new("outside", "file outside vault"));
+        }
+    }
+    app.opener()
+        .open_path(p.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| CommandError::new("io", e.to_string()))?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn list_docs(state: State<'_, AppState>) -> Result<Vec<DocMeta>, CommandError> {
     spawn_db(&state, |db| db.list_docs()).await
@@ -368,6 +557,9 @@ async fn rename_doc(path: String, new_name: String, state: State<'_, AppState>) 
 #[tauri::command]
 async fn rename_dir(path: String, new_name: String, state: State<'_, AppState>) -> Result<String, CommandError> {
     reject_dotdot(&path)?; // SEC-02
+    if let Ok(mut c) = state.vault_index.lock() {
+        *c = None; // 目录改名 → Wiki 唯一名索引失效
+    }
     spawn_db(&state, move |db| commands::rename_dir(db, &path, &new_name)).await
 }
 
@@ -456,6 +648,9 @@ async fn list_roots(state: State<'_, AppState>) -> Result<Vec<String>, CommandEr
 /// 移除库根：只被该根覆盖的库成员一并出库（不动磁盘与进度），返回出库条数
 #[tauri::command]
 async fn remove_root(path: String, state: State<'_, AppState>) -> Result<usize, CommandError> {
+    if let Ok(mut c) = state.vault_index.lock() {
+        *c = None;
+    }
     spawn_db(&state, move |db| db.remove_root(&path)).await
 }
 
@@ -820,6 +1015,9 @@ async fn scan_folder(root: String, state: State<'_, AppState>) -> Result<ScanRep
     reject_dotdot(&root)?; // SEC-02
     if state.scanning.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return Err(CommandError::new("scan_busy", "another folder scan is in progress"));
+    }
+    if let Ok(mut c) = state.vault_index.lock() {
+        *c = None; // 重新扫描 → Wiki 唯一名索引失效
     }
     let _guard = ScanGuard(&state.scanning);
     spawn_db(&state, move |db| commands::scan(db, &root)).await
@@ -1186,6 +1384,7 @@ pub fn run() {
                 watcher: Mutex::new(None),
                 scanning: AtomicBool::new(false),
                 frontend_ready: AtomicBool::new(false),
+                vault_index: Mutex::new(None),
             });
 
             use tauri_plugin_deep_link::DeepLinkExt;
@@ -1313,6 +1512,9 @@ pub fn run() {
             read_file,
             resolve_image,
             resolve_images,
+            resolve_obsidian_targets,
+            read_embed_doc,
+            open_local_file,
             export_pdf,
             export_images
         ])

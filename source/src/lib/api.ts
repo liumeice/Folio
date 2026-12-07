@@ -15,6 +15,8 @@ import type {
   FormatOptions,
   FormatResult,
   OpenRequest,
+  OwResolved,
+  OwTargetRef,
   Position,
   RecentDoc,
   RecentReport,
@@ -144,6 +146,19 @@ async function apiResolveImages(
 ): Promise<(readonly [string, number, number] | null)[]> {
   if (!isTauri || !urls.length) return urls.map(() => null);
   return invoke<(readonly [string, number, number] | null)[]>("resolve_images", { docPath, urls });
+}
+/** Obsidian 目标批量解析（N-OBS-01）：返回数组与入参同序。浏览器 mock 只解析内存文档。 */
+async function apiResolveObsidianTargets(vaultRoot: string | null, items: OwTargetRef[]): Promise<OwResolved[]> {
+  if (!isTauri || !items.length) return mock.resolveObsidianTargets(items);
+  return invoke<OwResolved[]>("resolve_obsidian_targets", { vaultRoot, items });
+}
+async function apiReadEmbedDoc(basePath: string, vaultRoot: string | null, path: string): Promise<string> {
+  if (!isTauri) return mock.readEmbedDoc(path);
+  return invoke<string>("read_embed_doc", { basePath, vaultRoot, path });
+}
+async function apiOpenLocalFile(basePath: string, vaultRoot: string | null, path: string): Promise<void> {
+  if (!isTauri) throw new Error("browser-local-open-unsupported");
+  await invoke("open_local_file", { basePath, vaultRoot, path });
 }
 /** 批量磁盘路径 → asset URL：convertFileSrc 为本地纯计算（带缓存），不产生 IPC */
 async function toAssetSrcs(localPaths: (string | null)[]): Promise<(string | null)[]> {
@@ -314,6 +329,7 @@ function sanitizeSettings(raw: unknown): Settings | null {
     tableDensity: en(o.tableDensity, ["compact", "standard", "loose"] as const, D.tableDensity),
     restoreOnLaunch: typeof o.restoreOnLaunch === "boolean" ? o.restoreOnLaunch : D.restoreOnLaunch,
     softBreakBr: typeof o.softBreakBr === "boolean" ? o.softBreakBr : D.softBreakBr,
+    obsidianSyntax: typeof o.obsidianSyntax === "boolean" ? o.obsidianSyntax : D.obsidianSyntax,
     showEditPencil: typeof o.showEditPencil === "boolean" ? o.showEditPencil : D.showEditPencil,
     showLineNumbers: typeof o.showLineNumbers === "boolean" ? o.showLineNumbers : D.showLineNumbers,
     language: en(o.language, ["auto", "zh-CN", "en-US"] as const, D.language),
@@ -812,6 +828,45 @@ const mock = {
     this.recordRecent(d.id);
     return toFull(d);
   },
+  /** 浏览器 mock：只按内存文档 basename/stem 解析；资源一律 missing（保持断链态可预览）。 */
+  resolveObsidianTargets(items: OwTargetRef[]): OwResolved[] {
+    const docs = this.docs();
+    return items.map((it) => {
+      const raw = (it.target || "").split("#")[0].trim();
+      const name = raw.split(/[\\/]/).pop() || raw;
+      const isDoc = !/\.[A-Za-z0-9]+$/.test(name) || /\.(md|markdown|txt)$/i.test(name);
+      if (isDoc) {
+        const stem = name.replace(/\.(md|markdown|txt)$/i, "").toLowerCase();
+        const hit = docs.find(
+          (d) =>
+            d.fileName.toLowerCase() === name.toLowerCase() ||
+            d.fileName.replace(/\.(md|markdown|txt)$/i, "").toLowerCase() === stem,
+        );
+        if (hit) return { status: "ok", kind: "doc", path: hit.path, ambiguous: false } satisfies OwResolved;
+        return { status: "missing", kind: "doc", path: null, ambiguous: false } satisfies OwResolved;
+      }
+      const ext = (name.split(".").pop() || "").toLowerCase();
+      const kind: OwResolved["kind"] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(ext)
+        ? "image"
+        : ["mp3", "wav", "ogg", "flac", "m4a", "3gp"].includes(ext)
+          ? "audio"
+          : ["mp4", "webm", "mov", "mkv", "ogv"].includes(ext)
+            ? "video"
+            : ext === "pdf"
+              ? "pdf"
+              : ext === "canvas"
+                ? "canvas"
+                : ext === "base"
+                  ? "base"
+                  : "unsupported";
+      return { status: "missing", kind, path: null, ambiguous: false } satisfies OwResolved;
+    });
+  },
+  readEmbedDoc(path: string): string {
+    const d = this.docs().find((x) => x.path === path);
+    if (!d) throw new Error("not found: " + path);
+    return d.src;
+  },
   async save(p: string, content: string): Promise<DocFull> {
     const docs = this.docs();
     const d = docs.find((x) => x.path === p);
@@ -1231,6 +1286,9 @@ export const api = {
   importBrowserFile,
   resolveImage: apiResolveImage,
   resolveImages: apiResolveImages,
+  resolveObsidianTargets: apiResolveObsidianTargets,
+  readEmbedDoc: apiReadEmbedDoc,
+  openLocalFile: apiOpenLocalFile,
   toAssetSrc,
   toAssetSrcs,
   listDocs: apiListDocs,

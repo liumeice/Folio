@@ -588,11 +588,10 @@ svg{display:block}
 .prose ul > li::marker{color:var(--s-bullet)}
 /* 有序列表序号：Chromium 的 ::marker 不应用 OpenType 数字特性（font-variant-numeric /
    font-feature-settings 在标记上都不生效），Georgia 的旧式数字仍会 3/4/5/7/9 下伸、
-   6/8 上伸。标记字体改用默认齐线的 Times New Roman；无衬线模式跟随 UI 字体（雅黑本身齐线）。 */
+   6/8 上伸。2026-12-07 需求方定夺：两种正文模式统一跟 UI 字体——数字齐线、现代，
+   与界面/中文正文协调（不再使用 Times New Roman；此前无衬线模式已走此口径）。 */
 .prose ol > li::marker,
-.prose li[style*="--mnr"]::marker{font-family:"Times New Roman",Georgia,serif}
-.prose.sans ol > li::marker,
-.prose.sans li[style*="--mnr"]::marker{font-family:var(--font-ui)}
+.prose li[style*="--mnr"]::marker{font-family:var(--font-ui)}
 /* 任务清单布局主路走 .task/.done 类（md.ts 渲染时必打）：
    旧 WebView2 内核（无 :has()，系统自带回退版可能 <105）会把含 :has 的整条规则丢弃，
    症状=勾选框块级掉行、文字换到下一行（需求方 2026-11-30 截图）。逗号混写也不行——
@@ -662,6 +661,28 @@ svg{display:block}
 /* 套链徽章 [![img](shield)](link)：<a> 同样 inline 流式，徽章本体紧贴 */
 .prose p.imgrow > a{display:inline-block;vertical-align:middle;max-width:100%;margin:1px 2px}
 .prose p.imgrow > a img{margin:0}
+/* ── Obsidian 链接/嵌入（N-OBS-01，2026-12-07）──
+ * 颜色全部走主题 token；Wiki 图片/媒体默认 inline，尺寸由行内 style 控制。 */
+.prose .ow-link{color:var(--accent);text-decoration:none;cursor:pointer}
+.prose .ow-link:hover{text-decoration:underline}
+.prose .ow-link.ow-broken{color:var(--text-3);text-decoration:underline dashed;text-underline-offset:3px}
+.prose .ow-link.ow-ambiguous{text-decoration:underline dotted;text-underline-offset:3px}
+.prose .ow-embed{border-left:2px solid var(--line-hi);padding:2px 0 2px 14px;margin:10px 0}
+.prose .ow-embed-inline{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border:1px solid var(--line);border-radius:6px;color:var(--accent);font-family:var(--font-ui);font-size:.92em;max-width:100%;text-decoration:none;vertical-align:.15em}
+.prose .ow-embed-inline:hover{text-decoration:none;border-color:var(--accent)}
+.prose .ow-embed-inline .ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prose .ow-embed-head{display:flex;align-items:center;gap:8px;font-family:var(--font-ui);font-size:11.5px;color:var(--text-3);margin-bottom:2px}
+.prose .ow-embed-head .eh-name{color:var(--text-2);font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prose .ow-embed-head .eh-status{margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex:none}
+.prose .ow-embed-head .eh-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);display:inline-block;opacity:.55}
+.prose .ow-embed-loading{color:var(--text-3);font-size:12px;font-family:var(--font-ui)}
+.prose .ow-embed-body{min-width:0}
+.prose .ow-embed-error,.prose .ow-broken-card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg-raise);color:var(--warn);font-family:var(--font-ui);font-size:12.5px;display:flex;gap:8px;align-items:flex-start;line-height:1.6}
+.prose .ow-pdf-link{font-family:var(--font-mono);font-size:.92em}
+.prose img.ow-img{display:inline-block;vertical-align:middle;margin:2px 4px}
+.prose .ow-media{max-width:min(720px,100%);display:inline-block;vertical-align:middle}
+.prose .ow-media-missing{color:var(--warn);font-family:var(--font-ui);font-size:12.5px}
+.prose .ow-embed-body .ow-embed{margin:8px 0}
 .prose .tw-tbl{overflow:auto;margin:0 0 20px;border:1px solid var(--line);border-radius:var(--r-3)}
 /* 表格字号相对正文（2026-11-18）：正文 Ctrl+滚轮 / 设置改字号时表格一起缩放。
  * .84em ≈ 13px @ 15.5px 正文；表头 .885em ≈ 11.5px（相对表格字号）。 */
@@ -1372,6 +1393,23 @@ html[lang="en-US"] .st-hint{line-height:1.5}
 .ctxmenu{position:fixed;z-index:160;min-width:216px;background:var(--bg-raise);border:1px solid var(--line-hi);
   border-radius:var(--r-3);box-shadow:var(--shadow-pop);padding:5px}
 .ctxmenu .mi{height:27px}
+/* ---- 页签右键菜单（prototype/tab-ctxmenu.html，2026-12-07） ---- */
+.ctxmenu.tabmenu{width:224px;min-width:0;max-width:calc(100vw - 24px);padding:0;overflow:hidden;z-index:300}
+.ctxmenu.tabmenu .ctx-head{position:relative;padding:10px 38px 9px 12px}
+.ctxmenu.tabmenu .ctx-name{font-size:12.5px;font-weight:600;line-height:1.35;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctxmenu.tabmenu .ctx-path{margin-top:2px;font-size:9.5px;line-height:1.4;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-ui)}
+.ctxmenu.tabmenu .ctx-close{position:absolute;top:8px;right:8px;width:24px;height:24px;border:0;border-radius:6px;display:grid;place-items:center;color:var(--text-3);cursor:pointer;background:none}
+.ctxmenu.tabmenu .ctx-close:hover{background:var(--bg-hover);color:var(--text)}
+.ctxmenu.tabmenu .ctx-close .ico{width:13px;height:13px}
+.ctxmenu.tabmenu .ctx-sep{height:1px;background:var(--line);margin:0 10px}
+.ctxmenu.tabmenu .ctx-list{padding:4px}
+.ctxmenu.tabmenu .mi{height:34px;gap:9px;padding:0 10px;font-size:12px;font-weight:450;text-align:left;width:100%}
+.ctxmenu.tabmenu .mi-ic{width:14px;height:14px;flex:none;display:grid;place-items:center;color:var(--text-3);transition:color .12s}
+.ctxmenu.tabmenu .mi-ic .ico{width:13px;height:13px}
+.ctxmenu.tabmenu .mi:hover .mi-ic{color:var(--accent)}
+.ctxmenu.tabmenu .mi:disabled{opacity:.36;cursor:default;background:none!important;color:var(--text-3)}
+.ctxmenu.tabmenu .mi:disabled .mi-ic{color:var(--text-3)}
+.ctxmenu.tabmenu:focus,.ctxmenu.tabmenu:focus-visible{outline:none}
 /* 编辑窗右键菜单（方案 N-CTX-01）：三行图标等分铺满，表格格盘 8×6 */
 .ctxmenu.editor{width:250px;max-height:calc(100vh - 16px);overflow:auto}
 .ctx-tools{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:1px 2px}
@@ -1591,4 +1629,11 @@ html[lang="en-US"] .st-hint{line-height:1.5}
   h1,h2,h3,h4,h5,h6{break-after:avoid-page}
   .codeblock,blockquote,.callout,.tw-tbl,.f-block,[data-mermaid],tr,img,.fb-box,.rawblk{break-inside:avoid}
   p,li{orphans:2;widows:2}
+}
+
+/* N-OBS-01 打印规则：嵌入允许跨页；媒体控件隐藏，PDF 只保留文件名链接/文本。 */
+@media print{
+  .prose .ow-embed{break-inside:auto}
+  .prose .ow-media,.prose .ow-media-missing{display:none!important}
+  .prose .ow-embed-inline{border:none;padding:0}
 }

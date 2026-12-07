@@ -16,6 +16,7 @@
   "tableDensity": "standard",
   "restoreOnLaunch": true,
   "softBreakBr": true,
+  "obsidianSyntax": true,
   "language": "auto",
   "showEditPencil": true,
   "showLineNumbers": true

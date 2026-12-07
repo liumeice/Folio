@@ -14,6 +14,16 @@
 import { applyEmojis } from "./emoji.ts";
 import { isAllowedTag, sanitizeHtml, sanitizeInlineTag } from "./htmlsan.ts";
 import { zhCN } from "./i18n/catalog/zh-CN.ts";
+import {
+  classifyOwTarget,
+  type OwPiece,
+  owBaseName,
+  owDisplayName,
+  owKindOf,
+  owSizeStyle,
+  parseWiki,
+  splitMdImageAlt,
+} from "./obsidian.ts";
 
 /* ── 渲染 chrome 文案（多语言设计 §4.6.1，P4b）───────────────────────────────
  * md.ts 保持纯函数契约：不读 locale()、不调 t()——运行时由调用方（Reader）传入 RenderOptions。
@@ -42,6 +52,27 @@ export interface RenderOptions {
   zenumlRenderError: string; // 绘制异常 reason
   zenumlAlt: string; // <img alt>（可访问性文案，必须翻译）
   uiLang: string; // 注入 chrome 元素的 lang 属性值（BCP 47）
+  /** Obsidian 语法开关（N-OBS-01，默认开）；关闭时 [[...]] / ![[...]] / ![Alt|600] 全按字面。 */
+  obsidianSyntax: boolean;
+  /** 嵌入渲染模式：live=Reader（笔记/画布输出块级加载占位）；static=分栏预览/纯函数（只出卡片）。 */
+  embed: "live" | "static";
+  /** Obsidian 外语文案（渲染期占位与失败态；hydrate 后错误文案走 Reader 的 t()）。 */
+  ow: {
+    embedLoading: string;
+    embedMissing: string;
+    embedDepth: string;
+    embedCycle: string;
+    embedNoHeading: string;
+    embedUnsupported: string;
+    embedInline: string;
+    blockUnsupported: string;
+    mediaMissing: string;
+    linkMissing: string;
+    linkAmbiguous: string;
+    linkOutside: string;
+    unsupported: string;
+    pdfTitle: string;
+  };
 }
 
 const interp = (tpl: string, p: Record<string, string | number>): string =>
@@ -72,6 +103,24 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   zenumlRenderError: zhMsg("markdown.zenuml.renderError"),
   zenumlAlt: zhMsg("markdown.zenuml.alt"),
   uiLang: "zh-CN",
+  obsidianSyntax: true,
+  embed: "static",
+  ow: {
+    embedLoading: zhMsg("markdown.ow.embedLoading"),
+    embedMissing: zhMsg("markdown.ow.embedMissing"),
+    embedDepth: zhMsg("markdown.ow.embedDepth"),
+    embedCycle: zhMsg("markdown.ow.embedCycle"),
+    embedNoHeading: zhMsg("markdown.ow.embedNoHeading"),
+    embedUnsupported: zhMsg("markdown.ow.embedUnsupported"),
+    embedInline: zhMsg("markdown.ow.embedInline"),
+    blockUnsupported: zhMsg("markdown.ow.blockUnsupported"),
+    mediaMissing: zhMsg("markdown.ow.mediaMissing"),
+    linkMissing: zhMsg("markdown.ow.linkMissing"),
+    linkAmbiguous: zhMsg("markdown.ow.linkAmbiguous"),
+    linkOutside: zhMsg("markdown.ow.linkOutside"),
+    unsupported: zhMsg("markdown.ow.unsupported"),
+    pdfTitle: zhMsg("markdown.ow.pdfLinkTitle"),
+  },
 };
 
 /** 本次渲染使用的文案（mdToHtml 入口设置、出口恢复；渲染全程同步，不存在并发交错）。 */
@@ -83,6 +132,7 @@ function resolveOpts(opts?: Partial<RenderOptions>): RenderOptions {
     ...DEFAULT_RENDER_OPTIONS,
     ...opts,
     callout: { ...DEFAULT_RENDER_OPTIONS.callout, ...(opts.callout ?? {}) },
+    ow: { ...DEFAULT_RENDER_OPTIONS.ow, ...(opts.ow ?? {}) },
   };
 }
 /** lang 属性（uiLang 是 BCP 47 短串，仍走 escapeHtml 兜属性注入）。 */
@@ -120,6 +170,125 @@ const TABLE_STOP = /^ {0,3}(?:#{1,6}\s|>|```|~~~|([-*_])(?:\s*\1){2,}\s*$|(?:[-*
 const IMG_LINE_RE = new RegExp(
   "^(?:(?:!\\[[^\\]]*\\]\\([^)]*\\)" + "|\\[!\\[[^\\]]*\\]\\([^)]*\\)\\]\\([^)]*\\))" + "[ \\t]*)+$",
 );
+
+/* ── Obsidian 渲染（N-OBS-01，2026-12-07）──────────────────────────────
+ * 只把语法输出成带 data-ow-* 的 HTML；路径解析/水合在 Reader + Rust。
+ * 渲染顺序在普通链接/图片之前（tokenize 内），所以 [[...]] 不会被 [ 分支吞掉。 */
+const OW_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+function owAnchorAttrs(p: OwPiece): string {
+  let a = "";
+  if (p.anchor && p.anchorKind !== "none") {
+    a += ` data-ow-anchor-kind="${p.anchorKind}" data-ow-anchor="${escapeHtml(p.anchor)}"`;
+  }
+  if (p.anchorKind === "pdf") {
+    const page = /page=(\d+)/.exec(p.anchor)?.[1] ?? "";
+    if (page) a += ` data-ow-page="${page}"`;
+  }
+  return a;
+}
+
+function owLinkHtml(p: OwPiece): string {
+  const label = escapeText(owDisplayName(p));
+  if (p.anchorKind === "unsupported")
+    return `<span class="ow-link ow-broken" data-ow-uns="search" title="${escapeHtml(RO.ow.unsupported)}">${label}</span>`;
+  const kind = p.target ? classifyOwTarget(p.target) : "doc";
+  if (kind === "unsupported")
+    return `<span class="ow-link ow-broken" data-ow-uns="type" title="${escapeHtml(RO.ow.unsupported)}">${escapeText(p.raw)}</span>`;
+  if (p.anchorKind === "block")
+    return `<a class="ow-link" data-ow-link="1" data-ow-block="1" data-ow-target="${escapeHtml(p.target)}" data-ow-anchor-kind="block" data-ow-anchor="${escapeHtml(p.anchor)}" href="#" title="${escapeHtml(RO.ow.blockUnsupported)}">${label}</a>`;
+  const isPdf = kind === "pdf";
+  const cls = "ow-link" + (isPdf ? " ow-pdf-link" : "");
+  const title = isPdf ? ` title="${escapeHtml(RO.ow.pdfTitle)}"` : "";
+  return `<a class="${cls}" data-ow-link="1" data-ow-target="${escapeHtml(p.target)}"${owAnchorAttrs(p)} href="#"${title}>${label}</a>`;
+}
+
+function owInlineEmbedHtml(p: OwPiece): { html: string; link: boolean } {
+  const kind = owKindOf(p);
+  if (kind === "image") {
+    const size = owSizeStyle(p.width, p.height);
+    return {
+      html:
+        `<img class="ow-img ow-sized" data-ow-embed="image" data-ow-target="${escapeHtml(p.target)}"` +
+        ` data-ow-w="${p.width ?? ""}" data-ow-h="${p.height ?? ""}" src="${OW_GIF}"` +
+        ` alt="${escapeText(owBaseName(p.target))}"${size ? ` style="${size}"` : ""} loading="lazy">`,
+      link: false,
+    };
+  }
+  if (kind === "audio" || kind === "video") {
+    return {
+      html:
+        `<${kind} class="ow-media ow-media-inline" controls preload="none"` +
+        ` data-ow-embed="${kind}" data-ow-target="${escapeHtml(p.target)}"></${kind}>`,
+      link: false,
+    };
+  }
+  if (kind === "pdf") {
+    return {
+      html:
+        `<a class="ow-link ow-pdf-link" data-ow-link="1" data-ow-target="${escapeHtml(p.target)}"` +
+        `${owAnchorAttrs(p)} href="#">${escapeText(owBaseName(p.target))}</a>`,
+      link: true,
+    };
+  }
+  if (kind === "unsupported")
+    return {
+      html: `<span class="ow-link ow-broken" data-ow-uns="type" title="${escapeHtml(RO.ow.unsupported)}">${escapeText(p.raw)}</span>`,
+      link: false,
+    };
+  if (p.anchorKind === "unsupported")
+    return {
+      html: `<span class="ow-link ow-broken" data-ow-uns="search" title="${escapeHtml(RO.ow.unsupported)}">${escapeText(owDisplayName(p))}</span>`,
+      link: false,
+    };
+  return {
+    html:
+      `<a class="ow-link ow-embed-inline" data-ow-link="1" data-ow-card="1"` +
+      ` data-ow-target="${escapeHtml(p.target)}"${owAnchorAttrs(p)} href="#"` +
+      ` title="${escapeHtml(RO.ow.embedInline)}"><svg class="ico ico-12"><use href="#i-file-text"/></svg>` +
+      `<span class="ellip">${escapeText(owDisplayName(p))}</span></a>`,
+    link: true,
+  };
+}
+
+function owBlockHtml(p: OwPiece, attrs: string): string {
+  const kind = owKindOf(p);
+  const ek = kind === "doc" ? "note" : kind;
+  const loading = escapeHtml(RO.ow.embedLoading);
+  return (
+    `<div class="ow-embed ow-note-embed" data-ow-embed="${ek}" data-ow-state="loading"` +
+    ` data-ow-target="${escapeHtml(p.target)}"${owAnchorAttrs(p)} data-ow-depth="0"${attrs}>` +
+    `<div class="ow-embed-head"><span class="eh-name">${escapeText(owDisplayName(p))}</span>` +
+    `<span class="eh-status"><i class="eh-dot"></i>${loading}</span></div>` +
+    `<div class="ow-embed-loading">${loading}</div></div>`
+  );
+}
+
+/** 整行是否为 Wiki 图片嵌入（可多个，空白分隔）：用于 imgrow 横排。 */
+function isOwImageLine(line: string): boolean {
+  if (!RO.obsidianSyntax) return false;
+  const parts = line.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return false;
+  return parts.every((part) => {
+    const w = parseWiki(part, 0);
+    return !!w && w.end === part.length && w.piece.kind === "embed" && owKindOf(w.piece) === "image";
+  });
+}
+
+function isImgLine(line: string): boolean {
+  return IMG_LINE_RE.test(line) || isOwImageLine(line);
+}
+
+/** 整行只有一条笔记/画布/数据库嵌入 → 可升级为块级占位。 */
+function wholeLineBlockEmbed(line: string): OwPiece | null {
+  if (!RO.obsidianSyntax || RO.embed !== "live") return null;
+  const t = line.trim();
+  if (!t.startsWith("![[") || !t.endsWith("]]")) return null;
+  const w = parseWiki(t, 0);
+  if (!w || w.end !== t.length || w.piece.kind !== "embed") return null;
+  const kind = owKindOf(w.piece);
+  return kind === "doc" || kind === "canvas" || kind === "base" ? w.piece : null;
+}
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -339,7 +508,7 @@ function trimUrlTail(u: string): string {
 
 type Tok =
   | { k: "t"; s: string } // 原始文本（含 ESCAPED 占位与 \n）
-  | { k: "x"; s: string } // 原子：code/行内 HTML/自动链接/公式/脚注/图片
+  | { k: "x"; s: string; link?: true } // 原子：code/行内 HTML/自动链接/公式/脚注/图片（link=Wiki 链接，防外层链接嵌套）
   | { k: "a"; pre: string; kids: Tok[]; post: string } // 链接：强调可跨过它，label 内部自成一层
   | { k: "d"; ch: string; len: number; ol: number; o: boolean; c: boolean; dead?: boolean } // 定界符 run
   | { k: "e"; tag: "em" | "strong" | "del"; kids: Tok[] };
@@ -594,9 +763,9 @@ function tokenize(src: string, defs: Defs): Tok[] {
       buf = "";
     }
   };
-  const atom = (html: string) => {
+  const atom = (html: string, link = false) => {
     flush();
-    toks.push({ k: "x", s: html });
+    toks.push(link ? { k: "x", s: html, link: true } : { k: "x", s: html });
   };
   while (i < n) {
     const c = src[i];
@@ -766,6 +935,22 @@ function tokenize(src: string, defs: Defs): Tok[] {
         }
       }
     }
+    // Obsidian Wiki 链接/嵌入：在普通 [ ] 分支之前截获；失败（缺 ]]、跨行、后接 ( [）回退标准 Markdown。
+    if (
+      RO.obsidianSyntax &&
+      ((c === "[" && src[i + 1] === "[") || (c === "!" && src[i + 1] === "[" && src[i + 2] === "["))
+    ) {
+      const w = parseWiki(src, i);
+      if (w) {
+        if (w.piece.kind === "link") atom(owLinkHtml(w.piece), true);
+        else {
+          const r = owInlineEmbedHtml(w.piece);
+          atom(r.html, r.link);
+        }
+        i = w.end;
+        continue;
+      }
+    }
     const isImg = c === "!" && src[i + 1] === "[";
     if (c === "[" || isImg) {
       const open = isImg ? i + 1 : i;
@@ -777,7 +962,7 @@ function tokenize(src: string, defs: Defs): Tok[] {
         let labelToks: Tok[] | null = null;
         if (!isImg) {
           labelToks = tokenize(label, defs);
-          if (labelToks.some((t) => t.k === "a")) {
+          if (labelToks.some((t) => t.k === "a" || (t.k === "x" && t.link))) {
             buf += c;
             i++;
             continue;
@@ -822,8 +1007,15 @@ function tokenize(src: string, defs: Defs): Tok[] {
           if (isImg) {
             // alt 是文本语义（GFM 6.2/6.7-a）：实体透传；URL 属性维持字面化 escapeHtml。
             // 远程图片自动加载（需求方 2026-11-16 定夺）：src 直出 + loading=lazy。
+            // Obsidian 图片尺寸（N-OBS-01）：仅识别末段纯数字；尺寸走行内样式。
+            const split = RO.obsidianSyntax
+              ? splitMdImageAlt(label)
+              : { alt: label, width: undefined, height: undefined };
+            const size = split.width ? owSizeStyle(split.width, split.height) : "";
             atom(
-              `<img alt="${escapeText(flattenAlt(label))}" src="${escapeHtml(url)}"${title ? ` title="${escapeText(title)}"` : ""} loading="lazy">`,
+              `<img${split.width ? ' class="ow-sized"' : ""} alt="${escapeText(flattenAlt(split.alt))}"` +
+                ` src="${escapeHtml(url)}"${title ? ` title="${escapeText(title)}"` : ""}` +
+                `${size ? ` style="${size}"` : ""} loading="lazy">`,
             );
           } else {
             flush();
@@ -973,6 +1165,7 @@ function parseCallout(
   nested: boolean,
   lineAttrs: string,
   bodyBaseLine: number,
+  lineAnchors = true,
 ): string | null {
   if (!buf.length) return null;
   const m = buf[0].trim().match(CALLOUT_RE);
@@ -984,7 +1177,7 @@ function parseCallout(
   const customTitle = (m[3] ?? "").trim();
   const title = customTitle || RO.callout[key as keyof RenderOptions["callout"]];
   // 正文行与原始行逐行 1:1（仅剥 "> " 前缀），故传 bodyBaseLine 让子块记绝对行号（方案 §4.1(a) 嵌套记账）
-  const body = buf.length > 1 ? renderBlocks(buf.slice(1).join("\n"), defs, nested, bodyBaseLine) : "";
+  const body = buf.length > 1 ? renderBlocks(buf.slice(1).join("\n"), defs, nested, bodyBaseLine, lineAnchors) : "";
   // lang 只随应用 chrome（默认标题）走 head；用户自定义标题属文档内容，不标 lang（设计 §4.6.2）
   const headLang = customTitle ? "" : langAttr();
   return (
@@ -1144,8 +1337,26 @@ export function afterListMarkerIdx(line: string): number {
   return j;
 }
 
+/** 列表行拆分 + cmark 列模型（↔ Rust list_item_cols；块层与行种类状态机共用一份口径）。
+ *  markerCol=标记起始列；contentCol=标记右边界 + 1~4 空格，≥5 空格或空项取 +1。 */
+export function listItemParts(
+  line: string,
+): { marker: string; text: string; markerCol: number; contentCol: number } | null {
+  const m = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:[ \t]+([\s\S]*))?$/.exec(line);
+  if (!m) return null;
+  const markerCol = indentWidth(m[1]);
+  const mEnd = markerCol + m[2].length;
+  const after = line.slice(m[1].length + m[2].length);
+  const sp = /^[ \t]*/.exec(after)![0];
+  const hasContent = after.length > sp.length;
+  const contentCol = !hasContent || indentCol(sp) >= 5 ? mEnd + 1 : mEnd + indentCol(sp);
+  return { marker: m[2], text: m[3] ?? "", markerCol, contentCol };
+}
+
 /** 列表行起始（↔ Rust list_start）：打断紧邻段落时——空项不得打断；
- *  有序项数字必须是 1（CC 5.2，第三档 audit 5.2-a）。 */
+ *  有序项数字必须是 1（CC 5.2，第三档 audit 5.2-a）。
+ *  例外：段落属于列表项且本行反缩进到项内容列之前（GFM 实测：列表项容器先闭合，
+ *  新标记不再算“打断段落”）——任何编号/空项都可起新项。判据在 nextKind 的 closesItem。 */
 function isListStartKind(line: string, interrupting: boolean): boolean {
   const b = afterListMarkerIdx(line);
   if (b < 0) return false;
@@ -1289,15 +1500,27 @@ export interface KindState {
   fence: Fence | null; // 当前开启的围栏（fo→置位，fc→清空）
   prev: LineKind; // 上一非空行种类（≥4 列三分流与代码运行续行用）
   adjPar: boolean; // 紧邻上一行是段落正文——Setext 必须贴段落，空行即复位
+  /** 当前开段落所属列表项的内容列（null=段落不在列表项内）。仅用于 GFM 5.2：
+   *  段落之后的列表标记若反缩进到该项内容列之前，项容器先闭合，非 1 编号也能起新项。 */
+  paraItemCol: number | null;
+  /** 最近一个列表项的内容列（空行后段落归属判定用；↔ Rust line_kinds 的 list_item_col） */
+  listItemCol: number | null;
+  /** 紧邻上一行是空行（段落起点按缩进决定是项内容还是列表外正文） */
+  prevBlank: boolean;
 }
 export function newKindState(): KindState {
-  return { fence: null, prev: "blank", adjPar: false };
+  return { fence: null, prev: "blank", adjPar: false, paraItemCol: null, listItemCol: null, prevBlank: false };
 }
 
 /** 推进一行、返回其种类——Rust line_kinds() 循环体的逐条镜像（分支顺序即语义）。
  *  行文本必须已剥 \r（Rust src.lines() 天然不含）。 */
 export function nextKind(raw: string, st: KindState): LineKind {
   let k: LineKind;
+  const wasBlank = st.prevBlank;
+  // GFM 5.2 补充（↔ Rust line_kinds）：段落属于列表项时，本行缩进若小于项内容列，
+  // 列表项容器先于段落闭合 → 后续标记不算“打断段落”，非 1 有序/空项都能起新项。
+  // （顶层段落 paraItemCol=null，仍按 CC「非 1 不得打断」处理。）
+  const closesItem = st.adjPar && st.paraItemCol != null && indentCol(raw) < st.paraItemCol;
   if (st.fence) {
     if (fenceClose(raw, st.fence)) {
       st.fence = null;
@@ -1322,15 +1545,34 @@ export function nextKind(raw: string, st: KindState): LineKind {
         else if (st.prev === "list") k = t[0] === "#" ? "head" : afterListMarkerIdx(raw) >= 0 ? "list" : "para";
         else k = "code";
       } else if (t[0] === "#") k = "head";
-      else if (st.adjPar && (/^=+$/.test(t) || /^-+$/.test(t))) k = "setext";
+      // 反缩进到项内容列之前：列表项先闭合，不再充当该项段落的 Setext 下划线
+      //（"---"→hr、"-"→空列表项、"==="→懒延续正文，GFM 实测）
+      else if (st.adjPar && !closesItem && (/^=+$/.test(t) || /^-+$/.test(t))) k = "setext";
       else if (isHrLine(t)) k = "hr";
-      else if (isListStartKind(raw, st.adjPar)) k = "list";
+      else if (isListStartKind(raw, st.adjPar && !closesItem)) k = "list";
       else if (t[0] === ">") k = "quote";
       else if (t[0] === "<") k = "other";
       else k = "para";
     }
   }
+  // 段落归属（↔ Rust line_kinds）：紧贴列表行（含空行后缩进到内容列）的段落属于该项；
+  // 空行 + 反缩进正文则列表已闭合，段落回到顶层——后续非 1 编号不得再被吞成项。
+  if (k === "para") {
+    if (!st.adjPar) {
+      st.paraItemCol =
+        st.prev === "list" && st.listItemCol != null && (!wasBlank || indentCol(raw) >= st.listItemCol)
+          ? st.listItemCol
+          : null;
+    }
+  } else {
+    st.paraItemCol = null;
+    if (k === "list") {
+      const info = listItemParts(raw);
+      if (info) st.listItemCol = info.contentCol;
+    }
+  }
   if (k !== "blank") st.prev = k;
+  st.prevBlank = k === "blank";
   st.adjPar = k === "para";
   return k;
 }
@@ -1529,7 +1771,7 @@ function mermaidBlockHtml(code: string, lineAttrs: string): string {
  *  baseLine（滚动同步方案 v1.2 §4.1(a)）：本段第一行在原始文档中的绝对行号。"> " 前缀剥离逐行 1:1，
  *  递归传 baseLine 让引用/Callout 内子块也记**绝对**行号；行号记账与 data-sec/任务序号是两本账，互不污染。
  *  data-line-start/end（闭区间、0 起）是阅读窗滚动同步的块锚，纯前端记账：不进 Rust、不进导出。 */
-function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): string {
+function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lineAnchors = true): string {
   const lines = splitSrcLines(src); // P2：裸 CR 也是行界（↔ Rust headings 的行号坐标系）
   // 文档顶层独享：front matter 区间 + 脚注注册表（↔ Rust line_kinds 的 front_matter_end 跳头）
   const docTop = !nested && baseLine === 0;
@@ -1607,9 +1849,11 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
   let lastListLine = -1; // 列表当前产出的最后真实内容行（收容器时的 data-line-end 与 start 边界都取它）
   let lastContentEntry: LEntry | null = null; // 最后一块内容落到的容器（loose 归属判定，#319）
 
-  /** 块锚属性串：起止绝对行号（闭区间） */
+  /** 块锚属性串：起止绝对行号（闭区间）；嵌入正文渲染时整体关闭（lineAnchors=false）。 */
   const LA = (s: number, e: number) =>
-    ` data-line-start="${baseLine + s}" data-line-end="${baseLine + Math.max(s, Math.min(e, lines.length - 1))}"`;
+    lineAnchors
+      ? ` data-line-start="${baseLine + s}" data-line-end="${baseLine + Math.max(s, Math.min(e, lines.length - 1))}"`
+      : "";
 
   /** 收列表：容器在出栈时才组装完整（开标签回填 start/块锚；顶级落 out，子级插回父 <li> 闭标签前）。
    *  父级 openLi 不清——子容器恰好拼进那个正开着的 <li>，父项的 loose 正文随后仍并进同一 <li>（语义更对）。 */
@@ -1677,10 +1921,19 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       // 纯图片段（需求补充：多个连续图片横向排列不换行）：整段只有 ![]() 语法 → imgrow 行。
       // 该特例与「段落内换行显示为换行」开关**完全无关**（需求 2026-11-23 定夺）：
       // 图片行恒横排、未超宽即连续显示，超宽由 inline-block 自然折行；下方拼接也避开 \n。
-      const imgOnly = para.every((l) => IMG_LINE_RE.test(l.trim()));
+      const imgOnly = para.every((l) => isImgLine(l.trim()));
       // cmark 6.8：段落末行行尾空白不进输出（P0-CM #226——影响 <br> 后文对齐）
       const ps = para.slice();
       if (ps.length) ps[ps.length - 1] = ps[ps.length - 1].replace(/[ \t]+$/, "");
+      // Obsidian 整行笔记/画布嵌入：live 模式升级为块级占位（static 模式只出卡片，见 §7.2）
+      const wholeEmbed = !paraLazy && ps.length === 1 ? wholeLineBlockEmbed(ps[0]) : null;
+      if (wholeEmbed) {
+        emitBlock(owBlockHtml(wholeEmbed, LA(paraStart, paraEnd)), paraStart, paraEnd);
+        para = [];
+        paraToLi = false;
+        paraLazy = false;
+        return;
+      }
       // 图片行用空格拼接：软换行开关打开时也不产生 <br>（imgrow 恒横排）
       const joined = imgOnly ? ps.join(" ") : ps.join("\n");
       const li = curLi();
@@ -1689,9 +1942,11 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
         // 行锚尾随正文扩到 paraEnd
         const owner = listStack.find((e) => e.segs === li.arr) ?? null;
         if (paraLazy) {
-          // 紧项懒延续（S8/#291/292）：直接续到首段文本后，同段落、不包 <p>、不转 loose
+          // 紧项懒延续（S8/#291/292）：直接续到首段文本后，同段落、不包 <p>、不转 loose。
+          // 边界换行与段内软换行同策略（2026-11-30 默认 <br>；关闭时折叠为空格），
+          // 不能留裸 "\n"——它会折叠成空格，与同段其余换行的视觉口径不一致。
           const cur = li.arr[li.tagIdx + 1];
-          li.arr[li.tagIdx + 1] = (cur ? cur + "\n" : "") + renderInline(joined, defs);
+          li.arr[li.tagIdx + 1] = (cur ? cur + (softBreakBr ? "<br>" : "\n") : "") + renderInline(joined, defs);
         } else {
           if (blank && listStack.length) listStack[listStack.length - 1].loose = true; // 空行后的项内段落=loose 信号（audit 5.2-e）
           li.arr.splice(
@@ -2137,41 +2392,38 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0): st
       // 不是列表/标题/围栏行）→ 并入引用。Rust 视角这些行也是段落行，坐标不动。
       for (;;) {
         if (i >= lines.length || /^\s*$/.test(lines[i])) break;
-        const shadow = nextKind(lines[i], { fence: null, prev: ks.prev, adjPar: ks.adjPar });
+        const shadow = nextKind(lines[i], { ...ks, fence: null });
         if (shadow !== "para") break;
         feed(lines[i], i);
         buf.push(lines[i]);
         i++;
       }
       // 引用行逐行 1:1：整块范围 [q0, i-1]；Callout 正文从第二行起（首行是 [!TYPE] 标记行）
-      const co = parseCallout(buf, defs, true, LA(q0, i - 1), baseLine + q0 + 1);
+      const co = parseCallout(buf, defs, true, LA(q0, i - 1), baseLine + q0 + 1, lineAnchors);
       emitBlock(
         co ??
-          `<blockquote${LA(q0, i - 1)}>` + renderBlocks(buf.join("\n"), defs, true, baseLine + q0) + "</blockquote>",
+          `<blockquote${LA(q0, i - 1)}>` +
+            renderBlocks(buf.join("\n"), defs, true, baseLine + q0, lineAnchors) +
+            "</blockquote>",
         q0,
         i - 1,
       );
       continue;
     }
-    // 空列表项（第三档 audit 5.2-b）：标记后内容可缺省，`-` 独占一行 = 空项
-    const li = kind === "list" ? line.match(/^(\s*)([-*+]|\d+[.)])(?:[ \t]+(.*))?$/) : null;
+    // 空列表项（第三档 audit 5.2-b）：标记后内容可缺省，`-` 独占一行 = 空项。
+    // 列模型与 nextKind 共用 listItemParts，避免行种类判定与块层拼装口径漂移。
+    const li = kind === "list" ? listItemParts(line) : null;
     if (li) {
       flushPara();
-      const type = /[-*+]/.test(li[2]) ? "ul" : "ol";
+      const type = /[-*+]/.test(li.marker) ? "ul" : "ol";
       // 延续判据（第三档 audit 5.4-c/f）：无序=项目符号字符，有序=分隔符（. 或 )）；
       // 同类型但符号/分隔符变化 → 收容器开新表（CC 5.4 例 246/248）
-      const markChar = type === "ul" ? li[2] : li[2].slice(-1);
-      const markerCol = indentWidth(li[1]); // S3：列模型——标记起始列
-      const mEnd = markerCol + li[2].length; // 标记本体右边界（标记全 ASCII，字符数=列宽；indentWidth 只数空白，误用致内容列少算）
-      const afterMarker = line.slice(li[1].length + li[2].length);
-      const spAfter = /^[ \t]*/.exec(afterMarker)![0];
-      const hasContent = afterMarker.length > spAfter.length;
-      // 内容列（cmark）：标记后 1~4 空格→列=边界+空格数；≥5 空格→列=边界+1（多余空格归内容）；空项→边界+1
-      const contentCol = !hasContent || indentCol(spAfter) >= 5 ? mEnd + 1 : mEnd + indentCol(spAfter);
+      const markChar = type === "ul" ? li.marker : li.marker.slice(-1);
+      const { markerCol, contentCol } = li;
       // 源编号=start 双保险：CommonMark 只有首项编号有意义；即便列表被标题/类型切换真实切断，
       // 新容器也从作者写的编号起算——"4. xxx" 永远不会再显示成 "1."（需求方 2026-11-17 缺陷）
-      const startNum = type === "ol" ? (Number.isNaN(parseInt(li[2], 10)) ? 1 : parseInt(li[2], 10)) : 1; // 0 是合法起始值（#267，旧 ||1 把它吞成 1）
-      let text = li[3] ?? ""; // 空列表项：标记后无内容
+      const startNum = type === "ol" ? (Number.isNaN(parseInt(li.marker, 10)) ? 1 : parseInt(li.marker, 10)) : 1; // 0 是合法起始值（#267，旧 ||1 把它吞成 1）
+      let text = li.text; // 空列表项：标记后无内容
       let task: boolean | null = null;
       // \s* 而非 \s+：Rust task_parts 只认 "[x]"/"[ ]" 本身，不强制 ] 后空白（如 "- [ ]x"）。
       // 这里若比 Rust 严格，该行不进序号坐标系，后续任务全部错一位（同 CON-01 的坑）。
@@ -2382,6 +2634,51 @@ export function mdToHtml(src: string, opts?: Partial<RenderOptions>): string {
     return body === "" ? "" : body + "\n";
   } finally {
     RO = prev; // 嵌套/外部调用交错也不串文案
+  }
+}
+
+/** 嵌入正文渲染（N-OBS-01 §7.3）：去掉 front matter / 脚注定义，按 nested 模式渲染；
+ *  不输出标题锚、任务序号、行号与脚注 ID，供 Reader 把目标笔记转置进宿主。 */
+export interface EmbedRenderOptions {
+  /** 嵌入源文件绝对路径（写入 data-ow-base，供内部相对资源解析） */
+  basePath: string;
+  /** 0=宿主，1=一级嵌入；超过上限由 Reader 拦截 */
+  depth: number;
+  /** 宿主渲染选项（locale 文案 / Obsidian 开关）；缺省用 zh-CN 默认 */
+  renderOptions?: Partial<RenderOptions>;
+}
+
+export function renderEmbeddedHtml(src: string, opts: EmbedRenderOptions): string {
+  const prevRO = RO;
+  const prevFN = FN;
+  RO = { ...resolveOpts(opts.renderOptions), embed: "live" };
+  FN = null;
+  try {
+    const lines = splitSrcLines(src);
+    const fmEnd = frontMatterEnd(lines);
+    const keep: string[] = [];
+    const st = newKindState();
+    let skipCont = false;
+    for (let i = fmEnd >= 0 ? fmEnd + 1 : 0; i < lines.length; i++) {
+      const k = nextKind(lines[i], st);
+      if (k === "fo" || k === "fc" || k === "fi") {
+        skipCont = false;
+        keep.push(lines[i]);
+        continue;
+      }
+      if (!skipCont && /^ {0,3}\[\^[^\]\s]{1,64}\]:/.test(lines[i])) {
+        skipCont = true; // 脚注定义行：嵌入内不做汇总，整块剥离
+        continue;
+      }
+      if (skipCont && /^(?: {2,}|\t)\S/.test(lines[i])) continue;
+      skipCont = false;
+      keep.push(lines[i]);
+    }
+    const html = renderBlocks(keep.join("\n"), new Map(), true, 0, false);
+    return `<div class="ow-embed-body" data-ow-base="${escapeHtml(opts.basePath)}" data-ow-depth="${opts.depth}">${html}</div>`;
+  } finally {
+    RO = prevRO;
+    FN = prevFN;
   }
 }
 

@@ -58,9 +58,11 @@ import {
   hrOp,
   imageOp,
   linkOp,
-  listOp,
   prefixLinesOp,
   tableOp,
+  toggleListOp,
+  toggleQuoteOp,
+  toggleWrapOp,
   wrapOp,
   yamlOp,
 } from "../lib/mdInsert";
@@ -289,7 +291,10 @@ export default function EditorPane() {
     if (!el) return;
     const seq = ++previewSeq;
     setSoftBreakBr(s.settings().softBreakBr === true);
-    el.innerHTML = mdToHtml(previewSource(), buildRenderOptions());
+    el.innerHTML = mdToHtml(
+      previewSource(),
+      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
+    );
     schedulePreviewSelectionSync();
     void import("../lib/codehl").then((m) => {
       if (seq === previewSeq && previewEl) {
@@ -312,11 +317,25 @@ export default function EditorPane() {
     const el = previewEl;
     if (!el) return;
     const theme = s.settings().theme;
-    await typesetMathIn(el, undefined, undefined, buildRenderOptions());
+    await typesetMathIn(
+      el,
+      undefined,
+      undefined,
+      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
+    );
     if (seq !== previewSeq || !previewEl) return;
-    await renderMermaid(el, undefined, theme, buildRenderOptions());
+    await renderMermaid(
+      el,
+      undefined,
+      theme,
+      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
+    );
     if (seq !== previewSeq || !previewEl) return;
-    await renderZenuml(el, theme, buildRenderOptions());
+    await renderZenuml(
+      el,
+      theme,
+      buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
+    );
     if (seq !== previewSeq || !previewEl) return;
     schedulePreviewSelectionSync();
     syncPreviewFromEditor();
@@ -1028,11 +1047,20 @@ export default function EditorPane() {
   /* ── 编辑窗右键插入（方案 N-CTX-01）────────────────────────────
    * 模板纯函数只拿「光标附近的局部窗口」，不 doc.toString() 全文复制（P1-3 纪律）。
    * 所有命令一次 dispatch：一次 Ctrl+Z 还原；落盘仍走既有手动保存链路。 */
-  function localWindow(kind: "block" | "lines" | "selection", from: number, to: number) {
+  function localWindow(kind: "block" | "lines" | "selection" | "inline", from: number, to: number) {
     const doc = view!.state.doc;
     if (kind === "selection") {
       const base = from;
       return { src: doc.sliceString(from, to), base, from: 0, to: to - from };
+    }
+    if (kind === "inline") {
+      // 格式切换要看到选区两侧的标记：前后各带一行，窗口仍只读局部
+      const a = doc.lineAt(from);
+      const b = doc.lineAt(to);
+      const prev = a.number > 1 ? doc.line(a.number - 1) : a;
+      const next = b.number < doc.lines ? doc.line(b.number + 1) : b;
+      const base = prev.from;
+      return { src: doc.sliceString(base, next.to), base, from: from - base, to: to - base };
     }
     if (kind === "block") {
       const line = doc.lineAt(Math.max(from, to));
@@ -1156,7 +1184,6 @@ export default function EditorPane() {
       }
       case "wrap": {
         if (from !== to) {
-          const w = localWindow("selection", from, to);
           const label =
             cmd.style === "bold"
               ? t("editor.wrap.bold")
@@ -1167,7 +1194,15 @@ export default function EditorPane() {
                   : cmd.style === "strike"
                     ? t("editor.wrap.strike")
                     : t("editor.wrap.link");
-          applyOp(wrapOp(w.src, 0, w.to, cmd.style), w.base, true, label);
+          if (cmd.style === "link") {
+            // 链接切换 P1（N-CTX-02 §3.5），P0 维持“应用”语义
+            const w = localWindow("selection", from, to);
+            applyOp(wrapOp(w.src, 0, w.to, "link"), w.base, true, label);
+          } else {
+            const w = localWindow("inline", from, to);
+            const op = toggleWrapOp(w.src, w.from, w.to, cmd.style);
+            if (op) applyOp(op, w.base, true, label);
+          }
         }
         break;
       }
@@ -1180,14 +1215,14 @@ export default function EditorPane() {
               : cmd.list === "ol"
                 ? t("editor.list.ol")
                 : t("editor.list.ul");
-        if (cmd.list === "quote") {
-          const w = localWindow("lines", from, to);
-          applyOp(prefixLinesOp(w.src, w.from, w.to, "quote"), w.base, true, label);
-        } else {
-          const w = localWindow("lines", from, to);
-          // 列表连点：菜单保持展开，不抢焦点
-          applyOp(listOp(w.src, w.from, w.to, cmd.list), w.base, false, label);
-        }
+        const w = localWindow("lines", from, to);
+        // 2026-12-07 定夺（N-CTX-02 D1-B/D3-A）：有选区时列表/引用走切换；动作后菜单收起
+        applyOp(
+          cmd.list === "quote" ? toggleQuoteOp(w.src, w.from, w.to) : toggleListOp(w.src, w.from, w.to, cmd.list),
+          w.base,
+          true,
+          label,
+        );
         break;
       }
       case "clip": {
@@ -1371,10 +1406,10 @@ export default function EditorPane() {
     ui.setCtxMenu({ kind: "editor", x: e.clientX, y: e.clientY, hasSelection: !after.empty });
   }
 
-  // 软换行显示策略变化会改变 mdToHtml 输出：分栏预览开着时重渲
+  // 软换行 / Obsidian 语法开关变化会改变 mdToHtml 输出：分栏预览开着时重渲
   createEffect(
     on(
-      () => s.settings().softBreakBr,
+      () => [s.settings().softBreakBr, s.settings().obsidianSyntax] as const,
       () => {
         if (split()) schedulePreview(0);
       },
@@ -1388,8 +1423,17 @@ export default function EditorPane() {
       () => s.settings().theme,
       (theme, prev) => {
         if (prev === undefined || theme === prev || !split() || !previewEl) return;
-        void renderMermaid(previewEl, undefined, theme, buildRenderOptions());
-        void renderZenuml(previewEl, theme, buildRenderOptions());
+        void renderMermaid(
+          previewEl,
+          undefined,
+          theme,
+          buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
+        );
+        void renderZenuml(
+          previewEl,
+          theme,
+          buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "static" }),
+        );
       },
       { defer: true },
     ),

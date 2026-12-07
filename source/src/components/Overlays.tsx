@@ -843,13 +843,13 @@ export function HitNav() {
           <button
             type="button"
             class="hn-hint"
-            title={t("common.action.clear")}
+            title={t("common.action.close")}
             onClick={() => {
               ui.setSearchOpen(false);
               ui.clearHits();
             }}
           >
-            <kbd>Esc</kbd> {t("common.action.clear")}
+            <kbd>Esc</kbd> {t("common.action.close")}
           </button>
         </span>
         <button
@@ -1202,7 +1202,7 @@ function EditorCtxMenu(props: { tt: CtxTarget & { kind: "editor" } }) {
 
   const bridge = () => ui.getEditorBridge();
 
-  async function run(cmd: EditorCmd, keep = false) {
+  async function run(cmd: EditorCmd) {
     const b = bridge();
     if (!b) {
       ui.setCtxMenu(null);
@@ -1210,10 +1210,9 @@ function EditorCtxMenu(props: { tt: CtxTarget & { kind: "editor" } }) {
     }
     const still = await b.runEditorCommand(cmd);
     setHasSel(still);
-    if (!keep) {
-      ui.setCtxMenu(null);
-      b.focusEditor();
-    }
+    // N-CTX-02 D3-A（2026-12-07）：列表/引用也切换语义，动作后一律收起，避免误双击把刚加上的格式又取消
+    ui.setCtxMenu(null);
+    b.focusEditor();
   }
 
   function runBlock(a: BTool) {
@@ -1597,7 +1596,7 @@ function EditorCtxMenu(props: { tt: CtxTarget & { kind: "editor" } }) {
               aria-label={t(a.label)}
               role="menuitem"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void run({ kind: "list", list: a.list }, a.list !== "quote")}
+              onClick={() => void run({ kind: "list", list: a.list })}
             >
               {toolIcon(a)}
             </button>

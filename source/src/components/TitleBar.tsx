@@ -1,4 +1,5 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import {
   checkForUpdates,
   copyDeepLink,
@@ -13,8 +14,8 @@ import {
   redoDocument,
   undoDocument,
 } from "../lib/actions";
-import { t } from "../lib/i18n";
-import { useStore } from "../lib/store";
+import { t, tp } from "../lib/i18n";
+import { type Tab, useStore } from "../lib/store";
 import * as ui from "../lib/ui";
 import { APP_VERSION, IS_DEV } from "../lib/version";
 
@@ -289,6 +290,170 @@ export default function TitleBar() {
     else await quitApp(s);
   }
 
+  /* ── Tab 标签右键菜单（prototype/tab-ctxmenu.html，2026-12-07）──────────────
+   * 右键页签：先激活该页签，再在页签下方弹出「文件头 + 分隔线 + 三个动作」。
+   * 关闭其他/右侧只动非活动页签（右键已激活目标），不触发未保存确认；✕/Ctrl+W 仍走 closeTab。 */
+  interface TabMenuState {
+    tab: Tab;
+    x: number;
+    y: number;
+  }
+  const [tabMenu, setTabMenu] = createSignal<TabMenuState | null>(null);
+  let tabMenuEl: HTMLDivElement | undefined;
+
+  const tabMenuButtons = (): HTMLButtonElement[] =>
+    tabMenuEl ? [...tabMenuEl.querySelectorAll<HTMLButtonElement>(".ctx-list .mi:not(:disabled)")] : [];
+
+  function closeTabMenu(restoreFocus = false) {
+    const m = tabMenu();
+    setTabMenu(null);
+    if (!restoreFocus || !m) return;
+    queueMicrotask(() => {
+      document.querySelector<HTMLElement>(`.tabs .tab[data-tab-id="${m.tab.docId}"]`)?.focus({ preventScroll: true });
+    });
+  }
+
+  function focusTabMenuItem(i: number) {
+    const items = tabMenuButtons();
+    if (!items.length) return;
+    items[(i + items.length) % items.length]?.focus();
+  }
+
+  function onTabMenuKey(e: KeyboardEvent) {
+    if (!tabMenu()) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTabMenu(true);
+      return;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      closeTabMenu();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const items = tabMenuButtons();
+    if (!items.length) return;
+    const cur = document.activeElement as HTMLButtonElement | null;
+    const idx = cur ? items.indexOf(cur) : -1;
+    if (e.key === "Home") focusTabMenuItem(0);
+    else if (e.key === "End") focusTabMenuItem(items.length - 1);
+    else if (e.key === "ArrowDown") focusTabMenuItem(idx < 0 ? 0 : idx + 1);
+    else focusTabMenuItem(idx < 0 ? items.length - 1 : idx - 1);
+  }
+
+  async function openTabMenu(tabEl: HTMLElement, tab: Tab) {
+    setTabMenu(null); // 右键另一页签时先收旧菜单，激活完成后再重开
+    ui.setMenuOpen(null); // 标题栏下拉菜单与页签菜单互斥
+    const r = tabEl.getBoundingClientRect();
+    if (s.activeTabId() !== tab.docId) {
+      const ok = await s.openPath(tab.path);
+      if (!ok) return;
+    }
+    const x0 = r.left + 4;
+    const y0 = r.bottom + 8;
+    setTabMenu({ tab, x: Math.max(10, x0), y: Math.max(10, y0) });
+    // 等一帧拿到菜单实际尺寸后按窗口翻转/夹取
+    requestAnimationFrame(() => {
+      const m = tabMenuEl;
+      if (!m) return;
+      const mw = m.offsetWidth;
+      const mh = m.offsetHeight;
+      const x = Math.max(10, Math.min(x0, innerWidth - mw - 10));
+      let y = y0;
+      if (y + mh > innerHeight - 10) y = Math.max(10, r.top - mh - 8);
+      setTabMenu((prev) => (prev ? { ...prev, x, y } : prev));
+      m.focus({ preventScroll: true });
+    });
+  }
+
+  async function closeOtherTabs() {
+    const keep = tabMenu()?.tab;
+    if (!keep) return;
+    const others = s.tabs().filter((x) => x.docId !== keep.docId);
+    closeTabMenu();
+    if (!others.length) {
+      s.toast(t("titlebar.tab.menu.noOthers"));
+      return;
+    }
+    for (const x of others) await s.closeTab(x.docId);
+    s.toast(tp("titlebar.tab.menu.closedOthers", others.length, { count: others.length }));
+  }
+
+  async function closeRightTabs() {
+    const keep = tabMenu()?.tab;
+    if (!keep) return;
+    const all = s.tabs();
+    const idx = all.findIndex((x) => x.docId === keep.docId);
+    const right = idx < 0 ? [] : all.slice(idx + 1);
+    closeTabMenu();
+    if (!right.length) {
+      s.toast(t("titlebar.tab.menu.noRight"));
+      return;
+    }
+    for (const x of right) await s.closeTab(x.docId);
+    s.toast(tp("titlebar.tab.menu.closedRight", right.length, { count: right.length }));
+  }
+
+  async function copyTabPath() {
+    const tab = tabMenu()?.tab;
+    closeTabMenu();
+    if (!tab) return;
+    try {
+      await navigator.clipboard.writeText(tab.path);
+      s.toast(t("titlebar.tab.menu.copied"));
+    } catch {
+      s.toast(t("titlebar.tab.menu.copyFailed"));
+    }
+  }
+
+  function closeTabFromMenu() {
+    const tab = tabMenu()?.tab;
+    closeTabMenu();
+    if (tab) void s.closeTab(tab.docId);
+  }
+
+  // 目标页签被其他路径关掉时，菜单自动收起
+  createEffect(() => {
+    const m = tabMenu();
+    if (m && !s.tabs().some((x) => x.docId === m.tab.docId)) closeTabMenu();
+  });
+
+  onMount(() => {
+    const onDown = (e: PointerEvent) => {
+      if (!tabMenu()) return;
+      const tgt = e.target as Element | null;
+      if (tgt?.closest(".ctxmenu.tabmenu")) return;
+      if (e.button === 2 && tgt?.closest(".tabs .tab")) return; // 右键另一页签：交给 contextmenu 重开
+      closeTabMenu();
+    };
+    const onScroll = () => {
+      if (tabMenu()) closeTabMenu();
+    };
+    const onResize = () => {
+      if (tabMenu()) closeTabMenu();
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (!tabMenu() || e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeTabMenu(true);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("scroll", onScroll, true);
+    document.addEventListener("keydown", onEsc, true);
+    window.addEventListener("resize", onResize);
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("keydown", onEsc, true);
+      window.removeEventListener("resize", onResize);
+    });
+  });
+
   const MenuItems = (props: { items: (MItem | { sep: true })[]; group?: string }) => (
     <>
       <Show when={props.group}>
@@ -445,15 +610,30 @@ export default function TitleBar() {
 
       {/* data-tauri-drag-region：Tauri 只对「被点中的那个元素」查属性（不冒泡）——tabs 条是
           header 里最宽的"空白区"，缺这属性时 Tab 可见段整条拖不动窗口（需求反馈 #2） */}
-      <div class="tabs" data-tauri-drag-region>
+      <div class="tabs" data-tauri-drag-region role="tablist" aria-label={t("titlebar.tabs")}>
         <For each={s.tabs()}>
           {(tab) => (
             <div
               class="tab"
+              data-tab-id={tab.docId}
+              role="tab"
+              aria-selected={s.activeTabId() === tab.docId}
+              tabIndex={s.activeTabId() === tab.docId ? 0 : -1}
               classList={{ on: s.activeTabId() === tab.docId }}
               title={tab.path + "\n" + t("titlebar.tab.switch")}
               onClick={() => {
                 if (s.activeTabId() !== tab.docId) void s.openPath(tab.path);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void openTabMenu(e.currentTarget as HTMLElement, tab);
+              }}
+              onKeyDown={(e) => {
+                if ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu") {
+                  e.preventDefault();
+                  void openTabMenu(e.currentTarget as HTMLElement, tab);
+                }
               }}
               onMouseDown={(e) => {
                 if (e.button === 1) {
@@ -562,6 +742,95 @@ export default function TitleBar() {
           </i>
         </div>
       </div>
+      <Portal mount={document.body}>
+        <Show when={tabMenu()}>
+          {(m) => {
+            const tab = m().tab;
+            const rightDisabled = () => {
+              const all = s.tabs();
+              const i = all.findIndex((x) => x.docId === tab.docId);
+              return i < 0 || i >= all.length - 1;
+            };
+            return (
+              <div
+                class="ctxmenu tabmenu"
+                ref={(el) => {
+                  tabMenuEl = el;
+                }}
+                role="menu"
+                aria-label={t("titlebar.tab.menu")}
+                tabIndex={-1}
+                style={{ left: `${m().x}px`, top: `${m().y}px` }}
+                onClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onKeyDown={onTabMenuKey}
+              >
+                <div class="ctx-head">
+                  <div class="ctx-name" title={tab.fileName}>
+                    {tab.fileName}
+                  </div>
+                  <div class="ctx-path" title={tab.path}>
+                    {tab.path}
+                  </div>
+                  <button
+                    type="button"
+                    class="ctx-close"
+                    title={t("titlebar.tab.close")}
+                    aria-label={t("titlebar.tab.close")}
+                    onClick={closeTabFromMenu}
+                  >
+                    <svg class="ico">
+                      <use href="#i-x" />
+                    </svg>
+                  </button>
+                </div>
+                <div class="ctx-sep" />
+                <div class="ctx-list">
+                  <button
+                    type="button"
+                    class="mi"
+                    role="menuitem"
+                    disabled={s.tabs().length <= 1}
+                    onClick={() => void closeOtherTabs()}
+                  >
+                    <span class="mi-ic">
+                      <svg class="ico">
+                        <use href="#i-close-others" />
+                      </svg>
+                    </span>
+                    <span>{t("titlebar.tab.menu.closeOthers")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="mi"
+                    role="menuitem"
+                    disabled={rightDisabled()}
+                    onClick={() => void closeRightTabs()}
+                  >
+                    <span class="mi-ic">
+                      <svg class="ico">
+                        <use href="#i-arrow-right" />
+                      </svg>
+                    </span>
+                    <span>{t("titlebar.tab.menu.closeRight")}</span>
+                  </button>
+                  <button type="button" class="mi" role="menuitem" onClick={() => void copyTabPath()}>
+                    <span class="mi-ic">
+                      <svg class="ico">
+                        <use href="#i-copy" />
+                      </svg>
+                    </span>
+                    <span>{t("titlebar.tab.menu.copyPath")}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          }}
+        </Show>
+      </Portal>
     </header>
   );
 }

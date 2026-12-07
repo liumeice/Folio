@@ -213,6 +213,15 @@ export const ITEMS: readonly SettingItem[] = [
     get: (s) => s.softBreakBr,
     set: (_s, v) => ({ softBreakBr: v === true }),
   },
+  {
+    key: "obsidianSyntax",
+    group: "paragraph",
+    labelKey: "settings.item.obsidianSyntax.label",
+    hintKey: "settings.item.obsidianSyntax.hint",
+    control: { kind: "switch" },
+    get: (s) => s.obsidianSyntax,
+    set: (_s, v) => ({ obsidianSyntax: v === true }),
+  },
 
   {
     key: "width",

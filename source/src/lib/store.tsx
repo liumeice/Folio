@@ -11,7 +11,15 @@ import { normalizeEol } from "./eol";
 import { swapPathPrefix } from "./filename";
 import { resolveLocale, t } from "./i18n/index.ts";
 import { headingsOfSrc } from "./md";
-import { isTypesetSettled, lineForSec, type NavRequest, navForHistEntrySameDoc, navForRestorePos } from "./nav";
+import {
+  type DocAnchor,
+  isTypesetSettled,
+  lineForSec,
+  type NavRequest,
+  navForHistEntrySameDoc,
+  navForRestorePos,
+  resolveHeadingPath,
+} from "./nav";
 import { ancestorChain, buildOutlineTree } from "./oltree";
 import type {
   Bookmark,
@@ -113,6 +121,10 @@ export interface Store {
   openMeta(meta: DocMeta): Promise<boolean>;
   openPath(path: string, secText?: string | null): Promise<boolean>;
   openSlug(slug: string, secText?: string | null): Promise<void>;
+  /** Obsidian Wiki 链接：打开目标文档并在新页签（发起页右侧）定位标题/块锚。 */
+  openAt(path: string, anchor: DocAnchor | null): Promise<boolean>;
+  /** 当前文档内跳标题（`[[#标题]]`）：解析路径并滚动/闪一下。 */
+  requestHeading(path: string[]): void;
   requestAnchor(sec: number, record: boolean): void;
   /** 主动跳转的硬展开：目标章节祖先链写进大纲 overrides（压过用户此前的收起） */
   revealOutline(sec: number | null | undefined): void;
@@ -403,7 +415,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setHistIdx(history.length - 1);
   }
 
-  function setDoc(doc: DocFull) {
+  function setDoc(doc: DocFull, insertAfterActive = false) {
     cancelDraftTimers(); // 切文档：上一文档的防抖快照不得落到新文档状态上
     const prev = current();
     // 大纲折叠状态（2026-11-18）：只在大纲真的变化时清空。sec 按顺序编号，
@@ -423,7 +435,13 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setTabs((ts) => {
       const hit = ts.find((t) => t.docId === doc.meta.id);
       const tab: Tab = { docId: doc.meta.id, path: doc.meta.path, fileName: doc.meta.fileName };
-      return hit ? ts.map((t) => (t.docId === doc.meta.id ? tab : t)) : [...ts, tab];
+      if (hit) return ts.map((t) => (t.docId === doc.meta.id ? tab : t));
+      // N-OBS-01 §16.1：Wiki 链接新页签插在发起页右侧；其余打开方式保持追加
+      if (insertAfterActive) {
+        const at = ts.findIndex((t) => t.docId === activeTabId()) + 1;
+        return [...ts.slice(0, at), tab, ...ts.slice(at)];
+      }
+      return [...ts, tab];
     });
     setActiveTabId(doc.meta.id);
   }
@@ -504,7 +522,14 @@ export function StoreProvider(props: ParentProps): JSX.Element {
 
   async function switchTo(
     doc: DocFull,
-    opts?: { secText?: string | null; record?: boolean; quiet?: boolean; boot?: boolean },
+    opts?: {
+      secText?: string | null;
+      record?: boolean;
+      quiet?: boolean;
+      boot?: boolean;
+      /** N-OBS-01：新页签插在发起页右侧（Wiki 链接跳转） */
+      insertAfterActive?: boolean;
+    },
   ) {
     // 落盘「离开处」的位置（N4）。审查 v3.0 P0-3：不 await——flushPosition 的同步前缀
     // （读 current()/posSource、更新 positionsMap/history）在 await 之前就已完成，后面只剩
@@ -525,7 +550,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setEditorSessionAlive(false);
     const first = !current();
     setDisk(doc.meta.id, doc.src); // switchTo 收到的 doc 一律来自读盘（或刚落盘）链路
-    setDoc(doc);
+    setDoc(doc, opts?.insertAfterActive === true);
     markTabsState(1); // 有文档打开：清除"空页签不得恢复"标记
     const secText = opts?.secText ?? null;
     if (secText) {
@@ -636,6 +661,38 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     } catch {
       toast(t("store.linkNotFound") + slug);
     }
+  }
+
+  /** Obsidian Wiki 链接（N-OBS-01 §7.6）：目标已打开则激活既有页签；否则新页签插在发起页右侧。
+   *  标题锚在打开后按 outline 层级链解析；块锚 P2 暂不支持。 */
+  async function openAt(path: string, anchor: DocAnchor | null): Promise<boolean> {
+    const cur0 = current();
+    if (cur0 && cur0.meta.path.toLowerCase() === path.toLowerCase()) {
+      if (anchor?.kind === "heading") requestHeading(anchor.path);
+      return true;
+    }
+    try {
+      await switchTo(await api.openDoc(path), { insertAfterActive: true });
+    } catch (e) {
+      toast(t("act.openFailed") + ui.fmtErr(e));
+      return false;
+    }
+    const cur = current();
+    if (!cur || cur.meta.path.toLowerCase() !== path.toLowerCase()) return false;
+    if (anchor?.kind === "heading") requestHeading(anchor.path);
+    return true;
+  }
+
+  /** 当前文档内标题跳转（`[[#标题]]` / `[[#一级#二级]]`）。 */
+  function requestHeading(path: string[]) {
+    const cur = current();
+    if (!cur) return;
+    const sec = resolveHeadingPath(cur.outline, path);
+    if (sec == null) {
+      toast(t("reader.noHeading", { heading: path.join(" > ") }));
+      return;
+    }
+    requestAnchor(sec, true);
   }
 
   /** 主动跳转的硬展开：把目标祖先链写进大纲 overrides（方案 §3）。
@@ -1702,6 +1759,8 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     openMeta,
     openPath,
     openSlug,
+    openAt,
+    requestHeading,
     requestAnchor,
     revealOutline,
     enterEdit,

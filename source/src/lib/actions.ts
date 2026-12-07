@@ -651,6 +651,7 @@ export async function exportPdf(s: Store) {
       s.toast(t("act.export.diagramsPending"));
       return;
     }
+    await ui.primeArticleObsidian();
     await ui.primeArticleImages();
     document.title = cur.meta.title; // PDF 书签根节点取 <title>——洗净文件名尾巴
     await api.exportPdf(target, ui.viewBgHex()); // 页边距衬底 = 阅读窗底色（边框随主题）
@@ -678,7 +679,8 @@ th{background:#F2F4F8;font-weight:600}img{max-width:100%;height:auto;border-radi
 p.imgrow{text-align:center}p.imgrow img{display:inline-block;margin:1px 2px;vertical-align:middle}p.imgrow>a{display:inline-block;vertical-align:middle}p.imgrow>a img{margin:0}
 .f-block{text-align:center;margin:14px 0}.f-block svg{max-width:100%;height:auto}.f-block[data-mermaid]>svg,.f-block[data-math="block"] svg{display:block;margin:0 auto}.fb-box,.f-error{text-align:left}
 ul li::marker{color:#EA580C}hr{border:none;height:1px;background:#CFD7E3;margin:28px 0}
-.sub{display:none}`;
+.sub{display:none}
+.ow-link{color:#0D9488;text-decoration:none}.ow-link.ow-broken{color:#6B7280;text-decoration:underline dashed}.ow-embed{border-left:2px solid #CFD7E3;padding:2px 0 2px 14px;margin:10px 0}.ow-embed-head{font-size:11.5px;color:#6B7280;margin-bottom:2px}.ow-embed-body{min-width:0}.ow-embed-error,.ow-broken-card{border:1px solid #CFD7E3;border-radius:8px;padding:10px 12px;background:#F7F8FA;color:#B45309;font-size:12.5px}.ow-media{max-width:min(720px,100%)}`;
 
 /* 导出单文档为 HTML（FR-13.1）。样式为独立精简集，与阅读视图观感一致但不含主题变量。
  * 图片随行（需求方 2026-11-17）：正文引用的全部图片实体化到 <HTML 同级>/images/——本地图按
@@ -736,6 +738,7 @@ export async function exportHtml(s: Store) {
   ui.setExportBusy(true);
   try {
     await ui.waitArticleStable(); // 长文初排渐进：截在半途会缺后半正文/图表（与 PDF 同判据）
+    await ui.primeArticleObsidian(); // N-OBS-01：嵌入正文先到位，避免导出「加载中」
     const holder = document.createElement("div");
     holder.innerHTML = ui.getArticleHtml() || body0;
     const imgs = [...holder.querySelectorAll<HTMLImageElement>("img")];

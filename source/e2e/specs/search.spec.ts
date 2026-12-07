@@ -71,6 +71,7 @@ test("搜索：命中条返回/隐藏对话框保留结果与高亮", async ({ p
   const hint = hitNav.locator(".hn-hint");
   await expect(hint).toHaveCount(1);
   await expect(hint).toHaveText(/Esc/);
+  await expect(hint).toContainText(/关闭|Close/);
   await expect(hint).not.toContainText(/Enter/);
   await hint.click();
   await expect(hitNav).toBeHidden();

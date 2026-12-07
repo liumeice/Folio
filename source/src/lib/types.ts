@@ -118,6 +118,8 @@ export interface Settings {
   restoreOnLaunch: boolean;
   /** 段落内单个换行按换行显示（false = 按 GFM 折叠为空格；true = 逐行显示，需求 2026-11-23） */
   softBreakBr: boolean;
+  /** Obsidian 链接语法（[[笔记]] / ![[嵌入]] / ![Alt|600] 尺寸；默认开，N-OBS-01） */
+  obsidianSyntax: boolean;
   /** 阅读窗悬停正文块时左侧显示编辑铅笔（false = 隐藏；右键「编辑此处」不受影响；需求 2026-11-30） */
   showEditPencil: boolean;
   /** 阅读窗左侧显示源码行号（false = 隐藏；需求 2026-11-30 书签/行号批次） */
@@ -135,6 +137,22 @@ export interface SearchQuery {
   limit?: number;
   /** scope=current 时可直传眼前正文（阅读 src 或编辑缓冲），省一次读盘且搜的是未保存内容 */
   src?: string | null;
+}
+
+/** Obsidian 目标解析（N-OBS-01）：mode=link 用户点击；embed 自动转置。 */
+export interface OwTargetRef {
+  target: string;
+  mode: "link" | "embed";
+  basePath: string;
+  /** 标准 Markdown 链接：文档目录优先、vault 回退 */
+  preferBase?: boolean;
+}
+
+export interface OwResolved {
+  status: "ok" | "missing" | "outside" | "unsupported" | "ambiguous";
+  kind: "doc" | "image" | "audio" | "video" | "pdf" | "canvas" | "base" | "unsupported";
+  path: string | null;
+  ambiguous: boolean;
 }
 
 export interface SearchHit {

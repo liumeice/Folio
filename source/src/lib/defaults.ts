@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tableDensity: "standard",
   restoreOnLaunch: true,
   softBreakBr: true,
+  obsidianSyntax: true,
   showEditPencil: true,
   showLineNumbers: true,
   language: "auto",
