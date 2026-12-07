@@ -810,8 +810,10 @@ svg{display:block}
  * 当前行号 accent + 600 + accent-bg。 */
 .cm-editor{height:100%;font-size:13px}
 .cm-editor .cm-scroller{font-family:var(--font-mono);line-height:22px;tab-size:2}
-.cm-editor .cm-content{padding:16px 24px 40px}
-.cm-editor .cm-line{padding:0}
+/* 左内边距放在 .cm-line 上而不是 .cm-content：CM drawSelection 按行 padding-left 计算选区
+ * 左缘；放在 content 上会让整行选区底色伸进折叠把手所在的左侧留白（2026-12-07 需求）。 */
+.cm-editor .cm-content{padding:16px 24px 40px 0}
+.cm-editor .cm-line{padding:0 0 0 24px}
 /* 行号带只覆盖行号列，右侧折叠图标不占带底色，且两者之间不画竖线（2026-12-01 需求） */
 .cm-editor .cm-gutters{background:var(--bg-chrome);color:var(--text-3);border-right:0}
 .cm-editor .cm-gutters.cm-gutters-before{border-right-width:0}
@@ -833,23 +835,25 @@ svg{display:block}
   font-family:var(--font-ui);font-size:10px;font-weight:500;letter-spacing:.01em;
   font-variant-numeric:tabular-nums;vertical-align:1px;cursor:pointer}
 .cm-editor .cm-foldPlaceholder:hover{background:var(--bg-hover);color:var(--text-2)}
-/* 当前行/选中行整块底色（2026-12-01）：正文只到 .cm-content 的内容盒，左右各 24px 内边距
- * 原本是空白，折叠图标列看起来把高亮“折断”。伪元素补满左右内边距，行号带与正文连成一块；
+/* 当前行/选中行整块底色（2026-12-01）：行盒已包含正文左内边距，底色自然铺满左侧（穿过折叠
+ * 图标所在的留白）；右侧 24px 内边距在行盒外，用 ::after 补满，行号带与正文连成一块。
  * 多行选区每行各挂一条，行高连续、上下无缝。 */
 .cm-editor .cm-activeLine,
 .cm-editor .cm-line.cm-selected-line{background:var(--accent-bg);position:relative;z-index:0}
-.cm-editor .cm-activeLine::before,
-.cm-editor .cm-line.cm-selected-line::before{content:"";position:absolute;top:0;bottom:0;left:-24px;
-  width:24px;background:var(--accent-bg);pointer-events:none}
 .cm-editor .cm-activeLine::after,
 .cm-editor .cm-line.cm-selected-line::after{content:"";position:absolute;top:0;bottom:0;left:100%;
   width:24px;background:var(--accent-bg);pointer-events:none}
 .cm-editor .cm-activeLineGutter{background:var(--accent-bg);color:var(--accent);font-weight:600}
-/* 编辑器与预览的文本选中底色统一（浅色+石青 = #ADC7CC）；CM 自带的选中色优先级更高，这里兜底覆盖 */
-.cm-editor .cm-selectionBackground{background:var(--selection-bg)!important}
+/* 选中行的行号格也铺底色（2026-12-07 需求）；数字颜色/字重保持默认 */
+.cm-editor .cm-selected-line-gutter{background:var(--accent-bg)}
+/* 编辑器与预览的文本选中底色统一（浅色+石青 = #ADC7CC）；CM 自带的选中色优先级更高，这里兜底覆盖。
+ * 左扩 2px 用 box-shadow 而非 padding：选区首行由 CM 按字符坐标起画、后续行按行 padding 起画，
+ * 只有阴影能对两种矩形统一多出 2px（2026-12-07 需求：文本最左边往左加 2px）。 */
+.cm-editor .cm-selectionBackground{background:var(--selection-bg)!important;
+  box-shadow:-2px 0 0 0 var(--selection-bg)}
 .cm-editor ::selection,.preview-pane ::selection{background:var(--selection-bg);color:inherit}
 /* 预览点选行 → 源码只留行底色：遮掉 CM 自绘选区层与浏览器原生选区，不改 selection 状态本身 */
-.cm-editor.line-only-selection .cm-selectionBackground{background:transparent!important}
+.cm-editor.line-only-selection .cm-selectionBackground{background:transparent!important;box-shadow:none!important}
 .cm-editor.line-only-selection .cm-content ::selection{background:transparent!important;color:inherit}
 .cm-editor .cm-content{caret-color:var(--text)}
 .cm-editor.cm-focused{outline:none}

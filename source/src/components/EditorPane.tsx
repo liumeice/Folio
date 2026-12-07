@@ -18,13 +18,15 @@ import {
 } from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { type Range as CMRange, EditorState, type Extension } from "@codemirror/state";
+import { type Range as CMRange, EditorState, type Extension, RangeSet } from "@codemirror/state";
 import {
   crosshairCursor,
   Decoration,
   drawSelection,
   dropCursor,
   EditorView,
+  GutterMarker,
+  gutterLineClass,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
@@ -97,6 +99,32 @@ function foldIconEl(open: boolean): HTMLElement {
   return span;
 }
 
+/** 选区覆盖的逻辑行起点（选区结束在下一行行首时，下一行不算选中）。
+ *  行底色与行号格底色共用这一口径，保证两处高亮始终同批行。 */
+function selectedLineStarts(state: EditorState): number[] {
+  const starts: number[] = [];
+  const seen = new Set<number>();
+  for (const r of state.selection.ranges) {
+    if (r.empty) continue;
+    const first = state.doc.lineAt(r.from).number;
+    let last = state.doc.lineAt(r.to).number;
+    if (last > first && r.to === state.doc.line(last).from) last--;
+    for (let n = first; n <= last; n++) {
+      const from = state.doc.line(n).from;
+      if (seen.has(from)) continue;
+      seen.add(from);
+      starts.push(from);
+    }
+  }
+  return starts;
+}
+
+/** 选中行的行号格标记（gutterLineClass 只认 elementClass，不产出 DOM） */
+class SelectedLineGutterMarker extends GutterMarker {
+  elementClass = "cm-selected-line-gutter";
+}
+const selectedLineGutterMarker = new SelectedLineGutterMarker();
+
 /** 与 basicSetup 同构；basicSetup 不允许自定义折叠 markerDOM，故按官方建议自行组装同款扩展 */
 const folioSetup: Extension[] = [
   // 点行号 = 选中该逻辑整行（2026-12-01）：软换行时按 doc.lineAt 取整行，不是可视行
@@ -127,22 +155,19 @@ const folioSetup: Extension[] = [
   highlightActiveLine(),
   highlightSelectionMatches(),
   // 选中行整块底色：给选区覆盖的每个逻辑行挂 class，CSS 负责铺满左右（多行各自成条、上下无缝）
-  EditorView.decorations.compute(["selection"], (state) => {
-    const marks: CMRange<Decoration>[] = [];
-    const seen = new Set<number>();
-    for (const r of state.selection.ranges) {
-      if (r.empty) continue;
-      const first = state.doc.lineAt(r.from).number;
-      let last = state.doc.lineAt(r.to).number;
-      if (last > first && r.to === state.doc.line(last).from) last--;
-      for (let n = first; n <= last; n++) {
-        if (seen.has(n)) continue;
-        seen.add(n);
-        marks.push(Decoration.line({ class: "cm-selected-line" }).range(state.doc.line(n).from));
-      }
-    }
-    return Decoration.set(marks, true);
-  }),
+  EditorView.decorations.compute(["selection"], (state) =>
+    Decoration.set(
+      selectedLineStarts(state).map((from) => Decoration.line({ class: "cm-selected-line" }).range(from)),
+      true,
+    ),
+  ),
+  // 选中行的行号格同步铺底色（2026-12-07 需求）
+  gutterLineClass.compute(["selection"], (state) =>
+    RangeSet.of(
+      selectedLineStarts(state).map((from) => selectedLineGutterMarker.range(from)),
+      true,
+    ),
+  ),
   keymap.of([
     ...closeBracketsKeymap,
     ...defaultKeymap,
