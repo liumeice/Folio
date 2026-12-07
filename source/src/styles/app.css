@@ -1394,7 +1394,8 @@ html[lang="en-US"] .st-hint{line-height:1.5}
   border-radius:var(--r-3);box-shadow:var(--shadow-pop);padding:5px}
 .ctxmenu .mi{height:27px}
 /* ---- 页签右键菜单（prototype/tab-ctxmenu.html，2026-12-07） ---- */
-.ctxmenu.tabmenu{width:224px;min-width:0;max-width:calc(100vw - 24px);padding:0;overflow:hidden;z-index:300}
+.ctxmenu.tabmenu{width:224px;min-width:0;max-width:calc(100vw - 24px);padding:0;overflow:hidden;z-index:300;
+  border-radius:0 0 var(--r-3) var(--r-3)} /* 上边框直角，下边框保留圆角 */
 .ctxmenu.tabmenu .ctx-head{position:relative;padding:10px 38px 9px 12px}
 .ctxmenu.tabmenu .ctx-name{font-size:12.5px;font-weight:600;line-height:1.35;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ctxmenu.tabmenu .ctx-path{margin-top:2px;font-size:9.5px;line-height:1.4;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-ui)}

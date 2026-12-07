@@ -353,16 +353,16 @@ export default function TitleBar() {
       const ok = await s.openPath(tab.path);
       if (!ok) return;
     }
-    const x0 = r.left + 4;
-    const y0 = r.bottom + 8;
-    setTabMenu({ tab, x: Math.max(10, x0), y: Math.max(10, y0) });
+    const y0 = r.bottom - 1; // 比初始位置（页签下方 8px）上移 9px
+    // 菜单左边与页签左边对齐
+    setTabMenu({ tab, x: Math.max(10, r.left), y: Math.max(10, y0) });
     // 等一帧拿到菜单实际尺寸后按窗口翻转/夹取
     requestAnimationFrame(() => {
       const m = tabMenuEl;
       if (!m) return;
       const mw = m.offsetWidth;
       const mh = m.offsetHeight;
-      const x = Math.max(10, Math.min(x0, innerWidth - mw - 10));
+      const x = Math.max(10, Math.min(r.left, innerWidth - mw - 10));
       let y = y0;
       if (y + mh > innerHeight - 10) y = Math.max(10, r.top - mh - 8);
       setTabMenu((prev) => (prev ? { ...prev, x, y } : prev));
