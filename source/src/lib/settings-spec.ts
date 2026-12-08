@@ -38,6 +38,10 @@ export interface SettingItem {
   readonly group: SettingGroupId;
   readonly labelKey: MessageKey;
   readonly hintKey?: MessageKey; // 一句解释——每项说清自己在管什么
+  /** P2：从属设置只缩进、不加子组标题/分隔线；父项关闭时置灰。 */
+  readonly parentKey?: string;
+  /** 父项关闭时替换 hintKey 的说明 */
+  readonly disabledHintKey?: MessageKey;
   readonly control: SettingControl;
   /** 数值行的取值域（与 typography.RANGE 同源，构造时校验一致） */
   readonly domain?: { min: number; max: number; step: number };
@@ -221,6 +225,17 @@ export const ITEMS: readonly SettingItem[] = [
     control: { kind: "switch" },
     get: (s) => s.obsidianSyntax,
     set: (_s, v) => ({ obsidianSyntax: v === true }),
+  },
+  {
+    key: "showBlockIds",
+    group: "paragraph",
+    parentKey: "obsidianSyntax",
+    labelKey: "settings.item.showBlockIds.label",
+    hintKey: "settings.item.showBlockIds.hint",
+    disabledHintKey: "settings.item.showBlockIds.disabledHint",
+    control: { kind: "switch" },
+    get: (s) => s.showBlockIds,
+    set: (_s, v) => ({ showBlockIds: v === true }),
   },
 
   {

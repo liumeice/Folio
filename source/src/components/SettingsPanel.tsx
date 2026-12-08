@@ -29,7 +29,7 @@ const THEME_PREVIEW: Record<string, { bg: string; side: string; bar: string }> =
   sepia: { bg: "#FAF4E6", side: "#EAE0C4", bar: "#DED2B9" },
 };
 
-function Control(props: { item: SettingItem }) {
+function Control(props: { item: SettingItem; disabled?: boolean }) {
   const s = useStore();
   const st = () => s.settings();
   const val = () => props.item.get(st());
@@ -121,8 +121,12 @@ function Control(props: { item: SettingItem }) {
         class="st-sw"
         role="switch"
         aria-checked={on()}
+        aria-disabled={props.disabled ? "true" : "false"}
         aria-label={t(props.item.labelKey)}
-        onClick={() => apply(!on())}
+        disabled={props.disabled}
+        onClick={() => {
+          if (!props.disabled) apply(!on());
+        }}
       >
         <span class="st-sw-knob" />
       </button>
@@ -179,6 +183,9 @@ function Control(props: { item: SettingItem }) {
 export default function SettingsPanel() {
   const s = useStore();
   const items = (gid: string) => ITEMS.filter((i) => i.group === gid);
+  const itemOn = (key: string) => ITEMS.find((i) => i.key === key)?.get(s.settings()) === true;
+  const isDisabled = (item: SettingItem) => !!item.parentKey && !itemOn(item.parentKey);
+  const hasSub = (item: SettingItem) => ITEMS.some((i) => i.parentKey === item.key);
   const [active, setActive] = createSignal<string>(GROUPS[0]?.id ?? "appearance");
   let baseline: ReturnType<typeof s.settings> | null = null;
 
@@ -373,15 +380,25 @@ export default function SettingsPanel() {
                     <div class="st-card">
                       <For each={items(g.id)}>
                         {(item) => (
-                          <div class="st-row">
+                          <div
+                            class="st-row"
+                            classList={{
+                              "st-row-sub": !!item.parentKey,
+                              "has-sub": hasSub(item),
+                              "is-disabled": isDisabled(item),
+                            }}
+                            aria-disabled={isDisabled(item) ? "true" : undefined}
+                          >
                             <div class="st-info">
                               <div class="st-label">{t(item.labelKey)}</div>
                               <Show when={item.hintKey}>
-                                <div class="st-hint">{t(item.hintKey!)}</div>
+                                <div class="st-hint">
+                                  {t(isDisabled(item) && item.disabledHintKey ? item.disabledHintKey : item.hintKey!)}
+                                </div>
                               </Show>
                             </div>
                             <div class="st-ctlbox">
-                              <Control item={item} />
+                              <Control item={item} disabled={isDisabled(item)} />
                             </div>
                           </div>
                         )}

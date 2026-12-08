@@ -71,6 +71,13 @@ test("带 title 的图片与单引号/尖括号 URL（回归；远程图自动�
   assert.ok(attrs.includes('src="https://example.com/mountain.jpg"') && attrs.includes('title="圣胡安山脉"'), attrs);
   const a2 = imgAttrs(mdToHtml("![x](<./my pic.png> '备注')"));
   assert.ok(a2.includes('src="./my pic.png"') && a2.includes('title="备注"'), a2);
+  // 2026-12-08：本地路径裸空格/中文兜底（标准写法仍优先）
+  const a3 = imgAttrs(mdToHtml("![带空格文件名|300](../assets/my pic.png)"));
+  assert.ok(
+    a3.includes('src="../assets/my pic.png"') && a3.includes('style="width:300px;max-width:100%;height:auto"'),
+    a3,
+  );
+  assert.ok(a3.includes('alt="带空格文件名"'), a3);
 });
 
 test("snake_case 下划线不误斜体，**/~~ 正常", () => {

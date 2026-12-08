@@ -120,6 +120,8 @@ export interface Settings {
   softBreakBr: boolean;
   /** Obsidian 链接语法（[[笔记]] / ![[嵌入]] / ![Alt|600] 尺寸；默认开，N-OBS-01） */
   obsidianSyntax: boolean;
+  /** 调试显示块 ID（P2；仅 obsidianSyntax 开启时可用） */
+  showBlockIds: boolean;
   /** 阅读窗悬停正文块时左侧显示编辑铅笔（false = 隐藏；右键「编辑此处」不受影响；需求 2026-11-30） */
   showEditPencil: boolean;
   /** 阅读窗左侧显示源码行号（false = 隐藏；需求 2026-11-30 书签/行号批次） */

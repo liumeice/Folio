@@ -6,6 +6,7 @@ import { leafNameOf, validateDirName, validateFileName } from "./filename";
 import { detectContentLang } from "./i18n/detect.ts";
 import { formatNumber } from "./i18n/format.ts";
 import { locale, type MessageKey, t, tp } from "./i18n/index.ts";
+import { stripOwBlockIdText } from "./obsidian";
 import { leaf, normalizeRoot, parseFolioUrl, sameDir } from "./paths";
 import { pdfExportName } from "./pdfname";
 import type { Store } from "./store";
@@ -515,7 +516,9 @@ export function copyDeepLink(s: Store) {
   // 消费端 parse_folio 本就 percent-decode（不编码时解码是恒等），粘贴进浏览器由浏览器自动编码。
   const link = "folio://open?doc=" + cur.meta.slug;
   const sec = s.activeSec();
-  const full = sec != null && cur.outline[sec - 1] ? link + "&sec=" + cur.outline[sec - 1].text : link;
+  const raw = sec != null ? cur.outline[sec - 1]?.text : null;
+  const secText = raw != null && s.settings().obsidianSyntax ? stripOwBlockIdText(raw) : raw;
+  const full = secText ? link + "&sec=" + secText : link;
   navigator.clipboard
     ?.writeText(full)
     .then(() => ui.showCopied(t("side.status.linkCopied"), full)) // 中央浮层 2s 自隐（不再贴状态栏弹 toast）

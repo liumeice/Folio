@@ -6,6 +6,7 @@ import { type MessageKey, t } from "./i18n";
 import type { ApiError } from "./i18n/types.ts";
 import { escapeHtml } from "./md";
 import type { EditorCmd } from "./mdInsert";
+import { stripOwBlockIdText } from "./obsidian";
 import type { DocMeta } from "./types";
 
 export const [menuOpen, setMenuOpen] = createSignal<string | null>(null);
@@ -636,6 +637,8 @@ export function cleanExportHtml(html: string): string {
         '<span class="ow-media-missing">$2</span>',
       )
       .replace(/ data-ow-[a-z-]+="[^"]*"/g, "")
+      .replace(/ data-block-id(?:-dup)?="[^"]*"/g, "")
+      .replace(/<button\b[^>]*\bclass="ofc-open"[^>]*>[\s\S]*?<\/button>/g, "")
       .replace(/ data-folio-local="[^"]*"/g, "")
       .replace(/ data-line-start="-?\d+" data-line-end="-?\d+"/g, "")
       .replace(/ style="min-height:\d+px"/g, "")
@@ -668,11 +671,13 @@ export function firstMarkOfSection(secAnchor: number | null, secText: string | n
   if (!articleEl || !marks.length) return 0;
   let from: Element | null = null;
   if (secAnchor != null) from = articleEl.querySelector(`[data-sec="${secAnchor}"]`);
-  if (!from && secText)
+  if (!from && secText) {
+    const want = stripOwBlockIdText(secText);
     from =
       [...articleEl.querySelectorAll("h1,h2,h3,h4,h5,h6")].find(
-        (x) => !x.closest("[data-ow-embed]") && x.textContent === secText,
+        (x) => !x.closest("[data-ow-embed]") && stripOwBlockIdText(x.textContent || "") === want,
       ) || null;
+  }
   if (!from) return 0;
   let to: Element | null = from.nextElementSibling;
   while (to && !/^H[1-6]$/.test(to.tagName)) to = to.nextElementSibling;

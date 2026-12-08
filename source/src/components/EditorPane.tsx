@@ -4,7 +4,15 @@
  *  topLine() —— 视口顶 → 小数行号（软换行按可视块折算，非整行吸附）；
  *  jumpToLine(lineFloat) —— scrollIntoView 贴整行 + 下一帧 coordsAtPos 精确对齐视口顶。 */
 
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import {
+  autocompletion,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertTab } from "@codemirror/commands";
 import {
   bracketMatching,
@@ -18,7 +26,7 @@ import {
 } from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { type Range as CMRange, EditorState, type Extension, RangeSet } from "@codemirror/state";
+import { EditorState, type Extension, RangeSet } from "@codemirror/state";
 import {
   crosshairCursor,
   Decoration,
@@ -50,7 +58,7 @@ import { detectEol, withEol } from "../lib/eol";
 import { t, tp } from "../lib/i18n";
 import { indentBlockLines, renumberOrderedBlock, splitListLine } from "../lib/listNumbers";
 import { typesetMathIn } from "../lib/mathjax";
-import { mdToHtml, setSoftBreakBr } from "../lib/md";
+import { blockIdsOfSrc, headingsOfSrc, mdToHtml, setSoftBreakBr } from "../lib/md";
 import { md } from "../lib/mdEditor";
 import {
   calloutOp,
@@ -73,7 +81,8 @@ import { mdStructural } from "../lib/mdStructural";
 import { mdHighlight } from "../lib/mdstyle";
 import { renderMermaid } from "../lib/mermaidRender";
 import { SYNC_EPSILON } from "../lib/nav";
-import { hydrateObsidian, owFailText } from "../lib/owHydrate";
+import { findOwTokenAt, normalizeOwHeading, owBaseName, stripOwBlockIdText } from "../lib/obsidian";
+import { hydrateLocalImages, hydrateObsidian, owFailText } from "../lib/owHydrate";
 import { buildRenderOptions } from "../lib/renderOptions";
 import { useStore } from "../lib/store";
 import { commonEditRange } from "../lib/textedit";
@@ -149,7 +158,6 @@ const folioSetup: Extension[] = [
   syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   bracketMatching(),
   closeBrackets(),
-  autocompletion(),
   rectangularSelection(),
   crosshairCursor(),
   highlightActiveLine(),
@@ -219,6 +227,239 @@ export default function EditorPane() {
   function currentEditorText(): string {
     const raw = view?.state.doc.toString();
     return raw == null ? s.draftSrc() : withEol(raw, lineEnding);
+  }
+
+  /* ── P2 `[[` 补全（§18.8）──────────────────────────────────────────────
+   * 只补笔记/标题/块 ID；目标文档按需读取并做 LRU 20 缓存。异步返回前检查
+   * context.aborted；失败返回空列表，不阻塞输入、不写盘。 */
+  const owDocCache = new Map<
+    string,
+    { key: string; headings: ReturnType<typeof headingsOfSrc>; blocks: ReturnType<typeof blockIdsOfSrc> }
+  >();
+  function owDocParts(path: string, src: string) {
+    const key = `${src.length}:${src.slice(0, 64)}:${src.slice(-64)}`;
+    const hit = owDocCache.get(path);
+    if (hit && hit.key === key) {
+      owDocCache.delete(path);
+      owDocCache.set(path, hit);
+      return hit;
+    }
+    const next = { key, headings: headingsOfSrc(src), blocks: blockIdsOfSrc(src) };
+    if (owDocCache.has(path)) owDocCache.delete(path);
+    else if (owDocCache.size >= 20) {
+      const oldest = owDocCache.keys().next().value;
+      if (oldest != null) owDocCache.delete(oldest);
+    }
+    owDocCache.set(path, next);
+    return next;
+  }
+
+  async function owCompletionSource(context: CompletionContext): Promise<CompletionResult | null> {
+    if (!s.settings().obsidianSyntax) return null;
+    const match = context.matchBefore(/!?\[\[[^\]\n]*$/);
+    if (!match) return null;
+    const body = match.text.replace(/^!?\[\[/, "");
+    if (body.includes("|")) return null;
+    if (body.startsWith("##") || body.startsWith("^^")) return null;
+    const hash = body.indexOf("#");
+    const targetRaw = (hash >= 0 ? body.slice(0, hash) : body).trim();
+    const after = hash >= 0 ? body.slice(hash + 1) : "";
+    const mode = hash < 0 ? "doc" : after.startsWith("^") ? "block" : "heading";
+    const headingPrefix = mode === "heading" && after.includes("#") ? after.slice(0, after.lastIndexOf("#") + 1) : "";
+    const query = (mode === "doc" ? body : mode === "block" ? after.slice(1) : after.slice(headingPrefix.length))
+      .trim()
+      .toLowerCase();
+    const cur = s.current();
+    if (!cur) return null;
+    const embed = match.text.startsWith("!");
+
+    let source = view?.state.doc.toString() ?? s.draftSrc();
+    let targetPath = cur.meta.path;
+    let targetName = cur.meta.fileName;
+    if (hash >= 0 && targetRaw) {
+      let resolved: OwResolved[];
+      try {
+        resolved = await api.resolveObsidianTargets(s.settings().libraryRoot, [
+          { target: targetRaw, mode: "link", basePath: cur.meta.path },
+        ]);
+      } catch {
+        return null;
+      }
+      if (context.aborted) return null;
+      const r = resolved[0];
+      if (!r || (r.status !== "ok" && r.status !== "ambiguous") || !r.path || r.kind !== "doc") return null;
+      targetPath = r.path;
+      targetName = owBaseName(r.path);
+      if (targetPath.toLowerCase() !== cur.meta.path.toLowerCase()) {
+        try {
+          source = await api.readEmbedDoc(cur.meta.path, s.settings().libraryRoot, targetPath);
+        } catch {
+          return null;
+        }
+        if (context.aborted) return null;
+      }
+    }
+
+    const options: Completion[] = [];
+    if (mode === "doc") {
+      const seen = new Set<string>();
+      const rows = [cur.meta, ...s.docs().filter((d) => d.id !== cur.meta.id)];
+      for (const d of rows) {
+        if (seen.has(d.path.toLowerCase())) continue;
+        seen.add(d.path.toLowerCase());
+        const label = owBaseName(d.path);
+        if (query && !label.toLowerCase().includes(query) && !d.path.toLowerCase().includes(query)) continue;
+        options.push({
+          label,
+          detail: d.path,
+          type: "text",
+          apply: (_v, _c, from, to) => {
+            const text = (embed ? "![[" : "[[") + label;
+            insertOwCompletion(_v, from, to, text);
+          },
+        });
+        if (options.length >= 50) break;
+      }
+    } else {
+      const parts = owDocParts(targetPath, source);
+      const docLabel = targetName;
+      if (mode === "heading") {
+        const parent = headingPrefix.split("#").map(normalizeOwHeading).filter(Boolean);
+        let start = 0;
+        let end = parts.headings.length;
+        if (parent.length) {
+          let fi = -1;
+          let level = 0;
+          let pi = 0;
+          for (let i = 0; i < parts.headings.length; i++) {
+            const h = parts.headings[i];
+            const text = normalizeOwHeading(h.text);
+            if (pi === 0) {
+              if (text === parent[0]) {
+                fi = i;
+                level = h.level;
+                pi = 1;
+                if (pi >= parent.length) break;
+              }
+            } else if (pi < parent.length && h.level > level && text === parent[pi]) {
+              pi++;
+              level = h.level;
+              if (pi >= parent.length) break;
+            }
+          }
+          if (pi < parent.length || fi < 0) return null;
+          start = fi + 1;
+          for (let i = start; i < parts.headings.length; i++) {
+            if (parts.headings[i].level <= parts.headings[fi].level) {
+              end = i;
+              break;
+            }
+          }
+        }
+        for (let i = start; i < end; i++) {
+          const h = parts.headings[i];
+          const label = stripOwBlockIdText(h.text);
+          if (query && !label.toLowerCase().includes(query)) continue;
+          options.push({
+            label,
+            detail: `H${h.level} · ${docLabel}`,
+            type: "keyword",
+            apply: (_v, _c, from, to) => {
+              const prefix = embed ? "![[" : "[[";
+              const text = prefix + (targetRaw ? targetRaw + "#" : "#") + headingPrefix + label;
+              insertOwCompletion(_v, from, to, text);
+            },
+          });
+          if (options.length >= 50) break;
+        }
+      } else {
+        for (const b of parts.blocks) {
+          if (query && !b.id.toLowerCase().includes(query)) continue;
+          options.push({
+            label: "^" + b.id,
+            detail: t("editor.ow.completeBlockDetail", { line: b.line + 1 }),
+            type: "variable",
+            apply: (_v, _c, from, to) => {
+              const prefix = embed ? "![[" : "[[";
+              const text = prefix + (targetRaw ? targetRaw + "#" : "#") + "^" + b.id;
+              insertOwCompletion(_v, from, to, text);
+            },
+          });
+          if (options.length >= 50) break;
+        }
+      }
+    }
+    if (!options.length) return null;
+    return { from: match.from, options, filter: false };
+  }
+
+  function insertOwCompletion(v: EditorView, from: number, to: number, text: string) {
+    const hasClose = v.state.doc.sliceString(to, to + 2) === "]]";
+    const insert = text + (hasClose ? "" : "]]");
+    v.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + text.length },
+    });
+  }
+
+  async function jumpOwAt(pos: number): Promise<boolean> {
+    const v = view;
+    const cur = s.current();
+    if (!v || !cur || !s.settings().obsidianSyntax) return false;
+    const token = findOwTokenAt(v.state.doc.toString(), pos);
+    if (!token) return false;
+    const p = token.piece;
+    if (!p.target) {
+      if (p.anchorKind === "heading" && p.anchor) s.requestHeading(p.anchor.split("#"));
+      else if (p.anchorKind === "block" && p.anchor) s.requestBlock(p.anchor);
+      return true;
+    }
+    let resolved: OwResolved[];
+    try {
+      resolved = await api.resolveObsidianTargets(s.settings().libraryRoot, [
+        { target: p.target, mode: "link", basePath: cur.meta.path },
+      ]);
+    } catch {
+      return false;
+    }
+    const r = resolved[0];
+    if (!r || (r.status !== "ok" && r.status !== "ambiguous") || !r.path) {
+      s.toast(r ? owFailText(r.status) : t("markdown.ow.linkMissing"));
+      return false;
+    }
+    if (r.status === "ambiguous") s.toast(t("markdown.ow.linkAmbiguous"));
+    if (r.kind === "doc") {
+      const anchor =
+        p.anchorKind === "heading" && p.anchor
+          ? ({ kind: "heading", path: p.anchor.split("#") } as const)
+          : p.anchorKind === "block" && p.anchor
+            ? ({ kind: "block", id: p.anchor } as const)
+            : null;
+      if (decodeSafe(cur.meta.path).toLowerCase() === decodeSafe(r.path).toLowerCase()) {
+        if (anchor?.kind === "heading") s.requestHeading(anchor.path);
+        else if (anchor?.kind === "block") s.requestBlock(anchor.id);
+        return true;
+      }
+      void s.openAt(r.path, anchor);
+      return true;
+    }
+    if (
+      r.kind === "image" ||
+      r.kind === "audio" ||
+      r.kind === "video" ||
+      r.kind === "pdf" ||
+      r.kind === "canvas" ||
+      r.kind === "base"
+    ) {
+      try {
+        await api.openLocalFile(cur.meta.path, s.settings().libraryRoot, r.path);
+      } catch {
+        s.toast(t("reader.linkUnsupported", { url: p.target.length > 48 ? p.target.slice(0, 48) + "…" : p.target }));
+      }
+      return true;
+    }
+    s.toast(t("markdown.ow.unsupported"));
+    return false;
   }
   let raf = 0;
   let foldRaf = 0;
@@ -327,26 +568,41 @@ export default function EditorPane() {
     // Obsidian 链接/嵌入水合：与阅读窗共用同一实现（目标解析、图片/媒体、笔记嵌入递归）。
     // 预览每 140ms 防抖重渲一次，异步回填按 seq 判活，旧结果不落到新 DOM。
     const docPath = s.current()?.meta.path ?? "";
-    if (s.settings().obsidianSyntax === true && docPath) {
-      void hydrateObsidian({
-        root: el,
-        docPath,
-        vaultRoot: s.settings().libraryRoot,
-        renderOptions: previewRenderOptions,
-        isStale: () => seq !== previewSeq || previewEl !== el,
-      })
-        .catch(() => undefined)
-        .finally(() => {
-          if (seq === previewSeq && previewEl) {
-            // 嵌入正文是水合后才插入的：补一次代码着色（已着色的块按 data-hl 幂等跳过）
-            void import("../lib/codehl").then((m) => {
-              if (seq === previewSeq && previewEl) void m.highlightCodeBlocks(previewEl);
-            });
-            schedulePreviewSelectionSync();
-            syncPreviewFromEditor();
-          }
-        });
+    const obsidianOn = s.settings().obsidianSyntax === true && !!docPath;
+    const obsidianHydration = obsidianOn
+      ? hydrateObsidian({
+          root: el,
+          docPath,
+          vaultRoot: s.settings().libraryRoot,
+          renderOptions: previewRenderOptions,
+          docSrc: previewSource(),
+          isStale: () => seq !== previewSeq || previewEl !== el,
+        }).catch(() => undefined)
+      : Promise.resolve();
+    if (obsidianOn) {
+      void obsidianHydration.finally(() => {
+        if (seq === previewSeq && previewEl) {
+          // 嵌入正文是水合后才插入的：补一次代码着色（已着色的块按 data-hl 幂等跳过）
+          void import("../lib/codehl").then((m) => {
+            if (seq === previewSeq && previewEl) void m.highlightCodeBlocks(previewEl);
+          });
+          schedulePreviewSelectionSync();
+          syncPreviewFromEditor();
+        }
+      });
     }
+    // 普通 Markdown 本地图片（含 ![Alt|600](相对路径)）：预览同样解析为 asset URL；
+    // 阅读窗有自己的尺寸/缓存链，这里只服务分栏预览。
+    void obsidianHydration
+      .then(() => {
+        if (seq !== previewSeq || previewEl !== el) return;
+        return hydrateLocalImages({
+          root: el,
+          docPath,
+          isStale: () => seq !== previewSeq || previewEl !== el,
+        });
+      })
+      .catch(() => undefined);
     schedulePreviewSelectionSync();
     void import("../lib/codehl").then((m) => {
       if (seq === previewSeq && previewEl) {
@@ -761,10 +1017,6 @@ export default function EditorPane() {
   }
   /** 预览内 Wiki 链接点击：与阅读窗 handleOwLink 同口径（打开目标页签 / 系统打开本地文件）。 */
   async function handlePreviewOwLink(el: HTMLElement) {
-    if (el.hasAttribute("data-ow-block") || el.dataset.owAnchorKind === "block") {
-      s.toast(t("markdown.ow.blockUnsupported"));
-      return;
-    }
     const status = el.dataset.owState as OwResolved["status"] | undefined;
     if (!status || (status !== "ok" && status !== "ambiguous")) {
       s.toast(status ? owFailText(status) : t("markdown.ow.linkMissing"));
@@ -777,6 +1029,27 @@ export default function EditorPane() {
       s.toast(t("markdown.ow.linkMissing"));
       return;
     }
+    const blockId =
+      el.dataset.owAnchorKind === "block" || el.hasAttribute("data-ow-block") ? el.dataset.owAnchor || "" : "";
+    if (blockId) {
+      if (kind === "doc") {
+        const cur = s.current();
+        if (cur && decodeSafe(cur.meta.path).toLowerCase() === decodeSafe(path).toLowerCase()) s.requestBlock(blockId);
+        else void s.openAt(path, { kind: "block", id: blockId });
+        return;
+      }
+      if (kind === "canvas" || kind === "base") {
+        const cur = s.current();
+        try {
+          await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
+        } catch {
+          s.toast(t("reader.linkUnsupported", { url: path.length > 48 ? path.slice(0, 48) + "…" : path }));
+        }
+        return;
+      }
+      s.toast(t("markdown.ow.unsupported"));
+      return;
+    }
     if (kind === "doc") {
       const anchor = el.dataset.owAnchorKind === "heading" ? el.dataset.owAnchor || "" : "";
       const cur = s.current();
@@ -787,7 +1060,14 @@ export default function EditorPane() {
       void s.openAt(path, anchor ? { kind: "heading", path: anchor.split("#") } : null);
       return;
     }
-    if (kind === "pdf" || kind === "image" || kind === "audio" || kind === "video") {
+    if (
+      kind === "pdf" ||
+      kind === "image" ||
+      kind === "audio" ||
+      kind === "video" ||
+      kind === "canvas" ||
+      kind === "base"
+    ) {
       const cur = s.current();
       try {
         await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
@@ -798,7 +1078,7 @@ export default function EditorPane() {
     }
     s.toast(t("markdown.ow.unsupported"));
   }
-  function onPreviewClick(e: MouseEvent) {
+  async function onPreviewClick(e: MouseEvent) {
     const tgt = e.target as HTMLElement;
     // 代码块复制钮与阅读窗同口径（只读预览里仍可用，不是编辑控件）
     const copy = tgt.closest<HTMLElement>(".cb-copy");
@@ -808,6 +1088,19 @@ export default function EditorPane() {
         ?.writeText(code)
         .then(() => s.toast(tp("reader.codeCopied", code.length, { count: code.length })))
         .catch(() => s.toast(t("reader.copyFailedClipboard")));
+      return;
+    }
+    // Canvas/Base 文件卡片：默认应用打开（与阅读窗同口径）
+    const fileOpen = tgt.closest<HTMLElement>(".ofc-open");
+    if (fileOpen) {
+      e.preventDefault();
+      const path = fileOpen.dataset.owOpen || "";
+      const cur = s.current();
+      try {
+        await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
+      } catch {
+        s.toast(t("reader.linkUnsupported", { url: path.length > 48 ? path.slice(0, 48) + "…" : path }));
+      }
       return;
     }
     // Obsidian 不支持的写法（搜索式链接等）：与阅读窗同样提示
@@ -1536,6 +1829,25 @@ export default function EditorPane() {
     setOpenHist(null);
     const extensions = [
       ...folioSetup,
+      autocompletion({ override: [owCompletionSource] }),
+      EditorView.domEventHandlers({
+        mousedown: (e, v) => {
+          if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
+          const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (pos == null || !findOwTokenAt(v.state.doc.toString(), pos)) return false;
+          e.preventDefault();
+          void jumpOwAt(pos);
+          return true;
+        },
+        keydown: (e, v) => {
+          if (!(e.ctrlKey || e.metaKey) || e.key !== "Enter") return false;
+          const pos = v.state.selection.main.head;
+          if (!findOwTokenAt(v.state.doc.toString(), pos)) return false;
+          e.preventDefault();
+          void jumpOwAt(pos);
+          return true;
+        },
+      }),
       md(), // GFM 解析器配置见 lib/mdEditor.ts（默认 CommonMark 会丢删除线/任务/表格着色）
       // 着色必须接在基本编辑扩展之后：其 defaultHighlightStyle 是 fallback，
       // 我们定义过的 tag 才不会被那套通用浅色配色覆盖（原型对齐见 mdstyle.ts）
@@ -1960,6 +2272,7 @@ export default function EditorPane() {
               sans: !s.settings().serif,
               "density-compact": s.settings().tableDensity === "compact",
               "density-loose": s.settings().tableDensity === "loose",
+              "show-block-ids": s.settings().showBlockIds === true,
             }}
             onClick={onPreviewClick}
             onMouseUp={onPreviewMouseUp}

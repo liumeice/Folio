@@ -10,17 +10,21 @@ import { DEFAULT_SETTINGS } from "./defaults";
 import { normalizeEol } from "./eol";
 import { swapPathPrefix } from "./filename";
 import { resolveLocale, t } from "./i18n/index.ts";
-import { headingsOfSrc } from "./md";
+import { blockIdsOfSrc, headingsOfSrc } from "./md";
 import {
   type DocAnchor,
   isTypesetSettled,
   lineForSec,
+  lineOffFromLine,
   type NavRequest,
   navForHistEntrySameDoc,
   navForRestorePos,
+  resolveBlockId,
   resolveHeadingPath,
 } from "./nav";
+import { stripOwBlockIdText } from "./obsidian";
 import { ancestorChain, buildOutlineTree } from "./oltree";
+import { moveTabItem } from "./tabOrder";
 import type {
   Bookmark,
   BookmarkFile,
@@ -125,6 +129,8 @@ export interface Store {
   openAt(path: string, anchor: DocAnchor | null): Promise<boolean>;
   /** 当前文档内跳标题（`[[#标题]]`）：解析路径并滚动/闪一下。 */
   requestHeading(path: string[]): void;
+  /** 当前文档内跳块（`[[#^id]]`）：首个命中 + 重复提示；阅读/编辑态分别定位。 */
+  requestBlock(id: string): void;
   requestAnchor(sec: number, record: boolean): void;
   /** 主动跳转的硬展开：目标章节祖先链写进大纲 overrides（压过用户此前的收起） */
   revealOutline(sec: number | null | undefined): void;
@@ -188,6 +194,8 @@ export interface Store {
   forward(): Promise<void>;
   clearNav(): void;
   closeTab(docId: number): Promise<void>;
+  /** 拖拽排序：把页签移到最终下标 to（0 起，按移除源项后的数组计）。 */
+  moveTab(docId: number, to: number): void;
   isTauri: boolean;
 }
 
@@ -499,6 +507,15 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     }
   }
 
+  /** 页签拖拽排序：只改内存顺序（会话页签 effect 会按新顺序写 localStorage）。 */
+  function moveTab(docId: number, to: number) {
+    setTabs((ts) => {
+      const from = ts.findIndex((t) => t.docId === docId);
+      if (from < 0) return ts;
+      return moveTabItem(ts, from, to);
+    });
+  }
+
   function positionOf(doc: DocFull): Position | null {
     const p = positionsMap()[doc.meta.id];
     if (!p) return null;
@@ -524,6 +541,8 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     doc: DocFull,
     opts?: {
       secText?: string | null;
+      /** 跨文档块历史：优先按绝对源码行恢复（布局无关） */
+      line?: number;
       record?: boolean;
       quiet?: boolean;
       boot?: boolean;
@@ -552,8 +571,13 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setDisk(doc.meta.id, doc.src); // switchTo 收到的 doc 一律来自读盘（或刚落盘）链路
     setDoc(doc, opts?.insertAfterActive === true);
     markTabsState(1); // 有文档打开：清除"空页签不得恢复"标记
-    const secText = opts?.secText ?? null;
-    if (secText) {
+    const rawSecText = opts?.secText ?? null;
+    const secText = rawSecText != null && settings().obsidianSyntax ? stripOwBlockIdText(rawSecText) : rawSecText;
+    if (opts?.line != null) {
+      const line = Math.max(0, Math.min(srcLines(doc.src) - 1, opts.line));
+      setNavRequest({ kind: "line", line });
+      revealOutline(lineOffFromLine(doc.outline, line).sec);
+    } else if (secText) {
       setNavRequest({ kind: "restore", sec: null, secText, ratio: 0 });
       // 深链 / 跨文档历史：按标题文本找到目标 sec，硬展开大纲祖先链
       revealOutline(doc.outline.find((o) => o.text === secText)?.sec);
@@ -669,6 +693,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const cur0 = current();
     if (cur0 && cur0.meta.path.toLowerCase() === path.toLowerCase()) {
       if (anchor?.kind === "heading") requestHeading(anchor.path);
+      else if (anchor?.kind === "block") requestBlock(anchor.id);
       return true;
     }
     try {
@@ -680,7 +705,42 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const cur = current();
     if (!cur || cur.meta.path.toLowerCase() !== path.toLowerCase()) return false;
     if (anchor?.kind === "heading") requestHeading(anchor.path);
+    else if (anchor?.kind === "block") requestBlock(anchor.id);
     return true;
+  }
+
+  /** P2 块跳转（`[[#^id]]`）：首个命中；重复 ID 提示后仍定位第一处（§18.5）。 */
+  function requestBlock(id: string) {
+    const cur = current();
+    if (!cur) return;
+    const src = mode() === "edit" ? draftSrc() : cur.src;
+    const refs = blockIdsOfSrc(src);
+    const ref = resolveBlockId(refs, id);
+    if (!ref) {
+      toast(t("markdown.ow.blockMissing"));
+      return;
+    }
+    if (ref.duplicate) toast(t("markdown.ow.blockDuplicate"));
+    const { sec } = lineOffFromLine(cur.outline, ref.line);
+    revealOutline(sec);
+    pushHist({
+      docId: cur.meta.id,
+      path: cur.meta.path,
+      sec,
+      secText: (() => {
+        const t0 = cur.outline.find((o) => o.sec === sec)?.text ?? null;
+        return t0 != null && settings().obsidianSyntax ? stripOwBlockIdText(t0) : t0;
+      })(),
+      top: null,
+      ratio: null,
+      lineFloat: ref.line,
+    });
+    if (mode() === "edit" && ui.getEditorBridge()) {
+      ui.getEditorBridge()!.jumpToLine(ref.line);
+      setActiveSec(sec);
+      return;
+    }
+    setNavRequest({ kind: "block", id, line: ref.line });
   }
 
   /** 当前文档内标题跳转（`[[#标题]]` / `[[#一级#二级]]`）。 */
@@ -713,7 +773,15 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     revealOutline(sec);
     if (record) {
       const item = cur.outline.find((o) => o.sec === sec);
-      pushHist({ docId: cur.meta.id, path: cur.meta.path, sec, secText: item?.text ?? null, top: null, ratio: null });
+      const st = item?.text ?? null;
+      pushHist({
+        docId: cur.meta.id,
+        path: cur.meta.path,
+        sec,
+        secText: st != null && settings().obsidianSyntax ? stripOwBlockIdText(st) : st,
+        top: null,
+        ratio: null,
+      });
     }
     // 编辑态：大纲点击作用于编辑器（跳源码行），并让 activeSec 立即跟随
     if (mode() === "edit" && ui.getEditorBridge()) {
@@ -734,7 +802,11 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     }
     // 跨文档：secText 锚点优先；无锚点时 switchTo 走 positions 恢复（锚点优先、ratio 兜底）
     try {
-      await switchTo(await api.openDoc(entry.path), { secText: entry.secText ?? null, record: false });
+      await switchTo(await api.openDoc(entry.path), {
+        secText: entry.secText ?? null,
+        line: entry.lineFloat ?? undefined,
+        record: false,
+      });
     } catch {
       toast(t("store.histUnreadable") + entry.path);
     }
@@ -1234,7 +1306,8 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     const bridge = ui.getEditorBridge();
     const line = bridge ? bridge.cursorLine() : 1;
     const sec = activeSec();
-    const secText = sec != null ? (displayDoc()?.outline[sec - 1]?.text ?? null) : null;
+    const rawSecText = sec != null ? (displayDoc()?.outline[sec - 1]?.text ?? null) : null;
+    const secText = rawSecText != null && settings().obsidianSyntax ? stripOwBlockIdText(rawSecText) : rawSecText;
     const ratio = ui.readPct() / 100;
     let doc = pre;
     if (!doc) {
@@ -1755,12 +1828,14 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     tabs,
     activeTabId,
     closeTab,
+    moveTab,
     refreshDocs,
     openMeta,
     openPath,
     openSlug,
     openAt,
     requestHeading,
+    requestBlock,
     requestAnchor,
     revealOutline,
     enterEdit,

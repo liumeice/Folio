@@ -22,6 +22,8 @@ export type NavRequest =
       prefer?: "anchor" | "position";
     }
   | { kind: "anchor"; sec: number }
+  /** P2 块锚：Reader 按 data-block-id 找宿主块；line 作 DOM 兜底 */
+  | { kind: "block"; id: string; line: number }
   /** v1.2 主交接坐标：小数源码行号（编辑⇄阅读互切、跨会话恢复走这里） */
   | { kind: "line"; line: number }
   /** 原始像素复位（2026-11-18 勾选滚动修复）：版式不变的内存更新专用——
@@ -189,6 +191,21 @@ export function resolveHeadingPath(
 }
 
 export type DocAnchor = { kind: "heading"; path: string[] } | { kind: "block"; id: string };
+
+export interface BlockRef {
+  id: string;
+  line: number;
+  dup?: boolean;
+}
+
+/** 块 ID → 文档顺序第一处；duplicate 表示还有同名后续块（§18.5）。 */
+export function resolveBlockId(blocks: BlockRef[], id: string): { line: number; duplicate: boolean } | null {
+  const hit = blocks.find((b) => b.id === id);
+  return hit ? { line: hit.line, duplicate: hit.dup === true } : null;
+}
+
+/** NavRequest 的块分支（P2）：line 只作 DOM 块找不到时的兜底。 */
+export type BlockNavRequest = { kind: "block"; id: string; line: number };
 
 export function lineForSec(outline: { sec: number; line: number }[], sec: number): number | null {
   const i = outline.findIndex((o) => o.sec === sec);

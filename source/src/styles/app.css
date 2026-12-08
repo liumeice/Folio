@@ -677,12 +677,34 @@ svg{display:block}
 .prose .ow-embed-head .eh-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);display:inline-block;opacity:.55}
 .prose .ow-embed-loading{color:var(--text-3);font-size:12px;font-family:var(--font-ui)}
 .prose .ow-embed-body{min-width:0}
+.prose .ow-embed-body h1,.prose .ow-embed-body h2,.prose .ow-embed-body h3,
+.prose .ow-embed-body h4,.prose .ow-embed-body h5,.prose .ow-embed-body h6{scroll-margin-top:60px}
 .prose .ow-embed-error,.prose .ow-broken-card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg-raise);color:var(--warn);font-family:var(--font-ui);font-size:12.5px;display:flex;gap:8px;align-items:flex-start;line-height:1.6}
 .prose .ow-pdf-link{font-family:var(--font-mono);font-size:.92em}
-.prose img.ow-img{display:inline-block;vertical-align:middle;margin:2px 4px}
+.prose img.ow-img{display:inline-block;vertical-align:middle;margin:2px 4px;cursor:zoom-in}
 .prose .ow-media{max-width:min(720px,100%);display:inline-block;vertical-align:middle}
 .prose .ow-media-missing{color:var(--warn);font-family:var(--font-ui);font-size:12.5px}
 .prose .ow-embed-body .ow-embed{margin:8px 0}
+/* P2 块 ID 调试显示：与原型 2026-12-08 同款（bg-hover + warn，10px / 16px 行高）。 */
+.prose [data-block-id]{scroll-margin-top:60px}
+.prose.show-block-ids [data-block-id]::after{
+  content:" ^" attr(data-block-id);display:inline-block;margin-left:6px;padding:0 5px;border-radius:4px;
+  background:var(--bg-hover);color:var(--warn);font-family:var(--font-mono);font-size:10px;line-height:16px;
+  vertical-align:middle;white-space:nowrap}
+.prose.show-block-ids ul[data-block-id]::after,.prose.show-block-ids .tw-tbl[data-block-id]::after{display:block;width:max-content;margin-top:4px}
+/* P2 Canvas/Base 降级卡片：与原型同款（宽 2/3、居中、CV/DB 图标） */
+.prose .ow-file-card{display:flex;align-items:center;gap:12px;margin:12px auto;padding:12px 14px;width:66.6667%;max-width:100%;
+  border:1px solid var(--line);border-radius:10px;background:var(--bg-raise);font-family:var(--font-ui)}
+.prose .ow-file-card .ofc-icon{width:38px;height:38px;border-radius:9px;display:grid;place-items:center;flex:0 0 auto;
+  background:var(--accent-bg);color:var(--accent);font-family:var(--font-mono);font-weight:700;font-size:12px}
+.prose .ow-file-card .ofc-main{min-width:0;flex:1}
+.prose .ow-file-card .ofc-name{font-size:13px;font-weight:650;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prose .ow-file-card .ofc-meta{font-size:11px;color:var(--text-3);margin-top:2px}
+.prose .ow-file-card .ofc-open{border:1px solid var(--line);background:var(--bg-view);border-radius:7px;padding:6px 10px;
+  font-size:11.5px;color:var(--text-2);white-space:nowrap;cursor:pointer}
+.prose .ow-file-card .ofc-open:hover{border-color:var(--accent);color:var(--accent)}
+.prose .ow-file-card.broken{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 8%,var(--bg-raise))}
+.prose .ow-file-card.broken .ofc-icon{background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn)}
 .prose .tw-tbl{overflow:auto;margin:0 0 20px;border:1px solid var(--line);border-radius:var(--r-3)}
 /* 表格字号相对正文（2026-11-18）：正文 Ctrl+滚轮 / 设置改字号时表格一起缩放。
  * .84em ≈ 13px @ 15.5px 正文；表头 .885em ≈ 11.5px（相对表格字号）。 */
@@ -726,6 +748,7 @@ svg{display:block}
 }
 .flash{animation:flashBg 1.5s ease 1;border-radius:5px}
 @keyframes flashBg{0%{background:var(--accent-bg);box-shadow:0 0 0 8px var(--accent-bg)}100%{background:transparent;box-shadow:none}}
+@media (prefers-reduced-motion:reduce){.flash{animation:none;background:var(--accent-bg);box-shadow:0 0 0 2px var(--accent-bg)}}
 .empty-state{max-width:540px;margin:16vh auto 0;text-align:center;color:var(--text-2);padding:0 24px;font-family:var(--font-ui)}
 .empty-state h3{margin:20px 0 12px;font-weight:600;font-size:15px;color:var(--text)}
 .empty-state p{line-height:2;font-size:13px}
@@ -1290,6 +1313,11 @@ html[data-theme="dark"] .st-action.danger:hover{border-color:#FF7B81;background:
 .st-card{background:var(--bg-raise);border:1px solid var(--line);border-radius:var(--r-3);overflow:hidden}
 .st-row{display:flex;align-items:center;flex-wrap:nowrap;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line)}
 .st-row:last-child{border-bottom:none}
+/* P2：从属设置仅用缩进表示层级；组内不画横线/竖线（2026-12-08 需求方定夺） */
+.st-row.has-sub{border-bottom:none}
+.st-row-sub .st-info{padding-left:20px}
+.st-row.is-disabled .st-label{color:var(--text-3)}
+.st-sw:disabled{opacity:.45;cursor:not-allowed}
 /* 英文变长时先收缩信息列、让 hint 在列内换行；控件始终留在右侧，不折行到下一排（多语言设计 §4.12.3） */
 .st-info{flex:1 1 0;min-width:0}
 .st-label{font-size:14.5px;font-weight:550;color:var(--text)}
@@ -1489,9 +1517,16 @@ html[lang="en-US"] .st-hint{line-height:1.5}
 .ctxmenu :focus,.ctxmenu :focus-visible{outline:none}
 .root-chip{cursor:pointer}
 
-/* ---- 多页签（v1.2）：可关、可切、脏点、中键关闭 ---- */
-.tab{cursor:pointer;flex:0 1 auto;min-width:0}
+/* ---- 多页签（v1.2）：可关、可切、脏点、中键关闭、拖拽排序 ---- */
+.tab{cursor:pointer;flex:0 1 auto;min-width:0;user-select:none}
 .tab .fi{color:var(--accent);opacity:.85}
+.tab.tab-drag-src{opacity:.32}
+.tab-ghost{position:fixed;z-index:9999;pointer-events:none;background:var(--bg-view);color:var(--text);
+  border:1px solid var(--line);border-radius:7px;box-shadow:0 8px 24px rgba(0,0,0,.24);
+  opacity:.96;transform:scale(1.02);cursor:grabbing}
+.tab-drop-line{position:fixed;width:2px;border-radius:2px;background:var(--accent);
+  box-shadow:0 0 0 1px var(--bg-chrome);pointer-events:none;z-index:9998}
+body.tab-dragging,body.tab-dragging *{cursor:grabbing;user-select:none}
 .tabx{width:17px;height:17px;border-radius:4px;display:grid;place-items:center;flex:none;
   color:var(--text-3);opacity:0;transition:opacity .12s,background .12s}
 .tab:hover .tabx,.tab.on .tabx{opacity:.75}
@@ -1641,4 +1676,6 @@ html[lang="en-US"] .st-hint{line-height:1.5}
   .prose .ow-embed{break-inside:auto}
   .prose .ow-media,.prose .ow-media-missing{display:none!important}
   .prose .ow-embed-inline{border:none;padding:0}
+  .prose.show-block-ids [data-block-id]::after{display:none!important}
+  .prose .ow-file-card .ofc-open{display:none!important}
 }

@@ -330,6 +330,7 @@ function sanitizeSettings(raw: unknown): Settings | null {
     restoreOnLaunch: typeof o.restoreOnLaunch === "boolean" ? o.restoreOnLaunch : D.restoreOnLaunch,
     softBreakBr: typeof o.softBreakBr === "boolean" ? o.softBreakBr : D.softBreakBr,
     obsidianSyntax: typeof o.obsidianSyntax === "boolean" ? o.obsidianSyntax : D.obsidianSyntax,
+    showBlockIds: typeof o.showBlockIds === "boolean" ? o.showBlockIds : D.showBlockIds,
     showEditPencil: typeof o.showEditPencil === "boolean" ? o.showEditPencil : D.showEditPencil,
     showLineNumbers: typeof o.showLineNumbers === "boolean" ? o.showLineNumbers : D.showLineNumbers,
     language: en(o.language, ["auto", "zh-CN", "en-US"] as const, D.language),

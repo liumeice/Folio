@@ -17,6 +17,7 @@
   "restoreOnLaunch": true,
   "softBreakBr": true,
   "obsidianSyntax": true,
+  "showBlockIds": false,
   "language": "auto",
   "showEditPencil": true,
   "showLineNumbers": true

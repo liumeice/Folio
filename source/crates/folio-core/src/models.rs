@@ -241,6 +241,8 @@ pub struct Settings {
     /// Obsidian Wiki 链接/嵌入与图片尺寸语法（N-OBS-01）；默认 true。
     /// 旧库 JSON 缺此字段经 struct 级 serde(default) → true。
     pub obsidian_syntax: bool,
+    /// 调试显示块 ID（P2；仅 obsidian_syntax 开启时可用）；旧库缺字段 → false。
+    pub show_block_ids: bool,
     /// 界面语言偏好："auto"（跟随系统）| "zh-CN" | "en-US"。
     /// 设计：docs/设计方案/设计文档-多语言支持-20261124.md §2.3。旧库 JSON 缺字段 → auto。
     pub language: String,
@@ -273,6 +275,7 @@ impl Default for Settings {
             restore_on_launch: true,
             soft_break_br: true,
             obsidian_syntax: true,
+            show_block_ids: false,
             language: "auto".into(),
             show_edit_pencil: true,
             show_line_numbers: true,

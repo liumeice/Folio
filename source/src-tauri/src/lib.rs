@@ -404,7 +404,7 @@ async fn read_embed_doc(base_path: String, vault_root: Option<String>, path: Str
     .map_err(join_err)?
 }
 
-/// 校验后交系统默认程序打开（图片/音频/视频/PDF）。不信任 DOM 路径：
+/// 校验后交系统默认程序打开（图片/音频/视频/PDF/Canvas/Base）。不信任 DOM 路径：
 /// 库模式必须在库根内；单文件模式只放行白名单扩展名。
 #[tauri::command]
 async fn open_local_file(
@@ -443,6 +443,8 @@ async fn open_local_file(
             | "mkv"
             | "ogv"
             | "pdf"
+            | "canvas"
+            | "base"
     ) {
         return Err(CommandError::new("unsupported", "file type not allowed"));
     }

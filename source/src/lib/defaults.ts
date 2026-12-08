@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   restoreOnLaunch: true,
   softBreakBr: true,
   obsidianSyntax: true,
+  showBlockIds: false,
   showEditPencil: true,
   showLineNumbers: true,
   language: "auto",

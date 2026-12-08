@@ -23,6 +23,7 @@ import {
   rootOf,
   type TreeRow,
 } from "../lib/libtree";
+import { stripOwBlockIdText } from "../lib/obsidian";
 import { allOutlineFoldKeys, ancestorChain, buildOutlineTree, flattenOutline } from "../lib/oltree";
 import { type SideView, useStore } from "../lib/store";
 import type { DocMeta, RecentDoc, RecentReport } from "../lib/types";
@@ -985,6 +986,7 @@ export function OutlinePanel() {
           <For each={rows()}>
             {(r) => {
               const it = r.node.item;
+              const label = () => (s.settings().obsidianSyntax ? stripOwBlockIdText(it.text) : it.text);
               const active = () => shownActive() === it.sec;
               return (
                 <div
@@ -1019,10 +1021,10 @@ export function OutlinePanel() {
                   <button
                     type="button"
                     class="ol-text"
-                    title={"h" + it.level + " · " + it.text}
+                    title={"h" + it.level + " · " + label()}
                     onClick={() => s.requestAnchor(it.sec, true)}
                   >
-                    {it.text}
+                    {label()}
                   </button>
                 </div>
               );
@@ -1101,7 +1103,8 @@ export function StatusBar() {
   const secText = createMemo(() => {
     const sec = s.activeSec();
     const o = sec != null ? s.displayDoc()?.outline[sec - 1] : undefined;
-    return o ? "§ " + o.text : "§ —";
+    const text = o ? (s.settings().obsidianSyntax ? stripOwBlockIdText(o.text) : o.text) : "";
+    return o ? "§ " + text : "§ —";
   });
   function link() {
     // 可读原文（§10.9 v1.1）：中文 slug 不做 percent 编码；消费端 parse_folio 解码是恒等

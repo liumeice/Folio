@@ -30,6 +30,7 @@ import {
   registerAnchorCompensate,
   SYNC_EPSILON,
 } from "../lib/nav";
+import { stripOwBlockIdText } from "../lib/obsidian";
 import { hydrateObsidian, owFailText } from "../lib/owHydrate";
 import { buildRenderOptions } from "../lib/renderOptions";
 import { useStore } from "../lib/store";
@@ -416,6 +417,7 @@ export default function Reader() {
           docPath: doc.meta.path,
           vaultRoot: s.settings().libraryRoot,
           renderOptions,
+          docSrc: doc.src,
           isStale: () => seq !== renderSeq || !sameDoc(doc),
         }).catch(() => undefined);
         pendingImages = pendingObsidian
@@ -544,8 +546,9 @@ export default function Reader() {
       if (h) return h;
     }
     if (text) {
+      const want = stripOwBlockIdText(text);
       const hs = [...article.querySelectorAll<HTMLElement>(HSEC)];
-      return hs.find((x) => x.textContent === text) ?? null;
+      return hs.find((x) => stripOwBlockIdText(x.textContent || "") === want) ?? null;
     }
     return null;
   }
@@ -583,6 +586,18 @@ export default function Reader() {
       if (h) {
         h.scrollIntoView({ behavior: "smooth", block: "start" });
         flash(h);
+      }
+      return;
+    }
+    if (nav.kind === "block") {
+      const el = [...article.querySelectorAll<HTMLElement>("[data-block-id]")].find(
+        (x) => !x.closest("[data-ow-embed]") && x.dataset.blockId === nav.id,
+      );
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+        flash(el);
+      } else {
+        scrollToLine(nav.line, doc);
       }
       return;
     }
@@ -1959,10 +1974,6 @@ export default function Reader() {
       s.toast(t("markdown.ow.unsupported"));
       return;
     }
-    if (el.hasAttribute("data-ow-block") || el.dataset.owAnchorKind === "block") {
-      s.toast(t("markdown.ow.blockUnsupported"));
-      return;
-    }
     const status = el.dataset.owState as OwResolved["status"] | undefined;
     if (!status || (status !== "ok" && status !== "ambiguous")) {
       s.toast(status ? owFailText(status) : t("markdown.ow.linkMissing"));
@@ -1975,6 +1986,27 @@ export default function Reader() {
       s.toast(t("markdown.ow.linkMissing"));
       return;
     }
+    const blockId =
+      el.dataset.owAnchorKind === "block" || el.hasAttribute("data-ow-block") ? el.dataset.owAnchor || "" : "";
+    if (blockId) {
+      if (kind === "doc") {
+        const cur = s.current();
+        if (cur && decodeSafe(cur.meta.path).toLowerCase() === decodeSafe(path).toLowerCase()) s.requestBlock(blockId);
+        else void s.openAt(path, { kind: "block", id: blockId });
+        return;
+      }
+      if (kind === "canvas" || kind === "base") {
+        const cur = s.current();
+        try {
+          await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
+        } catch {
+          s.toast(t("reader.linkUnsupported", { url: clip(path) }));
+        }
+        return;
+      }
+      s.toast(t("markdown.ow.unsupported"));
+      return;
+    }
     if (kind === "doc") {
       const anchor = el.dataset.owAnchorKind === "heading" ? el.dataset.owAnchor || "" : "";
       const cur = s.current();
@@ -1985,7 +2017,14 @@ export default function Reader() {
       void s.openAt(path, anchor ? { kind: "heading", path: anchor.split("#") } : null);
       return;
     }
-    if (kind === "pdf" || kind === "image" || kind === "audio" || kind === "video") {
+    if (
+      kind === "pdf" ||
+      kind === "image" ||
+      kind === "audio" ||
+      kind === "video" ||
+      kind === "canvas" ||
+      kind === "base"
+    ) {
       const cur = s.current();
       try {
         await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
@@ -2094,6 +2133,18 @@ export default function Reader() {
       return;
     }
 
+    const fileOpen = tgt.closest<HTMLElement>(".ofc-open");
+    if (fileOpen) {
+      e.preventDefault();
+      const path = fileOpen.dataset.owOpen || "";
+      const cur = s.current();
+      try {
+        await api.openLocalFile(cur?.meta.path ?? "", s.settings().libraryRoot, path);
+      } catch {
+        s.toast(t("reader.linkUnsupported", { url: clip(path) }));
+      }
+      return;
+    }
     const uns = tgt.closest<HTMLElement>("[data-ow-uns]");
     if (uns) {
       e.preventDefault();
@@ -2400,6 +2451,7 @@ export default function Reader() {
             sans: !s.settings().serif,
             "density-compact": s.settings().tableDensity === "compact",
             "density-loose": s.settings().tableDensity === "loose",
+            "show-block-ids": s.settings().showBlockIds === true,
           }}
         />
         {/* 共享铅笔：全页一支，pointermove 时定位到光标所在可视行（目标行取 data-line-start） */}

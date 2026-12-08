@@ -21,8 +21,11 @@ import {
   owDisplayName,
   owKindOf,
   owSizeStyle,
+  owStandaloneBlockId,
   parseWiki,
   splitMdImageAlt,
+  splitOwBlockIdSuffix,
+  stripOwBlockIdText,
 } from "./obsidian.ts";
 
 /* ── 渲染 chrome 文案（多语言设计 §4.6.1，P4b）───────────────────────────────
@@ -196,10 +199,11 @@ function owLinkHtml(p: OwPiece): string {
   if (kind === "unsupported")
     return `<span class="ow-link ow-broken" data-ow-uns="type" title="${escapeHtml(RO.ow.unsupported)}">${escapeText(p.raw)}</span>`;
   if (p.anchorKind === "block")
-    return `<a class="ow-link" data-ow-link="1" data-ow-block="1" data-ow-target="${escapeHtml(p.target)}" data-ow-anchor-kind="block" data-ow-anchor="${escapeHtml(p.anchor)}" href="#" title="${escapeHtml(RO.ow.blockUnsupported)}">${label}</a>`;
+    return `<a class="ow-link" data-ow-link="1" data-ow-block="1" data-ow-target="${escapeHtml(p.target)}" data-ow-anchor-kind="block" data-ow-anchor="${escapeHtml(p.anchor)}" href="#">${label}</a>`;
   const isPdf = kind === "pdf";
-  const cls = "ow-link" + (isPdf ? " ow-pdf-link" : "");
-  const title = isPdf ? ` title="${escapeHtml(RO.ow.pdfTitle)}"` : "";
+  const isFile = isPdf || kind === "canvas" || kind === "base";
+  const cls = "ow-link" + (isPdf ? " ow-pdf-link" : isFile ? " ow-pdf-link ow-file-link" : "");
+  const title = isFile ? ` title="${escapeHtml(RO.ow.pdfTitle)}"` : "";
   return `<a class="${cls}" data-ow-link="1" data-ow-target="${escapeHtml(p.target)}"${owAnchorAttrs(p)} href="#"${title}>${label}</a>`;
 }
 
@@ -433,6 +437,50 @@ function parseInlineTarget(s: string, k: number): { url: string; title: string; 
     while (i < s.length && /[ \t]/.test(s[i])) i++;
   }
   if (s[i] !== ")") return null;
+  return { url, title, end: i + 1 };
+}
+
+/** 本地文件路径含空格/中文的兜底解析（2026-12-08 需求）：
+ *  CommonMark 要求空格写成 %20 或尖括号；Folio 对本地文件额外宽容，
+ *  把 `![Alt|300](../assets/my pic.png)` 的整段视为路径。仅在没有 scheme 时启用，
+ *  外部 URL/邮件/锚点仍走严格解析，避免吞掉标准语法。 */
+function parseInlineTargetWithSpaces(s: string, k: number): { url: string; title: string; end: number } | null {
+  let i = k + 1;
+  while (i < s.length && /[ \t]/.test(s[i])) i++;
+  let depth = 0;
+  let body = "";
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" && i + 1 < s.length && PUNCT.test(s[i + 1])) {
+      body += s[i + 1];
+      i++;
+      continue;
+    }
+    if (c === "(") {
+      depth++;
+      body += c;
+      continue;
+    }
+    if (c === ")") {
+      if (depth === 0) break;
+      depth--;
+      body += c;
+      continue;
+    }
+    body += c;
+  }
+  if (i >= s.length || s[i] !== ")") return null;
+  const content = body.trim();
+  if (!content || /[\r\n]/.test(content)) return null;
+  if (content.startsWith("#")) return null;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(content) && !/^[A-Za-z]:[\\/]/.test(content)) return null;
+  let url = content;
+  let title = "";
+  const tm = /^([\s\S]*?)[ \t]+(["'])([\s\S]*)\2$/.exec(content);
+  if (tm) {
+    url = tm[1].trim();
+    title = tm[3];
+  }
   return { url, title, end: i + 1 };
 }
 
@@ -977,7 +1025,7 @@ function tokenize(src: string, defs: Defs): Tok[] {
             url = "";
             end = j + 2;
           } else {
-            const tgt = parseInlineTarget(src, j);
+            const tgt = parseInlineTarget(src, j) ?? parseInlineTargetWithSpaces(src, j);
             if (tgt) {
               url = tgt.url;
               title = tgt.title;
@@ -1586,6 +1634,85 @@ export function lineKinds(src: string): LineKind[] {
   return out;
 }
 
+/* ── P2 块 ID 预扫描（§18.1；解析层不改行种类，只在渲染层消费）────────────── */
+export interface BlockRef {
+  id: string;
+  /** 0 起源码行；行尾形态=该行，独立 ID 行=该标记行（块的 data-line-end） */
+  line: number;
+  /** 同文档重名：导航取第一处，后续块加 data-block-id-dup */
+  dup?: boolean;
+}
+
+interface OwBlockScan {
+  /** 行尾 `… ^id`：行号 → id */
+  suffixAt: Map<number, string>;
+  /** 顶格独立 ID 行：标记行号 → id */
+  standaloneAt: Map<number, string>;
+  counts: Map<string, number>;
+}
+
+function looksLikeOwTableRow(line: string, next?: string): boolean {
+  const t = line.trim();
+  if (t.startsWith("|") || t.endsWith("|")) return true;
+  return !!next && /\|/.test(line) && /^\s*\|?[\s:|-]*-[\s|:-]*$/.test(next);
+}
+
+/** 只做识别，不改 lines/行种类。围栏、缩进代码、HTML、表格、引用、front matter 不识别；
+ *  引用内部的行由 quote 的 nested render 自己扫描，避免同一 ID 被宿主重复附着。 */
+function scanOwBlockIds(rawLines: string[], kinds: LineKind[], fmEnd: number): OwBlockScan {
+  const suffixAt = new Map<number, string>();
+  const standaloneAt = new Map<number, string>();
+  const counts = new Map<string, number>();
+  const bump = (id: string) => counts.set(id, (counts.get(id) || 0) + 1);
+  for (let i = fmEnd >= 0 ? fmEnd + 1 : 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    const k = kinds[i];
+    if (
+      k === "blank" ||
+      k === "fo" ||
+      k === "fc" ||
+      k === "fi" ||
+      k === "code" ||
+      k === "other" ||
+      k === "hr" ||
+      k === "setext"
+    )
+      continue;
+    if (/^\s*>/.test(line)) continue; // 引用内由 nested render 处理
+    if (/^ {0,3}\[\^[^\]]+\]:/.test(line)) continue; // 脚注定义
+    if (looksLikeOwTableRow(line, rawLines[i + 1])) continue;
+
+    const standalone = k === "para" ? owStandaloneBlockId(line) : null;
+    if (standalone) {
+      if (i > 0 && rawLines[i - 1].trim() !== "" && kinds[i - 1] !== "blank") {
+        standaloneAt.set(i, standalone);
+        bump(standalone);
+      }
+      continue;
+    }
+    if (k !== "para" && k !== "head" && k !== "list") continue;
+    const sp = splitOwBlockIdSuffix(line);
+    if (sp.id) {
+      suffixAt.set(i, sp.id);
+      bump(sp.id);
+    }
+  }
+  return { suffixAt, standaloneAt, counts };
+}
+
+/** 补全/导航用：文档顺序的块 ID 列表（重名标 dup）。 */
+export function blockIdsOfSrc(src: string): BlockRef[] {
+  const lines = splitSrcLines(src);
+  const kinds = lineKinds(src);
+  const fmEnd = frontMatterEnd(lines);
+  const scan = scanOwBlockIds(lines, kinds, fmEnd);
+  const rows: BlockRef[] = [];
+  for (const [line, id] of [...scan.suffixAt, ...scan.standaloneAt]) rows.push({ id, line });
+  rows.sort((a, b) => a.line - b.line);
+  for (const row of rows) if ((scan.counts.get(row.id) || 0) > 1) row.dup = true;
+  return rows;
+}
+
 /** Rust headings() 的整体镜像（大纲/锚点权威坐标）：ATX + Setext（line 记段落首行）。 */
 export interface HeadInfo {
   sec: number;
@@ -1799,6 +1926,29 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
     }
   }
   const out: string[] = [];
+  const owScan = RO.obsidianSyntax ? scanOwBlockIds(lines, lineKinds(src), fmEnd) : null;
+  const seenBid = new Map<string, number>();
+  /** 块 ID 属性：首次出现不带 dup，后续同 ID 块标 data-block-id-dup（§18.4）。 */
+  const bidAttrFor = (id?: string): string => {
+    if (!id) return "";
+    const n = (seenBid.get(id) || 0) + 1;
+    seenBid.set(id, n);
+    return ` data-block-id="${escapeHtml(id)}"` + (n > 1 ? ' data-block-id-dup="1"' : "");
+  };
+  const bidIdAt = (line: number): string | undefined => owScan?.standaloneAt.get(line) ?? owScan?.suffixAt.get(line);
+  /** 独立 ID 行在块已输出后到达：把 ID/行尾挂到最后一块（列表容器、引用、表格、代码、标题等）。 */
+  const attachBidToLastOut = (id: string, endLine: number): boolean => {
+    const k = out.length - 1;
+    if (k < 0) return false;
+    let html = out[k];
+    if (html.includes("data-block-id=")) return true;
+    html = html.replace(/data-line-end="\d+"/, `data-line-end="${baseLine + endLine}"`);
+    html = html.replace(/^<([A-Za-z][^>]*)>/, (_m, attrs: string) => `<${attrs}${bidAttrFor(id)}>`);
+    out[k] = html;
+    return true;
+  };
+  let pendingSetextBid: string | undefined;
+  let paraBid: string | undefined;
   let i = 0;
   let secN = 0;
   const ks = newKindState(); // 行种类状态机：分支路由唯一权威（↔ Rust line_kinds）
@@ -1924,14 +2074,19 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
       const imgOnly = para.every((l) => isImgLine(l.trim()));
       // cmark 6.8：段落末行行尾空白不进输出（P0-CM #226——影响 <br> 后文对齐）
       const ps = para.slice();
+      const bidId = paraBid ?? bidIdAt(paraEnd);
+      // 行尾块 ID 只在段末行剥离；中间行的 ^id 仍按字面（§18.1「块最后一行」）。
+      if (ps.length && owScan?.suffixAt.has(paraEnd)) ps[ps.length - 1] = stripOwBlockIdText(ps[ps.length - 1]);
       if (ps.length) ps[ps.length - 1] = ps[ps.length - 1].replace(/[ \t]+$/, "");
+      const bid = bidAttrFor(bidId);
       // Obsidian 整行笔记/画布嵌入：live 模式升级为块级占位（static 模式只出卡片，见 §7.2）
       const wholeEmbed = !paraLazy && ps.length === 1 ? wholeLineBlockEmbed(ps[0]) : null;
       if (wholeEmbed) {
-        emitBlock(owBlockHtml(wholeEmbed, LA(paraStart, paraEnd)), paraStart, paraEnd);
+        emitBlock(owBlockHtml(wholeEmbed, LA(paraStart, paraEnd) + bid), paraStart, paraEnd);
         para = [];
         paraToLi = false;
         paraLazy = false;
+        paraBid = undefined;
         return;
       }
       // 图片行用空格拼接：软换行开关打开时也不产生 <br>（imgrow 恒横排）
@@ -1960,10 +2115,16 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
         }
         lastContentEntry = owner; // 空行归属：cmark 段落也是「最后一块内容」
         li.arr[li.tagIdx] = li.arr[li.tagIdx].replace(/data-line-end="\d+"/, `data-line-end="${baseLine + paraEnd}"`);
+        if (bid) {
+          // 列表项内续行也带 ID 时以最后出现的为准（§18.2「项内任意一行，取最后合法 token」）。
+          li.arr[li.tagIdx] = li.arr[li.tagIdx]
+            .replace(/ data-block-id(?:-dup)?="[^"]*"/g, "")
+            .replace(/^<li([^>]*)>/, (_m, attrs: string) => `<li${attrs}${bid}>`);
+        }
         if (paraEnd > lastListLine) lastListLine = paraEnd;
       } else {
         out.push(
-          (imgOnly ? `<p class="imgrow"${LA(paraStart, paraEnd)}>` : `<p${LA(paraStart, paraEnd)}>`) +
+          (imgOnly ? `<p class="imgrow"${LA(paraStart, paraEnd)}${bid}>` : `<p${LA(paraStart, paraEnd)}${bid}>`) +
             renderInline(joined, defs) +
             "</p>",
         );
@@ -1971,22 +2132,25 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
       para = [];
       paraToLi = false;
       paraLazy = false;
+      paraBid = undefined;
     }
   };
   const inline = (s: string) => renderInline(s, defs);
   /** ATX / Setext 两种标题共用出口；引用块内标题不占 data-sec 序号（CON-02 口径不变）。
    *  inItem=true（第三档 audit 5.2-c）：缩进到列表项内容列的标题**并进当前 <li>**、列表不断开
    *  （CC 5.2「项内容列的块级结构属于该项」；顶格标题仍走关闭列表的老路）。 */
-  const emitHeading = (lv: number, text: string, sLine: number, eLine: number, inItem = false) => {
+  const emitHeading = (lv: number, text: string, sLine: number, eLine: number, inItem = false, bidId?: string) => {
     flushPara();
+    const cleanText = RO.obsidianSyntax ? stripOwBlockIdText(text) : text;
+    const bid = bidAttrFor(bidId ?? bidIdAt(eLine));
     let html: string;
     if (nested) {
       // 引用块/提示块内的标题：照常渲染成标题元素，但绝不占用 data-sec 序号、不产出 id——
       // Rust headings() 按原始行判定（"> # x" 不是标题），两侧必须同坐标系（CON-02）
-      html = `<h${lv}${LA(sLine, eLine)}>${inline(text)}</h${lv}>`;
+      html = `<h${lv}${LA(sLine, eLine)}${bid}>${inline(cleanText)}</h${lv}>`;
     } else {
       secN++;
-      html = `<h${lv} id="sec-${secN}" data-sec="${secN}" data-sec-text="${escapeHtml(text)}"${LA(sLine, eLine)}>${inline(text)}</h${lv}>`;
+      html = `<h${lv} id="sec-${secN}" data-sec="${secN}" data-sec-text="${escapeHtml(cleanText)}"${LA(sLine, eLine)}${bid}>${inline(cleanText)}</h${lv}>`;
     }
     if (inItem) {
       emitBlock(html, sLine, eLine);
@@ -2053,6 +2217,33 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
       continue;
     }
     const kind = feed(line, i); // 行种类=路由权威；分支顺序与 Rust line_kinds 一致
+    // P2 独立 ID 行：仍喂状态机（坐标不变），渲染层消费为上一块的附着标记。
+    const standaloneBid = owScan?.standaloneAt.get(i);
+    if (standaloneBid) {
+      // Setext 标题的 ID 行必须留给下划线分支消费；不能先把上面的段落 flush 掉。
+      const nextIsSetext = i + 1 < lines.length && kind === "para" && /^ {0,3}(=+|-+)\s*$/.test(lines[i + 1]);
+      if (nextIsSetext && para.length) {
+        pendingSetextBid = standaloneBid;
+        i++;
+        continue;
+      }
+      if (listStack.length) {
+        // 顶格独立行位于列表之后：先收掉项内缓冲，再关闭列表并把 ID 挂到列表容器。
+        if (para.length) flushPara();
+        closeLists(i);
+        attachBidToLastOut(standaloneBid, i);
+      } else if (para.length) {
+        paraBid = standaloneBid;
+        paraEnd = i;
+        flushPara();
+      } else if (!attachBidToLastOut(standaloneBid, i)) {
+        // 孤儿 ID 行：没有可附着的块，按字面文本保留（不静默吞用户内容）
+        out.push(`<p${LA(i, i)}>${escapeHtml(line)}</p>`);
+      }
+      runStart = -1;
+      i++;
+      continue;
+    }
     if (docTop && FN?.starts.has(i)) {
       // 脚注定义块：不内联渲染；行照常喂状态机（Rust 视角它们是段落/项内容行），
       // 块内真任务的隐藏 data-task 占位打在定义位置（与 $$ 块同方案，勾选坐标系不漂）
@@ -2288,7 +2479,9 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
         s0 = runStart >= 0 ? runStart : Math.max(0, i - 1);
         text = lines.slice(s0, i).join(" ").trim();
       }
-      emitHeading(lv, text, s0, i);
+      const setextBid = pendingSetextBid ?? bidIdAt(i - 1);
+      pendingSetextBid = undefined;
+      emitHeading(lv, text, s0, i, false, setextBid);
       i++;
       continue;
     }
@@ -2392,6 +2585,7 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
       // 不是列表/标题/围栏行）→ 并入引用。Rust 视角这些行也是段落行，坐标不动。
       for (;;) {
         if (i >= lines.length || /^\s*$/.test(lines[i])) break;
+        if (owScan?.standaloneAt.has(i)) break; // 独立 ID 行属于引用块，不吞成懒延续
         const shadow = nextKind(lines[i], { ...ks, fence: null });
         if (shadow !== "para") break;
         feed(lines[i], i);
@@ -2423,7 +2617,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
       // 源编号=start 双保险：CommonMark 只有首项编号有意义；即便列表被标题/类型切换真实切断，
       // 新容器也从作者写的编号起算——"4. xxx" 永远不会再显示成 "1."（需求方 2026-11-17 缺陷）
       const startNum = type === "ol" ? (Number.isNaN(parseInt(li.marker, 10)) ? 1 : parseInt(li.marker, 10)) : 1; // 0 是合法起始值（#267，旧 ||1 把它吞成 1）
-      let text = li.text; // 空列表项：标记后无内容
+      let text = RO.obsidianSyntax ? stripOwBlockIdText(li.text) : li.text; // 空列表项：标记后无内容；块 ID 从项文本剥离
+      const listBid = bidIdAt(i);
       let task: boolean | null = null;
       // \s* 而非 \s+：Rust task_parts 只认 "[x]"/"[ ]" 本身，不强制 ] 后空白（如 "- [ ]x"）。
       // 这里若比 Rust 严格，该行不进序号坐标系，后续任务全部错一位（同 CON-01 的坑）。
@@ -2466,7 +2661,8 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
         }
         const arr = l.segs;
         const tagIdx = arr.length;
-        arr.push(`<li${attrs}${mnr}>`);
+        const bid = listBid ? bidAttrFor(listBid) : "";
+        arr.push(`<li${attrs}${mnr}${bid}>`);
         arr.push(inner);
         arr.push("</li>");
         l.openLi = { arr, tagIdx, closeIdx: tagIdx + 2 };

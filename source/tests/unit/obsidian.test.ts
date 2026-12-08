@@ -3,13 +3,24 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mdToHtml, renderEmbeddedHtml } from "../../src/lib/md.ts";
+import {
+  blockIdsOfSrc,
+  flipTaskInSrc,
+  headingsOfSrc,
+  lineKinds,
+  mdToHtml,
+  renderEmbeddedHtml,
+} from "../../src/lib/md.ts";
+import { resolveBlockId } from "../../src/lib/nav.ts";
 import {
   classifyOwTarget,
+  findOwTokenAt,
   normalizeOwHeading,
   owDisplayName,
   parseWiki,
   splitMdImageAlt,
+  splitOwBlockIdSuffix,
+  stripOwBlockIdText,
 } from "../../src/lib/obsidian.ts";
 
 const wiki = (src: string, i = 0) => {
@@ -51,6 +62,8 @@ test("Wiki 链接：目标 / 别名 / 锚点 / 默认显示文本", () => {
   const f = wiki("[[Note#^abc-1]]").piece;
   assert.equal(f.anchorKind, "block");
   assert.equal(f.anchor, "abc-1");
+  assert.equal(owDisplayName(f), "Note ^abc-1");
+  assert.equal(owDisplayName(wiki("[[#^abc-1]]").piece), "^abc-1");
 
   const g = wiki("[[Doc.pdf#page=3&height=400]]").piece;
   assert.equal(g.anchorKind, "pdf");
@@ -127,6 +140,85 @@ test("md.ts：Wiki 链接/图片/尺寸渲染 + 开关关闭按字面", () => {
   assert.ok(!off.includes("data-ow-"), off);
 });
 
+test("P2 块 ID：行尾/独立行/最后 token/转义/非法字符", () => {
+  assert.equal(splitOwBlockIdSuffix("段落 ^intro").id, "intro");
+  assert.equal(splitOwBlockIdSuffix("段落 ^intro").text, "段落");
+  assert.equal(splitOwBlockIdSuffix("段落 ^old ^new").id, "new");
+  assert.equal(splitOwBlockIdSuffix("段落 \\^literal").id, undefined);
+  assert.equal(splitOwBlockIdSuffix("^standalone").id, undefined, "独立行不按行尾形态");
+  assert.equal(stripOwBlockIdText("标题 ^steps"), "标题");
+  assert.equal(stripOwBlockIdText("标题 ^bad_id"), "标题 ^bad_id", "非法 ID 保留字面");
+  assert.equal(normalizeOwHeading("安装步骤 ^steps"), "安装步骤");
+
+  const refs = blockIdsOfSrc("第一段 ^a\n\n第二段 ^a\n^b\n");
+  assert.deepEqual(
+    refs.map((r) => [r.id, r.line]),
+    [
+      ["a", 0],
+      ["a", 2],
+      ["b", 3],
+    ],
+  );
+  assert.equal(refs[0].dup, true);
+});
+
+test("P2 块 ID：渲染附着、剥离与设置关闭", () => {
+  const p = mdToHtml("段落 ^intro");
+  assert.ok(p.includes('<p data-line-start="0" data-line-end="0" data-block-id="intro">段落</p>'), p);
+  assert.ok(!p.includes("^intro"), p);
+
+  const h = mdToHtml("### 安装步骤 ^steps");
+  assert.ok(h.includes('data-sec-text="安装步骤"') && h.includes('data-block-id="steps"'), h);
+
+  const li = mdToHtml("- [ ] 检查配置 ^task-1");
+  assert.ok(li.includes('<li class="task"') && li.includes('data-block-id="task-1"'), li);
+  assert.ok(li.includes("检查配置") && !li.includes("^task-1"), li);
+
+  const setext = mdToHtml("标题\n^sid\n---");
+  assert.ok(setext.includes('data-block-id="sid"') && setext.includes(">标题</h2>"), setext);
+
+  const standalone = mdToHtml("段落\n^pid");
+  assert.ok(standalone.includes('data-line-end="1" data-block-id="pid"'), standalone);
+
+  const table = mdToHtml("| a | b |\n|---|---|\n| 1 | 2 |\n^table-1");
+  assert.ok(table.includes('class="tw-tbl"') && table.includes('data-block-id="table-1"'), table);
+
+  const code = mdToHtml("```js\nx\n```\n^code-1");
+  assert.ok(code.includes('class="codeblock"') && code.includes('data-block-id="code-1"'), code);
+
+  const list = mdToHtml("- a\n- b\n^list-1");
+  assert.ok(list.includes('<ul data-line-start="0" data-line-end="2" data-block-id="list-1">'), list);
+
+  const dup = mdToHtml("第一段 ^a\n\n第二段 ^a");
+  assert.ok(dup.includes('data-block-id="a"'), dup);
+  assert.ok(dup.includes('data-block-id="a" data-block-id-dup="1"'), dup);
+
+  const off = mdToHtml("段落 ^intro", { obsidianSyntax: false });
+  assert.ok(off.includes("段落 ^intro") && !off.includes("data-block-id"), off);
+});
+
+test("P2 坐标契约：块 ID 不改变行种类/标题/任务坐标", () => {
+  const withIds = "# 标题 ^h\n\n- [ ] 任务 ^t\n\n段落 ^p\n";
+  const without = "# 标题\n\n- [ ] 任务\n\n段落\n";
+  assert.deepEqual(lineKinds(withIds), lineKinds(without));
+  const h = headingsOfSrc(withIds);
+  assert.equal(h.length, 1);
+  assert.equal(h[0].text, "标题 ^h", "解析层保留原始标题文本，展示层才剥离");
+  const flipped = flipTaskInSrc(withIds, 0);
+  assert.ok(flipped?.includes("[x] 任务 ^t"), flipped ?? "");
+  assert.equal(blockIdsOfSrc(withIds).length, 3);
+
+  const refs = blockIdsOfSrc("第一段 ^x\n\n第二段 ^x");
+  const hit = resolveBlockId(refs, "x");
+  assert.deepEqual(hit, { line: 0, duplicate: true });
+  assert.equal(resolveBlockId(refs, "nope"), null);
+
+  const token = findOwTokenAt("前面 [[Note#^b]] 后面", 8);
+  assert.equal(token?.piece.target, "Note");
+  assert.equal(token?.piece.anchorKind, "block");
+  assert.equal(findOwTokenAt("`[[Note]]`", 4)?.piece.target, "Note");
+});
+
 test("md.ts：整行嵌入升级 / static 模式只出卡片 / 嵌入正文无宿主坐标", () => {
   const live = mdToHtml("![[Note#章节]]", { embed: "live" });
   assert.ok(live.includes('data-ow-embed="note"'), live);
@@ -137,12 +229,20 @@ test("md.ts：整行嵌入升级 / static 模式只出卡片 / 嵌入正文无�
   assert.ok(!stat.includes('data-ow-state="loading"'), stat);
   assert.ok(stat.includes("ow-embed-inline"), stat);
 
-  const emb = renderEmbeddedHtml("---\ntitle: x\n---\n\n# A\n\n- [ ] task\n\n![](a.png)", {
+  const blockEmbed = mdToHtml("![[Note#^quote-1]]", { embed: "live" });
+  assert.ok(
+    blockEmbed.includes('data-ow-embed="note"') && blockEmbed.includes('data-ow-anchor-kind="block"'),
+    blockEmbed,
+  );
+  assert.ok(blockEmbed.includes('data-ow-anchor="quote-1"'), blockEmbed);
+
+  const emb = renderEmbeddedHtml("---\ntitle: x\n---\n\n# A\n\n- [ ] task\n\n段落 ^b\n\n![](a.png)", {
     basePath: "C:/vault/Note.md",
     depth: 1,
   });
   assert.ok(emb.includes('class="ow-embed-body"'), emb);
   assert.ok(emb.includes("<h1>A</h1>"), emb);
+  assert.ok(emb.includes('data-block-id="b"'), "块嵌入提取依赖嵌入渲染保留块 ID");
   assert.ok(!emb.includes("data-sec"), emb);
   assert.ok(!emb.includes("data-task"), emb);
   assert.ok(!emb.includes("data-line-start"), emb);

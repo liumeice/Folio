@@ -67,7 +67,7 @@ export function owKindOf(p: OwPiece): OwKind {
  *  目标里显式写了扩展名（如 `[[Guide.md]]`）时保留，显示 `Guide.md`；没写时按原 basename。 */
 export function owDisplayName(p: OwPiece): string {
   if (p.alias) return p.alias;
-  if (!p.target) return p.anchor || p.raw;
+  if (!p.target) return p.anchorKind === "block" && p.anchor ? "^" + p.anchor : p.anchor || p.raw;
   const nice = owBaseName(p.target);
   if (p.anchorKind === "pdf") return nice;
   if (p.anchorKind === "heading" && p.anchor) return nice + " > " + p.anchor.split("#").join(" > ");
@@ -126,7 +126,7 @@ export function parseWiki(src: string, i: number): WikiParse | null {
     anchor = first.slice(hash + 1);
     const id = anchor.startsWith("^") ? anchor.slice(1) : "";
     if (id) {
-      anchorKind = /^[A-Za-z0-9-]+$/.test(id) ? "block" : "heading";
+      anchorKind = isOwBlockId(id) ? "block" : "heading";
       anchor = id;
     } else if (anchor.startsWith("##")) {
       anchorKind = "unsupported";
@@ -197,9 +197,63 @@ export function splitMdImageAlt(label: string): { alt: string; width?: number; h
   return { alt: raw };
 }
 
+/* ── P2 块 ID（§18.1）纯文本口径 ─────────────────────────────────────────── */
+export const OW_BLOCK_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+
+export function isOwBlockId(id: string): boolean {
+  return OW_BLOCK_ID_RE.test(String(id));
+}
+
+/** 行尾块 ID：`<内容><空白>^id`；返回剥离后的文本与 id。`\^id`、空内容不识别。 */
+export function splitOwBlockIdSuffix(line: string): { text: string; id?: string } {
+  const s = String(line);
+  const m = /(^|[ \t])\^([A-Za-z0-9-]{1,64})[ \t]*$/.exec(s);
+  if (!m) return { text: s };
+  const before = s.slice(0, m.index);
+  if (!before.trim()) return { text: s }; // 纯 ^id 是独立行形态，不是行尾形态
+  return { text: before.replace(/[ \t]+$/, ""), id: m[2] };
+}
+
+/** 只去掉一个行尾合法块 ID（含前置空白）；不是块 ID 时原样返回。 */
+export function stripOwBlockIdText(s: string): string {
+  return splitOwBlockIdSuffix(s).text;
+}
+
+/** 独立 ID 行：顶格 `^id`，前后不能再有内容（缩进不识别）。 */
+export function owStandaloneBlockId(line: string): string | null {
+  const m = /^\^([A-Za-z0-9-]{1,64})[ \t]*$/.exec(String(line));
+  return m ? m[1] : null;
+}
+
+/** 在整篇源码中找覆盖 pos 的 Wiki token（编辑器 Ctrl+Click / Ctrl+Enter 用）。 */
+export function findOwTokenAt(src: string, pos: number): { piece: OwPiece; start: number; end: number } | null {
+  const text = String(src);
+  let lineStart = 0;
+  const n = text.length;
+  while (lineStart <= n) {
+    let lineEnd = text.indexOf("\n", lineStart);
+    if (lineEnd < 0) lineEnd = n;
+    const line = text.slice(lineStart, lineEnd);
+    for (let j = 0; j < line.length; j++) {
+      const c = line[j];
+      if (c !== "[" && c !== "!") continue;
+      if (c === "[" && j > 0 && line[j - 1] === "!") continue; // 嵌入从 ! 起算
+      const w = parseWiki(line, j);
+      if (!w) continue;
+      const start = lineStart + j;
+      const end = lineStart + w.end;
+      if (pos >= start && pos <= end) return { piece: w.piece, start, end };
+      j = w.end - 1;
+    }
+    if (lineEnd >= n) break;
+    lineStart = lineEnd + 1;
+  }
+  return null;
+}
+
 /** 标题归一（§4.5）：去行内标记 → 折叠空白 → trim → 小写。 */
 export function normalizeOwHeading(input: string): string {
-  return String(input)
+  return stripOwBlockIdText(String(input))
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")

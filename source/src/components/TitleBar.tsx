@@ -16,6 +16,7 @@ import {
 } from "../lib/actions";
 import { t, tp } from "../lib/i18n";
 import { type Tab, useStore } from "../lib/store";
+import { dropIndex } from "../lib/tabOrder";
 import * as ui from "../lib/ui";
 import { APP_VERSION, IS_DEV } from "../lib/version";
 
@@ -416,6 +417,214 @@ export default function TitleBar() {
     if (tab) void s.closeTab(tab.docId);
   }
 
+  /* ── 页签拖拽排序（2026-12-08）────────────────────────────────────────────
+   * 指针拖动超过阈值才进入拖拽，避免抢走单击切换；原页签留位淡化，
+   * 浮层只做水平移动，光标条贴在浮层左侧且不叠在其上，松手才写一次顺序（会话 effect 负责持久化）。
+   * 页签自身没有 data-tauri-drag-region，不会被 Tauri 当成拖窗口区域。 */
+  interface TabGhost {
+    tab: Tab;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }
+  const [tabGhost, setTabGhost] = createSignal<TabGhost | null>(null);
+  const [tabLineX, setTabLineX] = createSignal(0);
+  let tabsEl: HTMLDivElement | undefined;
+  let dragCleanup: (() => void) | null = null;
+  /** 拖拽结束后的合成 click 不得当成「切换页签」；下一次按下时复位。 */
+  let suppressTabClick = false;
+
+  /** 以拖拽浮层的左缘为准找插入间隙：落在哪个页签的水平范围内，就插到它前面。
+   *  这样光标条永远在该页签左缘（浮层左侧），不会跑到浮层下面。 */
+  function tabSlotAtLeft(left: number): number {
+    if (!tabsEl) return 0;
+    const els = [...tabsEl.querySelectorAll<HTMLElement>(".tab")];
+    for (let i = 0; i < els.length; i++) {
+      const r = els[i].getBoundingClientRect();
+      if (left < r.left) return i;
+      if (left <= r.right) return i;
+    }
+    return els.length;
+  }
+
+  /** 磁吸落点 x：插到第 slot 项之前；slot=n 时贴最后一项右侧。 */
+  function tabSlotX(slot: number): number | null {
+    if (!tabsEl) return null;
+    const els = [...tabsEl.querySelectorAll<HTMLElement>(".tab")];
+    if (!els.length) return null;
+    if (slot >= els.length) return els[els.length - 1].getBoundingClientRect().right;
+    return els[Math.max(0, slot)].getBoundingClientRect().left;
+  }
+
+  function beginTabDrag(e: PointerEvent, tab: Tab, el: HTMLElement) {
+    // 任何新的按下都意味着上一轮拖拽的合成 click 已经过去（或不该再拦截）
+    suppressTabClick = false;
+    if (e.button !== 0 || (e.target as Element | null)?.closest(".tabx")) return;
+    if (dragCleanup || tabGhost() || s.tabs().length < 2) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pid = e.pointerId;
+    let dragging = false;
+    let lastX = startX;
+    let lastY = startY;
+    let offX = 0;
+    let top = 0;
+    let width = 0;
+    let height = 0;
+    let slot = 0;
+    let edge = 0;
+    let scrollRaf = 0;
+    let ghostLeft = startX;
+    let lineX = 0;
+    let lineTarget = 0;
+    let lineInit = false;
+    let lineRaf = 0;
+
+    const drawLine = () => {
+      // 兜底：极少数拖到页签条最左侧时，磁吸点可能跑到浮层右边，仍夹回浮层左侧
+      setTabLineX(Math.min(lineX, ghostLeft - 4));
+    };
+
+    // 光标条磁吸缓动：目标间隙跳变时用逐帧插值滑过去，不硬切。
+    const stepLine = () => {
+      lineRaf = 0;
+      const d = lineTarget - lineX;
+      if (Math.abs(d) < 0.5) {
+        lineX = lineTarget;
+        drawLine();
+        return;
+      }
+      lineX += d * 0.42;
+      drawLine();
+      lineRaf = requestAnimationFrame(stepLine);
+    };
+
+    const sync = () => {
+      if (!dragging) return;
+      // 浮层平滑跟随指针（只水平），不参与磁吸。
+      ghostLeft = lastX - offX;
+      setTabGhost({ tab, x: ghostLeft, y: top, width, height });
+      // 光标条按浮层左缘磁吸到页签间隙。
+      slot = tabSlotAtLeft(ghostLeft);
+      const snap = tabSlotX(slot);
+      lineTarget = (snap ?? ghostLeft) - 4;
+      if (!lineInit) {
+        lineX = lineTarget;
+        lineInit = true;
+        drawLine();
+      } else if (!lineRaf && Math.abs(lineTarget - lineX) >= 0.5) {
+        lineRaf = requestAnimationFrame(stepLine);
+      }
+    };
+
+    // 拖到页签条左右边缘时自动滚动，保证被裁掉的页签也能成为落点。
+    const scrollTick = () => {
+      scrollRaf = 0;
+      if (!dragging || !tabsEl || !edge) return;
+      const before = tabsEl.scrollLeft;
+      tabsEl.scrollLeft += edge * 10;
+      if (tabsEl.scrollLeft === before) {
+        edge = 0; // 已到两端：停止空转，指针再动时 updateEdge 会重新触发
+        return;
+      }
+      sync();
+      scrollRaf = requestAnimationFrame(scrollTick);
+    };
+    const updateEdge = () => {
+      if (!tabsEl) return;
+      const r = tabsEl.getBoundingClientRect();
+      if (lastY < r.top - 24 || lastY > r.bottom + 24) edge = 0;
+      else edge = lastX < r.left + 30 ? -1 : lastX > r.right - 30 ? 1 : 0;
+      if (edge && !scrollRaf) scrollRaf = requestAnimationFrame(scrollTick);
+    };
+
+    function finish(commit: boolean) {
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+      if (lineRaf) cancelAnimationFrame(lineRaf);
+      lineRaf = 0;
+      lineInit = false;
+      try {
+        if (el.hasPointerCapture(pid)) el.releasePointerCapture(pid);
+      } catch {
+        /* ignore */
+      }
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", onKey, true);
+      document.body.classList.remove("tab-dragging");
+      if (dragging) {
+        suppressTabClick = true; // pointerup 之后的合成 click 仍可能落在页签上
+        if (commit) {
+          const all = s.tabs();
+          const from = all.findIndex((x) => x.docId === tab.docId);
+          if (from >= 0) {
+            const to = dropIndex(from, slot, all.length);
+            if (to !== from) s.moveTab(tab.docId, to);
+          }
+        }
+      }
+      dragging = false;
+      setTabGhost(null);
+      dragCleanup = null;
+    }
+
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (!dragging) {
+        // 只认横向位移：纵向拖动不启动页签拖拽
+        if (Math.abs(lastX - startX) < 5) return;
+        dragging = true;
+        const r = el.getBoundingClientRect();
+        width = r.width;
+        height = r.height;
+        top = r.top;
+        offX = startX - r.left;
+        document.body.classList.add("tab-dragging");
+        closeTabMenu();
+        ui.setMenuOpen(null);
+      }
+      updateEdge();
+      sync();
+    };
+
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (dragging) sync();
+      finish(true);
+    };
+    const cancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      finish(false);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || !dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      finish(false);
+    };
+
+    // 指针捕获：拖出窗口/页签条后仍能收到 move/up，松手不会把拖拽卡住
+    try {
+      el.setPointerCapture(pid);
+    } catch {
+      /* 合成事件或旧内核不支持：window 监听仍覆盖窗口内拖拽 */
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", onKey, true);
+    dragCleanup = () => finish(false);
+  }
+
+  onCleanup(() => dragCleanup?.());
+
   // 目标页签被其他路径关掉时，菜单自动收起
   createEffect(() => {
     const m = tabMenu();
@@ -610,7 +819,15 @@ export default function TitleBar() {
 
       {/* data-tauri-drag-region：Tauri 只对「被点中的那个元素」查属性（不冒泡）——tabs 条是
           header 里最宽的"空白区"，缺这属性时 Tab 可见段整条拖不动窗口（需求反馈 #2） */}
-      <div class="tabs" data-tauri-drag-region role="tablist" aria-label={t("titlebar.tabs")}>
+      <div
+        class="tabs"
+        data-tauri-drag-region
+        role="tablist"
+        aria-label={t("titlebar.tabs")}
+        ref={(el) => {
+          tabsEl = el;
+        }}
+      >
         <For each={s.tabs()}>
           {(tab) => (
             <div
@@ -619,9 +836,19 @@ export default function TitleBar() {
               role="tab"
               aria-selected={s.activeTabId() === tab.docId}
               tabIndex={s.activeTabId() === tab.docId ? 0 : -1}
-              classList={{ on: s.activeTabId() === tab.docId }}
-              title={tab.path + "\n" + t("titlebar.tab.switch")}
+              classList={{
+                on: s.activeTabId() === tab.docId,
+                "tab-drag-src": tabGhost()?.tab.docId === tab.docId,
+              }}
+              title={
+                tab.path + "\n" + t("titlebar.tab.switch") + (s.tabs().length > 1 ? "\n" + t("titlebar.tab.drag") : "")
+              }
               onClick={() => {
+                // 拖拽松手后的合成 click 不得切换页签
+                if (suppressTabClick) {
+                  suppressTabClick = false;
+                  return;
+                }
                 if (s.activeTabId() !== tab.docId) void s.openPath(tab.path);
               }}
               onContextMenu={(e) => {
@@ -635,6 +862,7 @@ export default function TitleBar() {
                   void openTabMenu(e.currentTarget as HTMLElement, tab);
                 }
               }}
+              onPointerDown={(e) => beginTabDrag(e, tab, e.currentTarget as HTMLElement)}
               onMouseDown={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
@@ -654,6 +882,10 @@ export default function TitleBar() {
                 title={t("titlebar.tab.close")}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (suppressTabClick) {
+                    suppressTabClick = false;
+                    return;
+                  }
                   void s.closeTab(tab.docId);
                 }}
               >
@@ -742,6 +974,34 @@ export default function TitleBar() {
           </i>
         </div>
       </div>
+      <Portal mount={document.body}>
+        <Show when={tabGhost()}>
+          {(g) => (
+            <>
+              {/* 光标条磁吸到页签间隙并缓动；始终在浮层左侧，z-index 低于浮层 */}
+              <div
+                class="tab-drop-line"
+                style={{
+                  left: `${tabLineX()}px`,
+                  top: `${g().y + 4}px`,
+                  height: `${Math.max(0, g().height - 8)}px`,
+                }}
+                aria-hidden="true"
+              />
+              <div
+                class="tab tab-ghost"
+                style={{ left: `${g().x}px`, top: `${g().y}px`, width: `${g().width}px` }}
+                aria-hidden="true"
+              >
+                <svg class="ico ico-14 fi">
+                  <use href="#i-md" />
+                </svg>
+                <span class="tn">{g().tab.fileName}</span>
+              </div>
+            </>
+          )}
+        </Show>
+      </Portal>
       <Portal mount={document.body}>
         <Show when={tabMenu()}>
           {(m) => {
