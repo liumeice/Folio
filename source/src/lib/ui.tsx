@@ -21,6 +21,17 @@ export const [keysOpen, setKeysOpen] = createSignal(false);
 export const [aboutOpen, setAboutOpen] = createSignal(false);
 export const [propsOpen, setPropsOpen] = createSignal(false);
 export const [imgSrc, setImgSrc] = createSignal<string | null>(null);
+/* 翻译对话框（v0.3）：模态四态；范围由菜单入口决定。 */
+export const [translateOpen, setTranslateOpen] = createSignal(false);
+export const [translateScope, setTranslateScope] = createSignal<"doc" | "folder">("doc");
+export function openTranslate(scope: "doc" | "folder") {
+  setTranslateScope(scope);
+  setTranslateOpen(true);
+}
+let translateCloser: (() => boolean) | undefined;
+export function registerTranslateCloser(fn: (() => boolean) | undefined) {
+  translateCloser = fn;
+}
 
 /* 复制成功浮层（§8.3 v1.1 追加）：窗口中央小卡，2 秒自动消失；不再贴状态栏下沿弹 toast */
 export const [copyPop, setCopyPop] = createSignal<{ msg: string; link?: string } | null>(null);
@@ -354,6 +365,7 @@ export function anyOverlayOpen() {
     pickReq() != null ||
     askReq() != null ||
     settingsOpen() ||
+    translateOpen() ||
     menuOpen() != null ||
     ctxMenu() != null
   );
@@ -384,6 +396,12 @@ export function closeTopOverlay(): boolean {
   }
   if (pickReq()) {
     finishPick(null);
+    return true;
+  }
+  // 翻译对话框的取消确认也走 ask：ask 必须先于 translate 处理
+  if (translateOpen()) {
+    if (translateCloser?.()) return true;
+    setTranslateOpen(false);
     return true;
   }
   if (searchOpen()) {

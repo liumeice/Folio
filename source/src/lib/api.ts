@@ -2,7 +2,7 @@
  * localStorage + 内置示例，保证 UI 可在无 Rust 工具链的环境开发验证。
  * 回退层不是产品特性 —— 正式版一切以 Rust 为准。 */
 
-import { DEFAULT_SETTINGS } from "./defaults";
+import { DEFAULT_SETTINGS, normalizeSettings } from "./defaults";
 import type { MessageKey } from "./i18n/index.ts";
 import { locale, t } from "./i18n/index.ts";
 import type { ApiError, Locale } from "./i18n/types.ts";
@@ -246,7 +246,7 @@ async function apiGetSettings(): Promise<Settings> {
   return isTauri ? invoke("get_settings") : mock.settings();
 }
 async function apiSetSettings(settings: Settings): Promise<void> {
-  if (isTauri) await invoke("set_settings", { settings });
+  if (isTauri) await invoke("set_settings", { settings: normalizeSettings(settings) });
   else mock.setSettings(settings);
 }
 /* 内置文档（welcome/guide）语言同步（i18n P5，设计 §4.10）：前端在设置加载解析出 UI locale 后
@@ -307,6 +307,10 @@ function sanitizeSettings(raw: unknown): Settings | null {
     allowed.includes(v as T) ? (v as T) : fallback;
   const posInt = (v: unknown): number | null =>
     typeof v === "number" && Number.isFinite(v) ? Math.max(1, Math.min(Math.floor(v), 1_000_000)) : null;
+  const trRaw = o.translation && typeof o.translation === "object" ? (o.translation as Record<string, unknown>) : {};
+  const TR = D.translation;
+  const trNum = (v: unknown, min: number, max: number, fallback: number): number =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.round(v))) : fallback;
   return {
     theme: en(o.theme, ["dark", "light", "sepia"] as const, D.theme),
     accent:
@@ -334,6 +338,24 @@ function sanitizeSettings(raw: unknown): Settings | null {
     showEditPencil: typeof o.showEditPencil === "boolean" ? o.showEditPencil : D.showEditPencil,
     showLineNumbers: typeof o.showLineNumbers === "boolean" ? o.showLineNumbers : D.showLineNumbers,
     language: en(o.language, ["auto", "zh-CN", "en-US"] as const, D.language),
+    translation: {
+      defaultProviderId: typeof trRaw.defaultProviderId === "string" ? trRaw.defaultProviderId : TR.defaultProviderId,
+      targetLang: typeof trRaw.targetLang === "string" ? trRaw.targetLang : TR.targetLang,
+      suffixStyle: en(trRaw.suffixStyle, ["tag", "name"] as const, TR.suffixStyle),
+      conflictPolicy: en(trRaw.conflictPolicy, ["number", "ask", "overwrite"] as const, TR.conflictPolicy),
+      translateFrontmatter:
+        typeof trRaw.translateFrontmatter === "boolean" ? trRaw.translateFrontmatter : TR.translateFrontmatter,
+      addTranslatedMetadata:
+        typeof trRaw.addTranslatedMetadata === "boolean" ? trRaw.addTranslatedMetadata : TR.addTranslatedMetadata,
+      openAfterSave: typeof trRaw.openAfterSave === "boolean" ? trRaw.openAfterSave : TR.openAfterSave,
+      outputMode: en(trRaw.outputMode, ["same_dir", "other_dir"] as const, TR.outputMode),
+      outputDir: typeof trRaw.outputDir === "string" ? trRaw.outputDir : null,
+      preserveStructure: typeof trRaw.preserveStructure === "boolean" ? trRaw.preserveStructure : TR.preserveStructure,
+      chunkChars: trNum(trRaw.chunkChars, 500, 8000, TR.chunkChars),
+      concurrency: trNum(trRaw.concurrency, 1, 8, TR.concurrency),
+      glossaryText: typeof trRaw.glossaryText === "string" ? trRaw.glossaryText : "",
+      customPrompt: typeof trRaw.customPrompt === "string" ? trRaw.customPrompt : "",
+    },
   };
 }
 

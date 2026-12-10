@@ -5,11 +5,12 @@ members = [
   "crates/folio-db",
   "crates/folio-fs",
   "crates/folio-search",
+  "crates/folio-translate",
   "src-tauri",
 ]
 
 [workspace.package]
-version = "1.0.9"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.100"
 license = "MIT"
@@ -28,6 +29,7 @@ folio-core = { path = "crates/folio-core" }
 folio-db = { path = "crates/folio-db" }
 folio-fs = { path = "crates/folio-fs" }
 folio-search = { path = "crates/folio-search" }
+folio-translate = { path = "crates/folio-translate" }
 
 # dev profile 保持可调试；release 对齐原型契约（LTO fat）
 [profile.release]

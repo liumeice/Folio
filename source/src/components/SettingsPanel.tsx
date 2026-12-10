@@ -12,8 +12,10 @@ import { t, tp } from "../lib/i18n";
 import { formatNumber } from "../lib/i18n/format";
 import { activeDomain, bump, GROUPS, ITEMS, resetPatch, type SettingItem } from "../lib/settings-spec";
 import { useStore } from "../lib/store";
+import { translationPanel } from "../lib/translation/panelBridge";
 import * as ui from "../lib/ui";
 import LangSelect from "./LangSelect";
+import TranslationSettings from "./TranslationSettings";
 
 /** 三张主题卡的迷你预览配色（纹路第 1/4 条走 var(--accent)，随所选强调色实时变；其余为各主题中性色） */
 /** 确认框里的数据库文件大小：按 B/KB/MB 取一档，保留 1 位小数 */
@@ -187,7 +189,12 @@ export default function SettingsPanel() {
   const isDisabled = (item: SettingItem) => !!item.parentKey && !itemOn(item.parentKey);
   const hasSub = (item: SettingItem) => ITEMS.some((i) => i.parentKey === item.key);
   const [active, setActive] = createSignal<string>(GROUPS[0]?.id ?? "appearance");
+  const isTranslation = () => active() === "translation";
+  const normalGroups = GROUPS.filter((g) => g.id !== "translation");
   let baseline: ReturnType<typeof s.settings> | null = null;
+  /** 只有本次打开设置期间真正进过翻译页，点「确定」才提交翻译草稿；
+   *  否则仅改主题等普通设置也会把翻译页自动播种的 Provider 一并落库。 */
+  let translationVisited = false;
 
   // CON-03：快照只依赖 settingsOpen 的「打开」沿。此前 effect 里裸读 s.settings()，
   // 任何一次改设置都会重跑本 effect 并把基线刷成"刚改完的值"——撤销成了空操作。
@@ -196,8 +203,13 @@ export default function SettingsPanel() {
     on(ui.settingsOpen, (open) => {
       if (open) {
         baseline = untrack(() => ({ ...s.settings() }));
+        translationVisited = isTranslation();
+        translationPanel.reload?.();
         queueMicrotask(onBodyScroll); // 打开时先按当前滚动位置校准一次高亮
-      } else s.flushSettings(); // 任何关闭路径（确定/取消/Esc/遮罩）都把待写设置落库
+      } else {
+        s.flushSettings(); // 任何关闭路径（确定/取消/Esc/遮罩）都把待写设置落库
+        translationPanel.close?.(); // 未提交的翻译草稿在关闭时回滚
+      }
     }),
   );
 
@@ -205,8 +217,9 @@ export default function SettingsPanel() {
    * 判定线=详情区视口顶 + 12px：最后一个「标题已越过判定线」的分组为当前组；
    * 滚到底时强制最后一组（末组内容短、标题永远到不了判定线的场景）。 */
   let bodyEl: HTMLDivElement | undefined;
+  let spyMuteUntil = 0;
   function onBodyScroll() {
-    if (!bodyEl) return;
+    if (!bodyEl || isTranslation() || Date.now() < spyMuteUntil) return;
     const line = bodyEl.getBoundingClientRect().top + 12;
     const secs = [...bodyEl.querySelectorAll<HTMLElement>(".st-group")];
     if (!secs.length) return;
@@ -221,7 +234,14 @@ export default function SettingsPanel() {
 
   function goGroup(gid: string) {
     setActive(gid);
-    document.getElementById(`cfg-${gid}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (gid === "translation") {
+      translationVisited = true;
+      return;
+    }
+    spyMuteUntil = Date.now() + 650; // 平滑滚动期间不要被滚动监听抢回上一组
+    requestAnimationFrame(() =>
+      document.getElementById(`cfg-${gid}`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
   }
 
   async function onExport() {
@@ -285,9 +305,19 @@ export default function SettingsPanel() {
   }
   /* 取消 = 恢复打开面板时的快照并关闭窗口（需求方 2026-11-18：撤销更改→取消）。
    * 不弹 toast：窗子一关、界面回退本身就是反馈，取消类操作零打扰（§5.3）。 */
-  function onCancel() {
+  async function onCancel() {
     if (baseline) s.saveSettings(baseline);
     s.flushSettings(); // 回滚也必须立即落库，不能等防抖
+    translationPanel.close?.();
+    ui.setSettingsOpen(false);
+  }
+
+  async function onOk() {
+    if (translationVisited && translationPanel.commit) {
+      const ok = await translationPanel.commit();
+      if (!ok) return;
+    }
+    s.flushSettings();
     ui.setSettingsOpen(false);
   }
 
@@ -309,12 +339,20 @@ export default function SettingsPanel() {
           </div>
           <For each={GROUPS}>
             {(g) => (
-              <button type="button" class="stab" classList={{ on: active() === g.id }} onClick={() => goGroup(g.id)}>
-                <svg class="ico ico-14" aria-hidden="true">
-                  <use href={`#${g.icon}`} />
-                </svg>
-                {t(g.titleKey)}
-              </button>
+              <>
+                <Show when={g.id === "translation"}>
+                  <span class="stab-sep" aria-hidden="true" />
+                </Show>
+                <button type="button" class="stab" classList={{ on: active() === g.id }} onClick={() => goGroup(g.id)}>
+                  <svg class="ico ico-14" aria-hidden="true">
+                    <use href={`#${g.icon}`} />
+                  </svg>
+                  {t(g.titleKey)}
+                  <Show when={g.isNew}>
+                    <span class="stab-new">{t("settings.translation.new")}</span>
+                  </Show>
+                </button>
+              </>
             )}
           </For>
         </nav>
@@ -322,8 +360,12 @@ export default function SettingsPanel() {
         <div class="st-main">
           <header class="st-head">
             <div class="st-headtext">
-              <div class="st-title">{t("settings.panel.title")}</div>
-              <div class="st-desc">{t("settings.panel.desc")}</div>
+              <div class="st-title">
+                {isTranslation() ? t("settings.translation.pageTitle") : t("settings.panel.title")}
+              </div>
+              <div class="st-desc">
+                {isTranslation() ? t("settings.translation.pageDesc") : t("settings.panel.desc")}
+              </div>
             </div>
             <span class="st-spacer" />
             <button
@@ -348,7 +390,12 @@ export default function SettingsPanel() {
             </button>
             {/* §8.2 按钮组口径：等宽、取消（dismiss）居左、主操作居右 */}
             <span class="mfb">
-              <button type="button" class="st-action" title={t("settings.panel.cancelTitle")} onClick={onCancel}>
+              <button
+                type="button"
+                class="st-action"
+                title={t("settings.panel.cancelTitle")}
+                onClick={() => void onCancel()}
+              >
                 <svg class="ico ico-14">
                   <use href="#i-x" />
                 </svg>
@@ -358,10 +405,7 @@ export default function SettingsPanel() {
                 type="button"
                 class="st-action primary"
                 title={t("settings.panel.okTitle")}
-                onClick={() => {
-                  s.flushSettings();
-                  ui.setSettingsOpen(false);
-                }}
+                onClick={() => void onOk()}
               >
                 <svg class="ico ico-14">
                   <use href="#i-check" />
@@ -371,8 +415,8 @@ export default function SettingsPanel() {
             </span>
           </header>
 
-          <div class="st-body" ref={bodyEl} onScroll={onBodyScroll}>
-            <For each={GROUPS}>
+          <div class="st-body" id="st-body" ref={bodyEl} onScroll={onBodyScroll} hidden={isTranslation()}>
+            <For each={normalGroups}>
               {(g) => (
                 <Show when={items(g.id).length > 0}>
                   <section class="st-group" id={`cfg-${g.id}`}>
@@ -427,12 +471,21 @@ export default function SettingsPanel() {
             </div>
           </div>
 
+          <div class="st-body" id="st-translate-body" hidden={!isTranslation()}>
+            <TranslationSettings />
+          </div>
+
           <footer class="st-foot">
             <button
               type="button"
               class="st-action"
-              title={t("settings.panel.resetTitle")}
+              title={isTranslation() ? t("settings.translation.resetTitle") : t("settings.panel.resetTitle")}
               onClick={() => {
+                if (isTranslation()) {
+                  translationPanel.reset?.();
+                  s.toast(t("settings.translation.resetDone"));
+                  return;
+                }
                 s.saveSettings(resetPatch());
                 s.toast(t("settings.panel.defaultsRestored"));
               }}
@@ -440,7 +493,11 @@ export default function SettingsPanel() {
               {t("settings.panel.reset")}
             </button>
             <span class="st-spacer" />
-            <span class="st-foot-hint">{t("settings.panel.footer", { count: ITEMS.length })}</span>
+            <span class="st-foot-hint">
+              {isTranslation()
+                ? t("settings.translation.footerHint")
+                : t("settings.panel.footer", { count: ITEMS.length })}
+            </span>
           </footer>
         </div>
       </div>

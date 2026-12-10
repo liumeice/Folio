@@ -190,6 +190,9 @@ export interface Store {
   schedulePosition(): void;
   flushPosition(): Promise<void>;
   providePositionSource(fn: () => Position | null): void;
+  /** 清掉内存里的精确像素位（scrollY），迫使页签恢复走源码行链。
+   *  排版/视口变化后旧像素已失真，不能继续作为同布局恢复依据。 */
+  forgetScrollY(): void;
   back(): Promise<void>;
   forward(): Promise<void>;
   clearNav(): void;
@@ -375,6 +378,21 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   function providePositionSource(fn: () => Position | null) {
     posSource = fn;
   }
+  function forgetScrollY() {
+    setPositionsMap((m) => {
+      let changed = false;
+      const next: Record<number, Position> = { ...m };
+      for (const key of Object.keys(next)) {
+        const id = Number(key);
+        const p = next[id];
+        if (p?.scrollY != null) {
+          next[id] = { ...p, scrollY: null };
+          changed = true;
+        }
+      }
+      return changed ? next : m;
+    });
+  }
   function schedulePosition() {
     if (!posSource || mode() === "edit") return;
     window.clearTimeout(posTimer);
@@ -426,6 +444,13 @@ export function StoreProvider(props: ParentProps): JSX.Element {
   function setDoc(doc: DocFull, insertAfterActive = false) {
     cancelDraftTimers(); // 切文档：上一文档的防抖快照不得落到新文档状态上
     const prev = current();
+    // 同一文档正文变了（保存/格式化/外部重载）：旧像素位不再代表同一版式，页签恢复退回行链。
+    if (prev && prev.meta.id === doc.meta.id && prev.src !== doc.src) {
+      setPositionsMap((m) => {
+        const p = m[doc.meta.id];
+        return p && p.scrollY != null ? { ...m, [doc.meta.id]: { ...p, scrollY: null } } : m;
+      });
+    }
     // 大纲折叠状态（2026-11-18）：只在大纲真的变化时清空。sec 按顺序编号，
     // 增删标题后旧键会错位；勾选任务等「正文变、大纲不变」的更新保留用户的树。
     if (
@@ -584,15 +609,19 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     } else {
       const pos = positionOf(doc);
       if (pos) {
-        // v1.2 主链：章节行偏移（抗标题上方增删）；无锚旧行退回 secOff/ratio 老链（方案 §4.3）
+        // 页签来回切是「同布局」恢复：优先用采集瞬间的精确 scrollTop。
+        // line↔px 不是严格互逆，逐次走行链会让两个页签各自向块顶收缩，表现为越切越滚。
+        // scrollY 只在本次会话有效；换字号/栏宽/窗口后由 Reader 调 forgetScrollY 作废。
         setNavRequest(
-          navForRestorePos(pos, doc.outline, srcLines(doc.src)) ?? {
-            kind: "restore",
-            sec: pos.sec,
-            secText: pos.secText,
-            ratio: pos.ratio,
-            secOff: pos.secOff,
-          },
+          (pos.scrollY ?? -1) >= 0 && (pos.scrollMtime == null || pos.scrollMtime === doc.meta.mtime)
+            ? { kind: "pixel", y: pos.scrollY! }
+            : (navForRestorePos(pos, doc.outline, srcLines(doc.src)) ?? {
+                kind: "restore",
+                sec: pos.sec,
+                secText: pos.secText,
+                ratio: pos.ratio,
+                secOff: pos.secOff,
+              }),
         );
         // 位置恢复同属「主动跳转」：旧库可能只有 secText，按文本兜一层
         revealOutline(pos.sec ?? doc.outline.find((o) => o.text === pos.secText)?.sec);
@@ -1876,6 +1905,7 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     schedulePosition,
     flushPosition,
     providePositionSource,
+    forgetScrollY,
     back,
     forward,
     clearNav,

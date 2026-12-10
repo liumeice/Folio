@@ -1,0 +1,19 @@
+[package]
+name = "folio-translate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Folio 翻译：Markdown 分段、命名、术语表与 Provider 适配"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+urlencoding.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "system-proxy", "stream", "json", "form", "query"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+async-trait = "0.1"
+rand = "0.9"
+sha2 = "0.10"
+md-5 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

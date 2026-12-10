@@ -47,6 +47,7 @@ import {
 import SearchPalette from "./components/SearchPalette";
 import SettingsPanel from "./components/SettingsPanel";
 import ToastZone from "./components/Toast";
+import TranslateDialog from "./components/TranslateDialog";
 import { applyAccent } from "./lib/accent";
 import { type Locale, locale, rememberPref, resolveLocale, setLocale, t as tr } from "./lib/i18n";
 import { setSoftBreakBr } from "./lib/md";
@@ -531,6 +532,7 @@ export default function App() {
           </section>
           {/* 设置视图：与 side/center 同层的全屏 flex 子项（原型布局）——打开时 side、center、splitter 一起隐藏 */}
           <SettingsPanel />
+          <TranslateDialog />
         </div>
         <SearchPalette />
         <KeysModal />

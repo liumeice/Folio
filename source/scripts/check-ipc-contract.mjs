@@ -20,12 +20,20 @@ const commands = new Set(
       s
         .trim()
         .replace(/\/\/.*$/m, "")
-        .trim(),
+        .trim()
+        .replace(/^.*::/, ""),
     )
     .filter((s) => /^[a-z_][a-z0-9_]*$/.test(s)),
 );
 
-const api = read("src/lib/api.ts");
+const walk = (dir) =>
+  fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = path.posix.join(dir, e.name);
+    if (e.isDirectory()) return walk(rel);
+    return e.isFile() && e.name.endsWith(".ts") ? [rel] : [];
+  });
+// 翻译等新功能把 invoke 放在 src/lib 子目录：契约对账扫全部 lib TS，避免漏检。
+const api = walk("src/lib").map(read).join("\n");
 const invokes = new Set([...api.matchAll(/invoke(?:<[^>]*>)?\("([a-z_][a-z0-9_]*)"/g)].map((m) => m[1]));
 
 const missingInFront = [...commands].filter((c) => !invokes.has(c)).sort();

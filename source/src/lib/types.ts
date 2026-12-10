@@ -89,6 +89,26 @@ export interface Position {
   srcLine?: number | null;
   /** 运行期字段（不落库）：采集瞬间的原始 scrollTop，供版式不变的原位更新（如勾选）精确复位 */
   scrollY?: number | null;
+  /** 运行期字段（不落库）：采集 scrollY 时的文档 mtime；文件被外部改写后不得再用旧像素 */
+  scrollMtime?: number | null;
+}
+
+/** 翻译默认项（方案 v0.3 §7.5），与 folio-core::TranslationSettings 对齐 */
+export interface TranslationSettings {
+  defaultProviderId: string | null;
+  targetLang: string;
+  suffixStyle: "tag" | "name";
+  conflictPolicy: "number" | "ask" | "overwrite";
+  translateFrontmatter: boolean;
+  addTranslatedMetadata: boolean;
+  openAfterSave: boolean;
+  outputMode: "same_dir" | "other_dir";
+  outputDir: string | null;
+  preserveStructure: boolean;
+  chunkChars: number;
+  concurrency: number;
+  glossaryText: string;
+  customPrompt: string;
 }
 
 export interface Settings {
@@ -128,6 +148,8 @@ export interface Settings {
   showLineNumbers: boolean;
   /** 界面语言：auto=跟随系统 / zh-CN / en-US（多语言支持设计 2026-11-24） */
   language: LanguagePref;
+  /** 翻译默认项（v0.3 §7.5） */
+  translation: TranslationSettings;
 }
 
 export type SearchScope = "current" | "library";

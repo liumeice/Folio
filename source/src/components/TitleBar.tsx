@@ -108,6 +108,12 @@ export default function TitleBar() {
         { act: "next-sec", label: t("app.menu.document.nextSection"), kbd: "Alt ↓", icon: "i-arrow-down" },
         { sep: true },
         { act: "search", label: t("app.menu.document.search"), kbd: "Ctrl F", icon: "i-search" },
+        {
+          act: "translate-doc",
+          label: t("app.menu.file.translate"),
+          icon: "i-translate",
+          enabled: () => !!s.current(),
+        },
         { sep: true },
         { act: "edit", label: t("app.menu.document.toggleEdit"), kbd: "Ctrl E", icon: "i-type" },
         // 源码自动格式化（2026-11-18）：结构空白归一，不改代码块内容；结果可 Ctrl+Z 整体撤销
@@ -153,6 +159,9 @@ export default function TitleBar() {
         break;
       case "export-pdf":
         void exportPdf(s);
+        break;
+      case "translate-doc":
+        ui.openTranslate("doc");
         break;
       case "focus":
         s.toggleFocus();

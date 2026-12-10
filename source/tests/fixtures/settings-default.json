@@ -20,5 +20,21 @@
   "showBlockIds": false,
   "language": "auto",
   "showEditPencil": true,
-  "showLineNumbers": true
+  "showLineNumbers": true,
+  "translation": {
+    "defaultProviderId": null,
+    "targetLang": "en",
+    "suffixStyle": "tag",
+    "conflictPolicy": "number",
+    "translateFrontmatter": false,
+    "addTranslatedMetadata": false,
+    "openAfterSave": true,
+    "outputMode": "same_dir",
+    "outputDir": null,
+    "preserveStructure": true,
+    "chunkChars": 1000,
+    "concurrency": 2,
+    "glossaryText": "",
+    "customPrompt": ""
+  }
 }

@@ -205,6 +205,51 @@ pub struct BookmarkAnchor {
     pub section_line: Option<u32>,
 }
 
+/// 翻译默认项（方案 v0.3 §7.5）。存 `settings` JSON 的 `translation` 字段；
+/// 旧库缺字段时由 struct 级 serde(default) 取默认值，不需要数据库迁移。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TranslationSettings {
+    pub default_provider_id: Option<String>,
+    pub target_lang: String,
+    /// "tag"（guide.en.md）| "name"（guide.中文.md）
+    pub suffix_style: String,
+    /// "number" | "ask" | "overwrite"（只控制单文档）
+    pub conflict_policy: String,
+    pub translate_frontmatter: bool,
+    pub add_translated_metadata: bool,
+    pub open_after_save: bool,
+    /// "same_dir" | "other_dir"
+    pub output_mode: String,
+    pub output_dir: Option<String>,
+    pub preserve_structure: bool,
+    pub chunk_chars: usize,
+    pub concurrency: usize,
+    pub glossary_text: String,
+    pub custom_prompt: String,
+}
+
+impl Default for TranslationSettings {
+    fn default() -> Self {
+        Self {
+            default_provider_id: None,
+            target_lang: "en".into(),
+            suffix_style: "tag".into(),
+            conflict_policy: "number".into(),
+            translate_frontmatter: false,
+            add_translated_metadata: false,
+            open_after_save: true,
+            output_mode: "same_dir".into(),
+            output_dir: None,
+            preserve_structure: true,
+            chunk_chars: 1000,
+            concurrency: 2,
+            glossary_text: String::new(),
+            custom_prompt: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -251,6 +296,8 @@ pub struct Settings {
     pub show_edit_pencil: bool,
     /// 阅读窗左侧显示源码行号（需求 2026-11-30）；false = 隐藏。旧库 JSON 缺此字段 → true。
     pub show_line_numbers: bool,
+    /// 翻译默认项（v0.3 §7.5）；旧库 JSON 缺此字段 → TranslationSettings::default()。
+    pub translation: TranslationSettings,
 }
 
 impl Default for Settings {
@@ -279,6 +326,7 @@ impl Default for Settings {
             language: "auto".into(),
             show_edit_pencil: true,
             show_line_numbers: true,
+            translation: TranslationSettings::default(),
         }
     }
 }

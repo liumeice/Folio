@@ -17,7 +17,7 @@ export default function Splitter() {
   const current = () => clampSide(s.settings().sideWidth, innerWidth);
 
   function persist(px: number | null) {
-    s.saveSettings({ sideWidth: px });
+    s.saveSettings({ sideWidth: px == null ? null : Math.round(px) });
   }
 
   function onDown(e: PointerEvent) {
@@ -52,7 +52,7 @@ export default function Splitter() {
       detach = null;
       dragging = false;
       document.querySelector(".win")?.classList.remove("resizing");
-      const px = at(ev.clientX);
+      const px = Math.round(at(ev.clientX));
       applySide(px);
       persist(px); // 松手才写 settings
       s.toast(t("layout.splitter.width", { width: px }));

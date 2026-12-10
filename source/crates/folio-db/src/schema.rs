@@ -310,6 +310,52 @@ pub fn setup(c: &Connection) -> rusqlite::Result<()> {
         }
         c.pragma_update(None, "user_version", 8)?;
     }
+    if v < 9 {
+        // schema v9（翻译接口与 Markdown 翻译方案 v0.3 §7.5）：Provider 元数据独立表。
+        // 功能尚未发布，无需回填历史行；密钥仍只存 Windows 凭据管理器。
+        c.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS translation_providers(
+                id          TEXT PRIMARY KEY,
+                profile_key TEXT NOT NULL,
+                kind        TEXT NOT NULL CHECK (kind IN ('llm','engine','ollama')),
+                vendor      TEXT,
+                api_style   TEXT CHECK (api_style IN ('openai_chat','anthropic_messages','gemini_generate')),
+                name        TEXT NOT NULL,
+                config_json TEXT NOT NULL,
+                secret_ref  TEXT,
+                enabled     INTEGER NOT NULL DEFAULT 1,
+                created_at  INTEGER NOT NULL,
+                updated_at  INTEGER NOT NULL,
+                UNIQUE (profile_key)
+            );
+            PRAGMA user_version = 9;
+            "#,
+        )?;
+    }
+    if v < 10 {
+        // schema v10：翻译接口旧默认 60s 经常截断慢模型，统一提升到 600s。
+        // 只改仍停在旧默认值的 Provider，用户自行调整过的不动。
+        let rows: Vec<(String, String)> = {
+            let mut st = c.prepare("SELECT id, config_json FROM translation_providers")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (id, raw) in rows {
+            let Ok(mut cfg) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            if cfg.get("timeoutSecs").and_then(|v| v.as_u64()) != Some(60) {
+                continue;
+            }
+            cfg["timeoutSecs"] = serde_json::json!(600);
+            c.execute(
+                "UPDATE translation_providers SET config_json = ?1 WHERE id = ?2",
+                rusqlite::params![cfg.to_string(), id],
+            )?;
+        }
+        c.pragma_update(None, "user_version", 10)?;
+    }
     Ok(())
 }
 

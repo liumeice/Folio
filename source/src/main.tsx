@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { render } from "solid-js/web";
 import "./styles/app.css";
+import "./styles/translation.css";
 import App from "./App";
 import { dismissSplash } from "./lib/boot";
 import { StoreProvider } from "./lib/store";

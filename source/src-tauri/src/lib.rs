@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod obsidian;
+pub mod translation;
 pub mod watcher;
 
 use folio_core::{DocFull, DocMeta, Position, RecentDoc, RecentReport, ScanReport, SearchHit, SearchQuery, Settings};
@@ -31,6 +32,14 @@ pub struct AppState {
     frontend_ready: AtomicBool,
     /// Obsidian 唯一名索引缓存（N-OBS-01）：库根 → 索引；扫描/删根/改名时失效
     vault_index: Mutex<Option<(String, Arc<obsidian::VaultIndex>)>>,
+    /// 翻译任务：全局同一时间只允许一个活动 job。
+    pub translation: Arc<translation::TranslationManager>,
+}
+
+impl AppState {
+    pub(crate) fn db(&self) -> Arc<Db> {
+        self.db.clone()
+    }
 }
 
 /// 崩溃日志目录（setup 里由 app_log_dir 初始化；panic hook 可能早于 setup 触发，
@@ -1387,6 +1396,7 @@ pub fn run() {
                 scanning: AtomicBool::new(false),
                 frontend_ready: AtomicBool::new(false),
                 vault_index: Mutex::new(None),
+                translation: Arc::new(translation::TranslationManager::default()),
             });
 
             use tauri_plugin_deep_link::DeepLinkExt;
@@ -1518,7 +1528,20 @@ pub fn run() {
             read_embed_doc,
             open_local_file,
             export_pdf,
-            export_images
+            export_images,
+            translation::translation_config_get,
+            translation::translation_config_save,
+            translation::translation_provider_test,
+            translation::translation_models_list,
+            translation::translation_scan_folder,
+            translation::translation_pick_output,
+            translation::translation_validate_dir,
+            translation::translation_pick_dir,
+            translation::translation_start,
+            translation::translation_retry_failed,
+            translation::translation_cancel,
+            translation::translation_glossary_import,
+            translation::translation_glossary_export
         ])
         .run(tauri::generate_context!())
         .expect("Folio 启动失败");

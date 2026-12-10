@@ -10,13 +10,17 @@ import type { MessageKey } from "./i18n/catalog/zh-CN.ts";
 import type { Settings } from "./types";
 import { clampNum, DEFAULTS, RANGE, STEP } from "./typography.ts";
 
-export type SettingGroupId = "appearance" | "type" | "paragraph" | "layout" | "code";
+export type SettingGroupId = "appearance" | "type" | "paragraph" | "layout" | "code" | "translation";
 
 export interface SettingGroup {
   readonly id: SettingGroupId;
   readonly titleKey: MessageKey;
   /** 左导航图标：Icons.tsx 里的 symbol id，与原型 stab 同款（2026-11-16 补齐） */
   readonly icon: string;
+  /** 自定义整页（翻译）：SettingsPanel 不走普通行渲染，翻译页有自己的卡片布局。 */
+  readonly custom?: "translation";
+  /** 左导航「新」标记（原型 2.1 翻译分组）。 */
+  readonly isNew?: boolean;
 }
 
 /** 离散选项：value 参与持久化，labelKey 走目录（语言项的三个语言名用自身语言，另行处理） */
@@ -58,6 +62,13 @@ export const GROUPS: readonly SettingGroup[] = [
   { id: "paragraph", titleKey: "settings.group.paragraph", icon: "i-list" },
   { id: "layout", titleKey: "settings.group.layout", icon: "i-panel-l" },
   { id: "code", titleKey: "settings.group.code", icon: "i-code" },
+  {
+    id: "translation",
+    titleKey: "settings.group.translation",
+    icon: "i-translate",
+    custom: "translation",
+    isNew: true,
+  },
 ];
 
 const px = (d: number) => (v: number | string) => `${v} px`;

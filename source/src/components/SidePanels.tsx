@@ -1066,6 +1066,20 @@ export function PaneBar() {
           <use href="#i-chev-d" />
         </svg>
       </button>
+      <span class="sp" />
+      <span class="divv" />
+      <button
+        type="button"
+        class="tbtn"
+        disabled={!s.current()}
+        title={t("app.toolbar.translateTitle")}
+        onClick={() => ui.openTranslate("doc")}
+      >
+        <svg class="ico ico-14">
+          <use href="#i-translate" />
+        </svg>
+        {t("app.toolbar.translate")}
+      </button>
     </div>
   );
 }

@@ -37,6 +37,22 @@ pub struct ScanRow {
     pub builtin: bool,
 }
 
+/// 翻译 Provider 元数据（schema v9）。密钥只存凭据管理器，这里只有 secret_ref。
+#[derive(Debug, Clone)]
+pub struct ProviderRow {
+    pub id: String,
+    pub profile_key: String,
+    pub kind: String,
+    pub vendor: Option<String>,
+    pub api_style: Option<String>,
+    pub name: String,
+    pub config_json: String,
+    pub secret_ref: Option<String>,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 /// 待写文档（扫描批量入库用）：统计/标题/文件元数据都在锁外算好，
 /// 事务内只做 SQL + FTS 写入，尽量缩短写锁持有时长。
 pub struct DocUpsert {
@@ -772,6 +788,71 @@ impl Db {
         })
     }
 
+    pub fn translation_providers(&self) -> Result<Vec<ProviderRow>> {
+        self.with_read(|c| {
+            let mut st = c.prepare(
+                "SELECT id, profile_key, kind, vendor, api_style, name, config_json, secret_ref, enabled, created_at, updated_at
+                 FROM translation_providers ORDER BY profile_key",
+            )?;
+            let rows = st.query_map([], |r| {
+                Ok(ProviderRow {
+                    id: r.get(0)?,
+                    profile_key: r.get(1)?,
+                    kind: r.get(2)?,
+                    vendor: r.get(3)?,
+                    api_style: r.get(4)?,
+                    name: r.get(5)?,
+                    config_json: r.get(6)?,
+                    secret_ref: r.get(7)?,
+                    enabled: r.get::<_, i64>(8)? != 0,
+                    created_at: r.get(9)?,
+                    updated_at: r.get(10)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// 保存翻译配置：settings + provider 行在同一事务内提交；旧行删除前保留 created_at。
+    pub fn save_translation_config(&self, s: &Settings, rows: &[ProviderRow]) -> Result<()> {
+        let json = serde_json::to_string(s).map_err(|e| CoreError::Db(e.to_string()))?;
+        self.with_tx(|tx| {
+            tx.execute(
+                "INSERT INTO settings(key, value) VALUES('settings', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = ?1",
+                params![json],
+            )?;
+            let old: std::collections::HashMap<String, i64> = {
+                let mut st = tx.prepare("SELECT profile_key, created_at FROM translation_providers")?;
+                let it = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+                it.collect::<rusqlite::Result<_>>()?
+            };
+            tx.execute("DELETE FROM translation_providers", [])?;
+            for r in rows {
+                let created = old.get(&r.profile_key).copied().unwrap_or(r.created_at);
+                tx.execute(
+                    "INSERT INTO translation_providers
+                     (id, profile_key, kind, vendor, api_style, name, config_json, secret_ref, enabled, created_at, updated_at)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                    params![
+                        r.id,
+                        r.profile_key,
+                        r.kind,
+                        r.vendor,
+                        r.api_style,
+                        r.name,
+                        r.config_json,
+                        r.secret_ref,
+                        r.enabled as i64,
+                        created,
+                        r.updated_at
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn settings(&self) -> Result<Settings> {
         let raw: Option<String> = self.with_read(|c| {
             c.query_row("SELECT value FROM settings WHERE key = 'settings'", [], |r| r.get(0)).optional()
@@ -1123,6 +1204,65 @@ mod tests {
         let s = Settings { theme: "light".into(), ..Default::default() };
         db.set_settings(&s).unwrap();
         assert_eq!(db.settings().unwrap().theme, "light");
+    }
+
+    #[test]
+    fn translation_config_roundtrip() {
+        // schema v9：settings.translation + translation_providers 同事务往返
+        let (db, dir) = tmp_db("tr-config");
+        let mut s = Settings::default();
+        s.translation.target_lang = "ja".into();
+        let row = ProviderRow {
+            id: "llm:openai".into(),
+            profile_key: "llm:openai".into(),
+            kind: "llm".into(),
+            vendor: Some("openai".into()),
+            api_style: Some("openai_chat".into()),
+            name: "OpenAI".into(),
+            config_json: r#"{"vendor":"openai","apiStyle":"openai_chat"}"#.into(),
+            secret_ref: Some("provider/llm:openai".into()),
+            enabled: true,
+            created_at: 1,
+            updated_at: 2,
+        };
+        db.save_translation_config(&s, &[row]).unwrap();
+        assert_eq!(db.settings().unwrap().translation.target_lang, "ja");
+        let rows = db.translation_providers().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].profile_key, "llm:openai");
+        assert_eq!(rows[0].kind, "llm");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_provider_timeout_default_to_600() {
+        // schema v10：只把仍停在旧默认 60s 的 Provider 提升到 600s。
+        let (db, dir) = tmp_db("tr-timeout");
+        let row = ProviderRow {
+            id: "llm:deepseek".into(),
+            profile_key: "llm:deepseek".into(),
+            kind: "llm".into(),
+            vendor: Some("deepseek".into()),
+            api_style: Some("openai_chat".into()),
+            name: "DeepSeek".into(),
+            config_json: r#"{"model":"deepseek-chat","timeoutSecs":60}"#.into(),
+            secret_ref: Some("provider/llm:deepseek".into()),
+            enabled: true,
+            created_at: 1,
+            updated_at: 2,
+        };
+        db.save_translation_config(&Settings::default(), &[row]).unwrap();
+        drop(db);
+        {
+            let c = rusqlite::Connection::open(dir.join("f.db")).unwrap();
+            c.pragma_update(None, "user_version", 9).unwrap();
+        }
+        let db = Db::open(&dir.join("f.db")).unwrap();
+        let rows = db.translation_providers().unwrap();
+        let cfg: serde_json::Value = serde_json::from_str(&rows[0].config_json).unwrap();
+        assert_eq!(cfg["timeoutSecs"], 600);
+        assert_eq!(cfg["model"], "deepseek-chat");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

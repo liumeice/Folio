@@ -13,11 +13,7 @@ const numeric = ITEMS.filter((i) => typeof i.get(S()) === "number");
 const segs = ITEMS.filter((i) => i.control.kind === "segment");
 
 test("分组自洽：每组有行、每行归到存在的组", () => {
-  for (const g of GROUPS)
-    assert.ok(
-      ITEMS.some((i) => i.group === g.id),
-      `${g.titleKey} 是空组`,
-    );
+  for (const g of GROUPS) assert.ok(ITEMS.some((i) => i.group === g.id) || !!g.custom, `${g.titleKey} 是空组`);
   const ids = new Set(GROUPS.map((g) => g.id));
   for (const i of ITEMS) assert.ok(ids.has(i.group), `${i.labelKey} 归到不存在的组`);
 });

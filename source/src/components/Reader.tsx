@@ -157,6 +157,26 @@ export default function Reader() {
       view ? view.clientWidth : 0,
     ].join("|");
   }
+  /** 显式排版/视口来源（不含 view.clientWidth：页签切换时长/短文档滚动条变化会误伤像素位）。
+   *  变化后旧的 scrollY 已失真，页签恢复应回退到源码行链。 */
+  function layoutKey(): string {
+    const st = s.settings();
+    return [
+      st.serif,
+      st.fsSerif,
+      st.fsSans,
+      st.width,
+      st.lh,
+      st.letterSpacing,
+      st.paraSpacing,
+      st.align,
+      st.codeFs,
+      st.tableDensity,
+      st.sideWidth ?? "",
+      s.side() ?? "",
+      s.focusMode() ? 1 : 0,
+    ].join("|");
+  }
   function anchors(doc: DocFull): AnchorSet | null {
     if (!view || !article?.isConnected) return null;
     const key = doc.meta.id + "|" + renderSeq + "|" + layoutEpoch + "|" + typeSig();
@@ -870,6 +890,7 @@ export default function Reader() {
       secLineOff: offRes.off,
       srcLine,
       scrollY: view.scrollTop,
+      scrollMtime: doc.meta.mtime,
       updatedAt: Math.floor(Date.now() / 1000),
     };
   }
@@ -2259,6 +2280,14 @@ export default function Reader() {
       });
       ro.observe(article);
     }
+    // 排版/栏宽/侧栏变化：内存像素位失效。页签切换靠 scrollY 精确回位，
+    // 但换了字号/栏宽后必须回退到源码行链，否则会落在旧版式的像素上。
+    let lastLayoutKey = "";
+    createEffect(() => {
+      const key = layoutKey();
+      if (lastLayoutKey && key !== lastLayoutKey) s.forgetScrollY();
+      lastLayoutKey = key;
+    });
     // 排印/栏宽变更原位还原（方案 §4.4）：两帧延迟等 App 的 typeVars 落 DOM；还原值用变更前沿在的 lastTopLine
     createEffect(
       on(
@@ -2339,6 +2368,7 @@ export default function Reader() {
       setAnnoColorOpen(false);
     };
     const onAnnoResize = () => {
+      s.forgetScrollY(); // 窗口尺寸变了：旧像素位不再可复用
       hideAnnoTip();
       if (annoPop()) {
         sizeAnnoPop();
