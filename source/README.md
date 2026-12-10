@@ -2,7 +2,7 @@
 
 Folio 的 Windows 桌面正式版工程，当前版本见同目录 `package.json`。
 
-技术栈：Tauri 2 + Rust workspace + SolidJS + TypeScript + CodeMirror 6 + SQLite FTS5。
+技术栈：Tauri 2 + Rust workspace + SolidJS + TypeScript + CodeMirror 6 + SQLite FTS5。1.1.0 起内置 Markdown 翻译（大模型 / 专业引擎 / Ollama）。
 
 - 产品介绍、功能和构建入口：仓库根 `README.md`
 - 交互原型：`../prototype/prototype.html`（仅本地保存，不随仓库发布）
@@ -117,17 +117,19 @@ source/
 │  ├─ folio-core/          Markdown 解析、模型、统计和任务回写
 │  ├─ folio-db/            SQLite、schema 和迁移
 │  ├─ folio-fs/            文件读写、目录扫描
-│  └─ folio-search/        搜索查询规划与结果片段
+│  ├─ folio-search/        搜索查询规划与结果片段
+│  └─ folio-translate/     Markdown 分段、分块、术语表、命名与翻译接口适配
 ├─ src-tauri/
 │  ├─ src/commands.rs      IPC 命令的纯逻辑
+│  ├─ src/translation.rs   翻译任务编排、供应商持久化、扫描、取消与进度事件
 │  ├─ src/watcher.rs       当前文档父目录的外部修改监听（notify）
 │  ├─ src/lib.rs           Tauri 命令包装、窗口、深链、更新、导出与日志
 │  ├─ tauri.conf.json      窗口、CSP、文件关联、更新和打包配置
 │  └─ build.rs             版本资源和构建注入
 ├─ src/
-│  ├─ components/          阅读器、编辑器、侧栏、弹层和设置
-│  ├─ lib/                 状态、API、解析、导航、书签、i18n、更新和导出逻辑
-│  ├─ styles/              主题 token 和界面样式
+│  ├─ components/          阅读器、编辑器、侧栏、弹层、设置与翻译对话框
+│  ├─ lib/                 状态、API、解析、导航、书签、i18n、更新、导出与翻译逻辑
+│  ├─ styles/              主题 token 和界面样式（含 translation.css）
 │  └─ assets/              内置欢迎页/使用指南与字体等构建输入
 ├─ tests/                  前端单元 + 跨语言契约测试
 ├─ e2e/                    Playwright 浏览器层主路径测试
@@ -139,13 +141,15 @@ source/
 
 ### 5.1 Rust
 
-Rust workspace 包含四个业务 crate，`src-tauri` 只是桌面壳：
+Rust workspace 包含五个业务 crate，`src-tauri` 只是桌面壳：
 
-- `folio-core`：Markdown 解析口径的唯一权威实现，负责标题、锚点、统计、slug 和任务清单回写。
-- `folio-db`：SQLite schema v8，保存文档登记、FTS 索引、短查询字符位图、阅读位置、设置、文件夹根和最近打开。
+- `folio-core`：Markdown 解析口径的唯一权威实现，负责标题、锚点、统计、slug、任务清单回写和翻译设置模型。
+- `folio-db`：SQLite schema v10，保存文档登记、FTS 索引、短查询字符位图、阅读位置、设置、文件夹根、最近打开与翻译供应商配置。
 - `folio-fs`：文件读写、目录扫描、原子写和编码容错。
 - `folio-search`：根据查询长度选择 FTS5 或 LIKE，并生成搜索片段。
+- `folio-translate`：Markdown 分段与结构占位符、分块、术语表、输出命名、质量检查，以及大模型 / 专业引擎 / Ollama 适配。
 - `src-tauri/commands.rs`：不依赖 Tauri 的命令逻辑，方便单测。
+- `src-tauri/translation.rs`：翻译任务编排、密钥与供应商配置、文件夹扫描、并发、重试、取消和事件。
 - `src-tauri/lib.rs`：命令注册、单实例、深链、PDF/HTML 导出和错误转换。
 
 新增 IPC 命令通常要同步三处：
@@ -164,20 +168,24 @@ Rust workspace 包含四个业务 crate，`src-tauri` 只是桌面壳：
 - `src/lib/bookmarks.ts`：阅读书签的锚点、重定位与 `.mk` 数据校验。
 - `src/lib/i18n/`：中英文文案目录、语言解析、数字/日期格式与内容语言检测。
 - `src/lib/updater.ts`：自动更新的节流判定与错误分类（Tauri 运行时动态加载插件）。
+- `src/lib/translation/`：翻译 IPC、供应商/引擎预设、语言标签与翻译设置面板桥。
 - `src/components/EditorPane.tsx`：CodeMirror 6 编辑器，按需加载，含撤销历史与分栏预览。
 - `src/components/Reader.tsx`：正文渲染、大纲联动、任务勾选、阅读书签与就地编辑。
+- `src/components/TranslateDialog.tsx`：翻译设置 / 运行 / 完成 / 失败四态对话框。
+- `src/components/TranslationSettings.tsx`：设置 › 翻译整页（大模型、引擎、Ollama）。
 
 ### 5.3 数据
 
-当前数据库为 schema v8，主要表：
+当前数据库为 schema v10，主要表：
 
 - `documents`：文档登记、路径、slug、统计、置顶和内置标记。
 - `docs_fts`：FTS5 trigram 搜索索引。
-- `doc_chars`：1–2 字短查询的字符位图预筛（schema v8）。
+- `doc_chars`：1–2 字短查询的字符位图预筛。
 - `positions`：每篇文档的阅读位置（含章节内源码行偏移）。
-- `settings`：JSON 格式的设置。
+- `settings`：JSON 格式的设置（含翻译默认项）。
 - `roots`：当前打开的文件夹根，最多一行。
 - `recents`：最近打开记录。
+- `translation_providers`：每家翻译供应商一份配置（schema v9；v10 迁移旧的 60 秒超时默认值）。密钥不在此表，存 Windows 凭据管理器。
 
 阅读书签不进入数据库，保存在文档同目录的 `.mk` 文件（旧 `.bmk` 只读兼容）。
 
@@ -194,6 +202,16 @@ Rust workspace 包含四个业务 crate，`src-tauri` 只是桌面壳：
 - PDF 导出：通过 WebView2 进程内 CDP `Page.printToPDF` 生成 A4 PDF，并用 `generateDocumentOutline` 生成标题书签。
 - PDF 页面底色：`actions.ts` 把阅读窗底色传给 Rust，Rust 在导出期间设置 WebView2 `DefaultBackgroundColor`，完成后还原。
 - 如果修改导出逻辑，保留“等待正文稳定”和“导出互斥”两个守卫，避免长文档截断或重复导出。
+
+### 5.5 翻译
+
+- `folio-translate` 只负责纯逻辑：Markdown 分段（代码、链接、公式等结构片段不进翻译）、分块、术语表、输出命名与质量检查。
+- Provider 适配在 `crates/folio-translate/src/providers/`：OpenAI 兼容、Anthropic 原生、Gemini 原生/兼容、Ollama，以及 DeepL / Google / 微软 / 百度 / 有道等引擎。
+- 任务编排在 `src-tauri/src/translation.rs`：扫描、文件级进度、并发、分块重试、取消、原子写盘和事件推送。
+- 翻译范围：当前文档，或左侧「打开文件夹」的库根（含子目录）。文件夹批量上限 20000 个 `.md` / `.markdown`，单文件 10 MB，不限制总大小。
+- 原文永不覆盖；输出默认同目录 `原名.<语言>.md`，也可另选目录并保留相对结构。冲突按设置自动编号 / 询问 / 覆盖。
+- 请求默认总超时 600 秒；单个分块失败自动重试 3 次；取消通过 `tokio::sync::watch` 立即中止在途请求。
+- 供应商配置存 `translation_providers`，API Key 只存 Windows 凭据管理器，前端只拿掩码。
 
 ## 6. 无 Rust 前端开发
 
@@ -218,7 +236,7 @@ mock 只用于 UI 开发，不是产品行为。mock 与 Rust 不一致时，以
   - `package.json`
   - `package-lock.json`（`version` 与 `packages[""].version`）
   - `Cargo.toml` 的 `[workspace.package].version`
-  - `Cargo.lock` 里的 5 个 `folio-*` 包
+  - `Cargo.lock` 里的 6 个 `folio-*` 包
   - `src-tauri/tauri.conf.json`
 - 改版本：`node scripts/set-version.mjs 1.0.1`（会同步上述文件并刷新 `Cargo.lock`）。
 - 校验：`node scripts/check-versions.mjs`；发布门禁用 `--tag v1.0.1` 同时校验 tag。
@@ -234,6 +252,7 @@ mock 只用于 UI 开发，不是产品行为。mock 与 Rust 不一致时，以
 - 企业离线安装的固定 WebView2 runtime 尚未内置，仍使用下载引导。
 - 屏幕阅读器的深度语义支持仍在后续范围。
 - 内置更新器从 1.0.0 起生效；旧版本无法自动升级到 1.0.0，需要手动安装一次。
+- 翻译需要配置可用的模型或引擎；Ollama 需先启动本机服务。云端接口会把可翻译文本片段发送到对应服务，代码、URL、路径等结构内容留在本机。
 
 ## 9. 排障
 
@@ -277,6 +296,7 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9223"
 - 修改数据库 schema 时，迁移必须可重复执行。
 - 新增设置项只展示真实落地的字段。
 - 新增 Tauri 命令时，同步后端、注册表和前端 API。
+- 翻译改动至少跑 `cargo test -p folio-translate` 与 `cargo test -p folio-app translation`；涉及设置保存时再跑前端 `npm run check`。
 - 修改前端后，最终用 `npx tauri build` 验证正式产物。
 
 ## 11. 第三方许可

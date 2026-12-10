@@ -1,15 +1,15 @@
 # Welcome to Folio
 
-**A local Markdown reader for Windows** · `1.0.0`
+**A local Markdown reader for Windows** · `1.1.0`
 
 *Strictly follows the official GitHub GFM rendering standard; across many formatting scenarios it reproduces the intended result more faithfully than mainstream commercial Markdown software.*
 
 > **Open and read — never get lost in long documents.**  
-> Open a folder and its Markdown files become a complete book. Reading progress is saved automatically, important passages can be bookmarked, you can edit at any time, and one click exports for sharing.
+> Open a folder and its Markdown files become a complete book. Reading progress is saved automatically, important passages can be bookmarked, you can edit at any time, and one click exports for sharing — and when you need another language, you can translate the current document or the whole library right inside the app.
 
-| Open and read | No getting lost | Read & edit in one |
+| Open and read | No getting lost | Read, edit & translate |
 | :---: | :---: | :---: |
-| A folder is a library | Outline, search and progress memory | `Ctrl+E` to edit anytime |
+| A folder is a library | Outline, search and progress memory | `Ctrl+E` to edit · one-click translate |
 
 <a id="toc"></a>
 
@@ -30,7 +30,7 @@
 - **A folder is a library, the reading experience is complete**: directory tree, document outline, section jumps, reading-progress memory, multiple tabs, and back/forward navigation — the full reading toolkit, so long documents never get lost; on launch the whole tab set from last time is restored.
 - **Full-text search, precise targeting**: searches the whole library; even one- or two-character Chinese keywords match normally; clicking a result jumps straight to the paragraph.
 - **Reading bookmarks, annotated in place**: select text, right-click to add a bookmark and write a note; bookmarks live in a `.mk` file next to the document — copy or move that file together with the document.
-- **Fully local, privacy fully under your control**: all data stays on this machine — no sign-in, no file uploads, no telemetry. Your documents are safe.
+- **Local-first, privacy under your control**: reading, search and editing all happen on this machine — no sign-in, no telemetry. Only when you actively use cloud translation are the translatable text fragments sent to the translation endpoint you chose; code, links and file paths stay local.
 
 ### Writing and organizing are easier
 
@@ -40,6 +40,7 @@
 - **One-click tidying, standardized formatting**: press `Shift+Alt+F` to auto-format Markdown source, press `F2` to rename a file or folder quickly — batch organization gets easier.
 - **External changes handled calmly**: when a file changes in Explorer or another program, Folio shows a banner and lets you reload or keep your edits.
 - **Export and use as-is, formatting fully preserved**: one-click export to HTML and PDF; images, tables, footnotes and heading bookmarks all come along, and the exported file is ready to share.
+- **One-click translation, source untouched**: translate the current document or recurse through the whole "Open Folder" library; each translation is saved as `original.language.md`. Works with external LLMs, DeepL / Google / Microsoft / Baidu / Youdao and local Ollama models, with glossaries, concurrency and retries.
 - **Automatic updates and diagnosable problems**: built-in auto-update since 1.0.0; About can check for updates and open the log folder when you need to report an issue.
 
 [↑ Back to contents](#toc)
@@ -52,7 +53,8 @@
 2. **Open a library**: choose File → Open Folder… to browse an entire directory as one book; folders can also be dragged into the window.
 3. **Locate content fast**: click the Outline on the left to jump between sections; press `Ctrl+F` to search; press `Alt+↑` / `Alt+↓` to move to the previous / next section.
 4. **Edit and save**: press `Ctrl+E` to enter Edit mode, then `Ctrl+S` to save when done.
-5. **Export and share**: export HTML or PDF from the File menu, ready to distribute.
+5. **Translate**: configure an endpoint under Settings → Translation, then click Translate in the toolbar or choose Document → Translate as…; the translation is saved alongside and the source stays untouched.
+6. **Export and share**: export HTML or PDF from the File menu, ready to distribute.
 
 > [!TIP]
 > The three most-used actions: `Ctrl+F` to search, `Ctrl+E` to edit, `Ctrl+S` to save. Once these three feel natural, most reading and editing tasks are covered.
@@ -73,6 +75,7 @@
 | Format a messy Markdown file | Press `Shift+Alt+F` to see the result, then `Ctrl+Z` to undo and compare |
 | Click the eye icon in the editor bar | The preview updates beside the source and both scroll together |
 | Export a PDF | Check that heading bookmarks, tables and images survive intact |
+| Translate a Markdown file | Check that code, links and table structure survive, and the translation is saved as a new file |
 
 [↑ Back to contents](#toc)
 
@@ -80,7 +83,7 @@
 
 ## More help
 
-Read the [full guide](guide.md): UI entry points, search tips, editing, right-click insertion, reading bookmarks, source formatting, export settings, automatic updates, the shortcut overview and FAQs.
+Read the [full guide](guide.md): UI entry points, search tips, editing, right-click insertion, reading bookmarks, source formatting, export settings, Markdown translation, automatic updates, the shortcut overview and FAQs.
 
 > [!NOTE]
 > The guide is both an in-app built-in document and the repository's official documentation — it supports reading, editing and full-text search like any other document. For update checks, the log folder or reporting an issue, open Help → About.

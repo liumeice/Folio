@@ -4,7 +4,7 @@
 
 Folio 是一个本地优先的 Markdown 阅读器。你可以直接打开一个文件夹，把里面的 `.md` 文档当作一本书来读；也可以切换成编辑模式修改内容、给重要段落添加书签，或导出为 HTML、PDF。文档保存在本地，不需要先导入云端。
 
-当前版本：`1.0.0`（见 `source/package.json` 与 GitHub Releases）
+当前版本：`1.1.0`（见 `source/package.json` 与 GitHub Releases）
 
 支持平台：Windows 10 1903+ / Windows 11（x64）
 
@@ -26,6 +26,9 @@ Folio 是一个本地优先的 Markdown 阅读器。你可以直接打开一个�
 | 界面语言 | 简体中文 / English，可跟随 Windows 显示语言；内置欢迎页与指南同步切换 |
 | 多标签页 | 同时打开多篇文档，保留各自阅读位置；启动时恢复上次开着的整组页签 |
 | 导出 | HTML 图片随行；A4 PDF 生成标题大纲书签；导出结果不依赖 Folio 运行 |
+| Markdown 翻译 | 当前文档一键翻译，或递归翻译左侧「打开文件夹」的整个库根；译文逐个另存，原文永不覆盖 |
+| 翻译接口 | 外接大模型（20 家预设，含 OpenAI 兼容 / Anthropic / Gemini / 自建服务）、专业引擎（DeepL / Google / 免密钥 Google / 微软 / 百度 / 有道）与 Ollama 本地模型 |
+| 翻译选项 | 术语表（CSV/JSON 导入导出）、自定义提示词、分块大小、1–8 并发、冲突处理与其它输出目录；密钥只存 Windows 凭据管理器 |
 | 桌面整合 | 文件关联（`.md` / `.markdown` / `.txt`）、拖拽打开、`folio://` 深链、单实例、原生文件对话框 |
 | 本地与更新 | 索引、最近打开、位置和设置存于本地 SQLite；1.0.0 起内置自动更新、运行日志与崩溃日志 |
 
@@ -40,7 +43,7 @@ source/target/release/bundle/nsis/Folio_<主.次.修>_x64-setup.exe
 source/target/release/bundle/msi/Folio_<主.次.修>_x64*.msi
 ```
 
-安装后可直接双击 `.md` 文件，或从应用内选择要作为书库的文件夹。1.0.0 起内置自动更新；0.3.1.x 及更早版本需手动安装一次 1.0.0。
+安装后可直接双击 `.md` 文件，或从应用内选择要作为书库的文件夹。1.0.0 起内置自动更新；0.3.1.x 及更早版本需手动安装一次 1.0.0。需要翻译时，先到「设置 → 翻译」配置接口，再从工具栏「翻译」或「文档 → 翻译为…」开始。
 
 ### 从源码运行
 
@@ -90,7 +93,7 @@ source/target/release/bundle/msi/
 ```text
 Folio/
 ├─ source/                正式版工程（Tauri 2 + Rust + SolidJS）
-│  ├─ crates/             Markdown、SQLite、文件读写、搜索等 Rust 模块
+│  ├─ crates/             Markdown、SQLite、文件读写、搜索、翻译等 Rust 模块
 │  ├─ src/                前端界面、编辑器和样式
 │  ├─ src-tauri/          Tauri 壳、IPC 命令、窗口、更新与安装配置
 │  └─ tests/              前端单元 + 跨语言契约测试
@@ -107,8 +110,9 @@ Folio/
 - 前端：SolidJS + TypeScript + Vite
 - 编辑器：CodeMirror 6
 - 后端：Rust workspace
-- 数据：SQLite + FTS5 trigram（schema v8）
+- 数据：SQLite + FTS5 trigram（schema v10）
 - 文档渲染：Markdown、Mermaid、ZenUML、MathJax、highlight.js
+- 翻译：OpenAI 兼容 / Anthropic / Gemini / Ollama / DeepL / Google / 微软 / 百度 / 有道
 - 自动更新：Tauri updater + minisign 签名
 
 ## 测试
@@ -140,7 +144,7 @@ npm run build            # 类型检查与生产构建
 
 ## 当前状态
 
-- Windows 桌面版持续迭代，当前版本 `1.0.0`。
+- Windows 桌面版持续迭代，当前版本 `1.1.0`。
 - `source/` 是正式产品工程；`prototype/` 是交互参考和回归基线。
-- 已具备：阅读、大纲、进度恢复、前进后退、全文搜索、编辑、任务勾选、阅读书签、外部修改刷新、实时分栏预览、撤销/重做历史、多标签与会话恢复、主题与中英文界面、HTML/PDF 导出、文件关联、深链、单实例、自动更新与日志诊断。
+- 已具备：阅读、大纲、进度恢复、前进后退、全文搜索、编辑、任务勾选、阅读书签、外部修改刷新、实时分栏预览、撤销/重做历史、多标签与会话恢复、主题与中英文界面、HTML/PDF 导出、Markdown 翻译与批量翻译、文件关联、深链、单实例、自动更新与日志诊断。
 - 项目优先保证本地阅读体验、Markdown 渲染质量和长文档导航。

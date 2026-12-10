@@ -1,8 +1,8 @@
 # Folio Guide
 
-**Version** `1.0.0` · **Updated** 2026-12-03
+**Version** `1.1.0` · **Updated** 2026-12-10
 
-Folio is a local Markdown reader for the Windows desktop. Open a folder and its Markdown documents become a complete library to browse; when you need to edit content, check tasks, insert tables, add reading bookmarks or export for sharing, everything happens inside the current document — no other tool required. The interface supports Simplified Chinese and English, following the Windows display language or switching manually.
+Folio is a local Markdown reader for the Windows desktop. Open a folder and its Markdown documents become a complete library to browse; when you need to edit content, check tasks, insert tables, add reading bookmarks, export for sharing or translate into another language, everything happens inside the current document — no other tool required. The interface supports Simplified Chinese and English, following the Windows display language or switching manually.
 
 > [!NOTE]
 > This document serves both as the app's built-in guide and the repository's official manual. It never appears in a folder's directory tree — only in the Recent list. Like any other document, it supports reading, editing and full-text search.
@@ -13,7 +13,7 @@ Folio is a local Markdown reader for the Windows desktop. Open a folder and its 
 
 | No. | Section | What it covers |
 | :---: | :--- | :--- |
-| 1 | [5-minute quick start](#s1) | Open a document, build a library, locate content, edit, save and export |
+| 1 | [5-minute quick start](#s1) | Open a document, build a library, locate content, edit, save, translate and export |
 | 2 | [Reading: folder library, Recent and tabs](#s2) | Reading entry points, tabs, bookmarks and in-place editing |
 | 3 | [Locating: Outline, full-text search and reading progress](#s3) | Find content fast in long documents and get back to where you left off |
 | 4 | [Editing: content changes, task lists and the save model](#s4) | Reading/Edit switching, editor tools, checkboxes and disk writes |
@@ -21,10 +21,11 @@ Folio is a local Markdown reader for the Windows desktop. Open a folder and its 
 | 6 | [Tidying: source formatting and tree renaming](#s6) | Normalize source formatting, rename files and folders safely |
 | 7 | [Appearance: theme, typography and line-break settings](#s7) | Adjust theme, fonts, paragraphs, line numbers and layout |
 | 8 | [Exporting: HTML and PDF output](#s8) | Produce self-contained HTML and PDF files |
-| 9 | [Markdown syntax reference and examples](#s9) | Common GFM constructs and how Folio renders them |
-| 10 | [Shortcut overview](#s10) | Quick reference by file, navigation, editing and search |
-| 11 | [FAQ and local data notes](#s11) | Frequent questions, automatic updates, logs, where data lives, recovery limits |
-| 12 | [Three hands-on exercises](#s12) | Chain reading, tidying and sharing with three small tasks |
+| 9 | [Translation: Markdown output in other languages](#s9) | Configure an endpoint, translate one document or the whole library, glossaries and failure handling |
+| 10 | [Markdown syntax reference and examples](#s10) | Common GFM constructs and how Folio renders them |
+| 11 | [Shortcut overview](#s11) | Quick reference by file, navigation, editing and search |
+| 12 | [FAQ and local data notes](#s12) | Frequent questions, automatic updates, logs, where data lives, recovery limits |
+| 13 | [Three hands-on exercises](#s13) | Chain reading, tidying and sharing with three small tasks |
 
 > [!TIP]
 > **First time here?** Read sections `1 → 2 → 3` in order; once the UI feels familiar, jump straight to "Editing", "Exporting" or "Shortcuts" as the task demands.
@@ -35,7 +36,7 @@ Folio is a local Markdown reader for the Windows desktop. Open a folder and its 
 
 ## 1. 5-minute quick start
 
-A first session takes just five steps: open a library, pick a document, locate content, edit and save, export and share. Run through the basics first, then dig into the rest as needed.
+A first session takes just a few steps: open a library, pick a document, locate content, edit and save, translate, then export and share. Run through the basics first, then dig into the rest as needed.
 
 ### 1.1 First-run walkthrough
 
@@ -43,12 +44,13 @@ A first session takes just five steps: open a library, pick a document, locate c
 2. **Pick a document**: the directory tree builds automatically on the left; click any `.md` file to start reading.
 3. **Locate content**: jump between sections with the Outline panel on the left; press `Ctrl+F` for full-text search.
 4. **Edit and save**: press `Ctrl+E` to enter Edit mode when you need changes, then `Ctrl+S` to save.
-5. **Export and share**: export an HTML or PDF file in one click from the File menu when it's time to share.
+5. **Translate**: configure an endpoint under Settings → Translation, then click Translate in the toolbar or choose Document → Translate as…; the translation is saved alongside and the source stays untouched.
+6. **Export and share**: export an HTML or PDF file in one click from the File menu when it's time to share.
 
 You can also drag `.md` files or a whole folder straight into the window: files open individually, folders become a library. After installation, double-clicking `.md`, `.markdown` or `.txt` files, or opening a `folio://` deep link, also hands them to Folio. The built-in welcome document opens on first launch.
 
 > [!TIP]
-> If you only want to read for now, steps 1–3 are enough; steps 4–5 come into play when you edit or share.
+> If you only want to read for now, steps 1–3 are enough; steps 4–6 come into play when you edit, translate or share.
 
 ### 1.2 High-frequency actions at a glance
 
@@ -61,6 +63,7 @@ You can also drag `.md` files or a whole folder straight into the window: files 
 | Search for a keyword | `Ctrl+F` or `Ctrl+K` |
 | Edit content / check tasks | `Ctrl+E` to enter Edit; task items toggle with a click; press `Ctrl+S` when done |
 | Annotate an important passage | Select text → right-click "Add bookmark" → write a note and save |
+| Translate the document / whole library | Translate in the toolbar or Document → Translate as…; choose the scope in the dialog |
 | See every shortcut | `Ctrl+/` |
 
 [↑ Back to contents](#toc)
@@ -494,14 +497,87 @@ Folio exports the current document as a self-contained HTML or PDF file; images,
 
 <a id="s9"></a>
 
-## 9. Markdown syntax reference and examples
+## 9. Translation: Markdown output in other languages
+
+This chapter explains how to configure a translation endpoint and translate the current document or the whole "Open Folder" library. Only translatable text is sent; Markdown structure, code blocks, link targets, image paths and formulas are preserved by Folio, and the source is never overwritten.
+
+### 9.1 Configure a translation endpoint
+
+Open Settings → Translation and choose one of three modes:
+
+| Mode | Best for | What you need |
+| :--- | :--- | :--- |
+| External LLM | Technical docs, long sentences and terminology | A vendor API key; fetch the model list after configuring |
+| Translation engine | Everyday reading and long text, billed per character | A DeepL / Google / Microsoft / Baidu / Youdao key; keyless Google works without one |
+| Local Ollama | Content must not leave this machine | Ollama running locally with a model such as qwen3 or llama |
+
+- External LLM presets cover 20 vendors including OpenAI, DeepSeek, Qwen, Kimi, Zhipu, Gemini, Claude and Azure. Each vendor keeps its own address, model and parameters, so switching does not lose settings.
+- Enter the address and API key, then click "Test connection"; a successful test saves the configuration automatically.
+- Saved keys are shown only as a mask with the first and last 4 characters. The plaintext lives only in Windows Credential Manager and is never included in settings export.
+- Before using a cloud endpoint, Folio asks for confirmation to send translatable text to that host. Local addresses and Ollama do not show this prompt.
+
+### 9.2 Translate the current document
+
+1. Open the document, then click Translate in the toolbar or choose Document → Translate as….
+2. Keep the scope on "Current document" and choose the target language.
+3. Choose where to save: "Same folder" by default, or "Other folder" with relative structure preserved.
+4. Optionally enable "Translate front matter" or "Open the new document when done".
+5. Click "Start translation". While running, the dialog shows file/chunk progress, total elapsed time and current-file time; cancel at any time and completed files stay on disk.
+6. When done, open the new document or the output folder. Failed items show an error code and reason, with a "Retry failed" action.
+
+Translations are named `original.<language-tag>.md` by default, for example `guide.md → guide.en.md`; switch to the language name in Settings if you prefer `guide.English.md`. The source is never overwritten.
+
+### 9.3 Translate the whole "Open Folder" library
+
+1. Open a folder on the left to build a library.
+2. Open any document in it, open the translation dialog and choose the "Open Folder" scope.
+3. The dialog shows the library root path, file count, total words and estimated chunks; confirm the target language and output location, then start.
+
+- The scope is the library root opened on the left plus all its subdirectories — not the subdirectory containing the current document.
+- Limits: 20,000 Markdown files, 10 MB per file, with no total-size cap.
+- Batch translation skips existing translations in the same language by default; if conflicts are found before starting, choose auto-numbering, overwrite or skip.
+- Each file is written atomically as soon as it finishes; one failed file does not block the rest.
+
+### 9.4 Output, naming and conflicts
+
+| Setting | Behavior |
+| :--- | :--- |
+| Same folder | The translation is written next to the source with a language marker in the name |
+| Other folder | All translations go to the chosen folder; "Preserve relative structure" recreates the source hierarchy |
+| Auto-number | Add a number when a translation with the same name exists; never overwrite silently |
+| Ask | Ask once before starting how to handle existing translations |
+| Overwrite | Replace only translation files, never the source; a second confirmation is required |
+
+### 9.5 Glossaries and advanced options
+
+At the bottom of Settings → Translation you can configure:
+
+- **Glossary**: one "source=target" pair per line, or import CSV / JSON; imported entries take priority over manual lines. The glossary is sent with each chunk so the model follows the required terms.
+- **Custom prompt**: leave empty to use the built-in template; otherwise add requirements such as "for developers, keep English technical terms".
+- **Chunk size**: 1000 characters by default; adjust for the model's context window.
+- **Concurrency**: 1–8; 2 is recommended for cloud endpoints, 1 for Ollama.
+- **Timeout and retries**: the default total request timeout is 600 seconds; a failed chunk is retried up to 3 times before the file is marked failed.
+
+### 9.6 Failures, cancellation and privacy
+
+- Failed files list an error code, a readable reason and a redacted response summary. Common causes are an invalid key, quota/rate limits, a model response that does not preserve placeholders, or a network timeout.
+- Cancel aborts the in-flight request immediately and writes no new files; completed files remain on disk and can be retried later.
+- Cloud translation sends only translatable text and structure placeholders. Code blocks, URLs, file paths, image targets and formulas stay local. Use Ollama when fully offline operation is required.
+
+[↑ Back to contents](#toc)
+
+---
+
+<a id="s10"></a>
+
+## 10. Markdown syntax reference and examples
 
 Folio renders against the GitHub Flavored Markdown baseline, with inline and block parsing aligned to CommonMark 0.31.2, so GitHub READMEs, technical docs and ordinary notes all read correctly out of the box. Beyond standard GFM it supports footnotes, YAML front matter, GitHub-style callouts and gemoji shortcodes.
 
 > [!TIP]
 > The fenced code blocks in this section show syntax examples. When an example itself contains fences, a longer outer fence wraps it so nothing closes early.
 
-### 9.1 Headings, lists and tasks
+### 10.1 Headings, lists and tasks
 
 ```markdown
 # Heading level 1
@@ -529,7 +605,7 @@ Nested numbered lists support hierarchical numbering:
 
 The reading view can display these as parent-chain numbers like `2.1`, `2.2`; a literal `2.1.` in the text is not mistaken for a list marker.
 
-### 9.2 Tables: alignment and in-cell breaks
+### 10.2 Tables: alignment and in-cell breaks
 
 ```markdown
 | Left | Center | Right |
@@ -542,7 +618,7 @@ The reading view can display these as parent-chain numbers like `2.1`, `2.2`; a 
 - `<br>` inside a cell renders as a real line break.
 - When the header and delimiter rows disagree in column count, the block is not parsed as a table.
 
-### 9.3 Code blocks
+### 10.3 Code blocks
 
 ````markdown
 ```js
@@ -561,7 +637,7 @@ plain text block
 
 Code blocks get a language label, syntax highlighting and one-click copy; Markdown syntax inside code is never re-parsed.
 
-### 9.4 Links and reference definitions
+### 10.4 Links and reference definitions
 
 Inline link:
 
@@ -579,7 +655,7 @@ Reference link:
 
 The last line is a link reference definition: the reading view never shows it directly — it only supplies the URL to the reference above. When a definition line appears as body text, the usual causes are a missing blank line before it, it being indented into a code block, or malformed syntax.
 
-### 9.5 Footnotes
+### 10.5 Footnotes
 
 ```markdown
 Folio supports footnotes[^1].
@@ -589,7 +665,7 @@ Folio supports footnotes[^1].
 
 The reading view renders `[^1]` as a superscript, collects footnote definitions at the end of the document, and adds a `↩` back-link; the back anchor stays on the same line as the footnote text.
 
-### 9.6 Front matter
+### 10.6 Front matter
 
 Recognized only at the very start of the file:
 
@@ -602,7 +678,7 @@ tags: [gfm, folio]
 
 The reading view renders it as a metadata card; the same block placed mid-document is not parsed as front matter.
 
-### 9.7 Images and image rows
+### 10.7 Images and image rows
 
 ```markdown
 ![Single image](images/single.png)
@@ -615,7 +691,7 @@ The reading view renders it as a metadata card; the same block placed mid-docume
 - Consecutive images automatically form an image row and sit side by side, wrapping only when wider than the page.
 - Image rows are unaffected by the "Show line breaks within paragraphs" switch.
 
-### 9.8 Hard and soft line breaks
+### 10.8 Hard and soft line breaks
 
 Hard break (forced):
 
@@ -642,7 +718,7 @@ Second line
 
 By default it collapses to a space; with "Show line breaks within paragraphs" on it renders as two lines.
 
-### 9.9 HTML comments and safe tags
+### 10.9 HTML comments and safe tags
 
 ```html
 <!-- This is a comment; the reading view hides it -->
@@ -656,13 +732,13 @@ By default it collapses to a space; with "Show line breaks within paragraphs" on
 
 ---
 
-<a id="s10"></a>
+<a id="s11"></a>
 
-## 10. Shortcut overview
+## 11. Shortcut overview
 
 You do not need to memorize them all — come back to the right category when you need it.
 
-### 10.1 Files and tabs
+### 11.1 Files and tabs
 
 | Shortcut | Function |
 | :--- | :--- |
@@ -673,7 +749,7 @@ You do not need to memorize them all — come back to the right category when yo
 | `Ctrl+W` | Close the current tab |
 | `Ctrl+Q` | Quit Folio |
 
-### 10.2 Reading and navigation
+### 11.2 Reading and navigation
 
 | Shortcut | Function |
 | :--- | :--- |
@@ -682,7 +758,7 @@ You do not need to memorize them all — come back to the right category when yo
 | `Alt+←` / `Alt+→` | Back / forward |
 | `Home` | Jump to the top of the document |
 
-### 10.3 Editing and tidying
+### 11.3 Editing and tidying
 
 | Shortcut | Function |
 | :--- | :--- |
@@ -695,7 +771,7 @@ You do not need to memorize them all — come back to the right category when yo
 | `Shift+Alt+F` | Auto-format source |
 | `Ctrl+Enter` | Save a bookmark note (inside the bookmark editor) |
 
-### 10.4 Search and overlays
+### 11.4 Search and overlays
 
 | Shortcut | Function |
 | :--- | :--- |
@@ -708,13 +784,13 @@ You do not need to memorize them all — come back to the right category when yo
 
 ---
 
-<a id="s11"></a>
+<a id="s12"></a>
 
-## 11. FAQ and local data notes
+## 12. FAQ and local data notes
 
 Frequent questions first; where local data lives, how to back it up, and what recovery covers are here too.
 
-### 11.1 Why is the link definition line missing?
+### 12.1 Why is the link definition line missing?
 
 That is expected. The following lines are link reference definitions — they are never rendered in the reading view:
 
@@ -725,19 +801,19 @@ That is expected. The following lines are link reference definitions — they ar
 
 They exist to supply the target for reference-style links like `[text][01]`. If a definition line shows as body text, check whether it is indented, missing a blank line before it, or backslash-escaped.
 
-### 11.2 I checked a task — why did the source file not change?
+### 12.2 I checked a task — why did the source file not change?
 
 Folio's checkboxes update memory and set the unsaved marker first; nothing reaches disk until you press `Ctrl+S`. This design keeps stray clicks from editing files behind your back.
 
-### 11.3 Why do line breaks inside a paragraph sometimes merge?
+### 12.3 Why do line breaks inside a paragraph sometimes merge?
 
 Folio shows every line break inside a paragraph by default because "Show line breaks within paragraphs" is on. To follow the GFM/CommonMark standard and collapse a single line break inside a paragraph into a space, turn that switch off in Settings.
 
-### 11.4 Can the icon in front of PDF bookmarks be removed?
+### 12.4 Can the icon in front of PDF bookmarks be removed?
 
 That icon is drawn by the PDF reader itself — it is not part of Folio's exported content, and no Markdown source or export parameter can remove it.
 
-### 11.5 Where local data is stored
+### 12.5 Where local data is stored
 
 Default location on Windows:
 
@@ -758,27 +834,27 @@ Logs rotate at 10 MB and keep 7 files; a crash also writes a `crash-*.log`. Use 
 > [!TIP]
 > Exit Folio before copying — a live database can copy out as an incomplete file. Markdown files, `.mk` bookmark files and images are not in the app data directory; back them up with the document folder.
 
-### 11.6 Where are bookmarks stored?
+### 12.6 Where are bookmarks stored?
 
 Reading bookmarks live in a `.mk` file with the same name next to the document (for example `notes.md` → `notes.mk`). They are never written into the Markdown body and do not go into the app database. When copying, moving or sharing a document, take the `.mk` file with it; copying only the `.md` leaves the bookmarks behind. Legacy `.bmk` files are still readable for compatibility.
 
-### 11.7 What is restored after a refresh or crash?
+### 12.7 What is restored after a refresh or crash?
 
 Folio restores the whole set of tabs that was open last time, returns to the active tab and each document's reading position. If you closed every tab before quitting, the next launch starts empty. A page refresh or WebView reload restores the current session too.
 
 Edits are snapshotted into a local draft; after an abnormal exit, opening the same document again offers to restore it. Checkbox changes made in Reading mode are not part of that draft and may be lost after a refresh or crash, so press `Ctrl+S` for important changes.
 
-### 11.8 How do I check for updates?
+### 12.8 How do I check for updates?
 
 Folio 1.0.0 and later checks automatically: about 30 seconds after launch, then at most once every 24 hours. A new version is announced at the top of the window. You can also open Help → About and click "Check for updates" to check, download and restart manually.
 
 Update packages are verified with minisign signatures, and network failures or offline use never interrupt reading. Versions 0.3.1.x and earlier have no built-in updater — install 1.0.0 manually once, and later versions update automatically.
 
-### 11.9 What should I include in a bug report?
+### 12.9 What should I include in a bug report?
 
 Include the Folio version (shown in About), your Windows version, reproduction steps or a minimal Markdown file, and a redacted log excerpt from About → Open log folder. A `crash-*.log` from the failure is especially useful.
 
-### 11.10 How do I clear local data?
+### 12.10 How do I clear local data?
 
 Open Settings, scroll to the bottom and click "Clear local database". The confirmation shows the database file name, size and registered document count; confirming deletes the index, Recent entries, reading positions and settings, then reloads the UI. It never deletes Markdown files, images or `.mk` bookmarks on disk.
 
@@ -786,13 +862,13 @@ Open Settings, scroll to the bottom and click "Clear local database". The confir
 
 ---
 
-<a id="s12"></a>
+<a id="s13"></a>
 
-## 12. Three hands-on exercises
+## 13. Three hands-on exercises
 
 Chain the full "read → change → keep reading" loop with three small exercises.
 
-### 12.1 Exercise 1: browse a project README
+### 13.1 Exercise 1: browse a project README
 
 1. Open the folder containing the project.
 2. Use the Outline on the left to jump between the "Installation" and "Configuration" sections.
@@ -800,14 +876,14 @@ Chain the full "read → change → keep reading" loop with three small exercise
 4. Select a key passage, right-click "Add bookmark", leave a note, then click it in the Bookmarks panel to jump back.
 5. Open Settings and switch between the dark and light themes; watch the reading area change.
 
-### 12.2 Exercise 2: tidy meeting notes
+### 13.2 Exercise 2: tidy meeting notes
 
 1. Open a meeting-notes document, press `Ctrl+E` to enter Edit mode, and click the eye icon to open the live split preview.
 2. Insert a task list from the right-click menu, fill in the action items, and watch the preview update on the right.
 3. Use the undo / redo dropdowns to step back and forward a few times, then press `Shift+Alt+F` to format headings, lists and quotes in one shot.
 4. Switch back to Reading, check the completed items, and press `Ctrl+S` to save.
 
-### 12.3 Exercise 3: build a shareable API sheet
+### 13.3 Exercise 3: build a shareable API sheet
 
 1. Insert a table, a code block and a callout from the right-click menu.
 2. Center a table column with `:---:` and break a cell with `<br>`.
