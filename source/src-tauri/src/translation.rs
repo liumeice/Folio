@@ -1429,7 +1429,7 @@ async fn run_job(
     };
 
     let lanes = spec.options.concurrency.max(1);
-    let file_lanes = lanes.min(4).max(1);
+    let file_lanes = lanes.clamp(1, 4);
     let outcomes: Vec<(usize, Option<FileResult>)> = futures_util::stream::iter(prepared.into_iter().map(|pf| {
         let app = app.clone();
         let spec = spec.clone();
