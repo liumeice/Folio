@@ -94,6 +94,7 @@
 .tp-in-row .btn{height:30px;flex:none}
 .tp-row2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 .tp-row4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 14px}
+.tp-span2{grid-column:span 2}
 .tp-help{font-size:12px;color:var(--text-3);line-height:1.5;margin-top:1px}
 .tp-help code{font-family:var(--font-mono);font-size:11.5px;color:var(--text-2);background:var(--bg-side);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 .tp-help .linkbtn{font-size:12px}
@@ -331,5 +332,6 @@
 @media (max-width:760px){
   .tp-kinds{grid-template-columns:1fr}
   .tp-row2,.tp-row4{grid-template-columns:1fr}
+  .tp-span2{grid-column:auto}
 }
 @media print{.tr-panel,.tp-page{display:none!important}}

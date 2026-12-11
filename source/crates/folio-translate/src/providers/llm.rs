@@ -1,6 +1,6 @@
 //! 外接大模型：OpenAI 兼容 / Anthropic 原生 / Gemini 原生（§5.1）。
 
-use super::http::{self, client, map_status, network_error, read_text_limited, take_sse_events};
+use super::http::{self, client, map_status, network_error, read_text_limited, send_with_first_byte, take_sse_events};
 use super::prompt::{self, RenderedChunk, SegmentsResponse};
 use super::require_secret;
 use crate::{
@@ -87,8 +87,10 @@ impl LlmProvider {
             json_mode,
             temperature: self.cfg.caps.supports_temperature && !rejected.contains("temperature"),
             token_field,
-            stream: self.cfg.caps.supports_stream && !rejected.contains("stream"),
-            stream_options: self.cfg.caps.supports_stream && !rejected.contains("stream_options"),
+            // v1.1：不再“收完整包再解析 SSE”；默认走非流式 JSON。
+            // 需要首 token 进度/真增量时再单独启用流式路径。
+            stream: false,
+            stream_options: false,
         }
     }
 
@@ -194,41 +196,16 @@ impl LlmProvider {
     }
 
     async fn post_json(&self, url: &str, headers: &HeaderMap, body: &Value) -> Result<Response> {
-        let mut last_err: Option<TranslationError> = None;
-        for attempt in 0..3u32 {
-            let mut req = self.client.post(url).headers(headers.clone()).json(body);
-            if attempt > 0 {
-                req = req.timeout(Duration::from_secs(self.cfg.timeout_secs.max(5)));
-            }
-            match req.send().await {
-                Ok(resp) => {
-                    if resp.status().is_success() {
-                        return Ok(resp);
-                    }
-                    let status = resp.status();
-                    let retry_after = http::retry_after_ms(resp.headers());
-                    let text = read_text_limited(resp).await.unwrap_or_default();
-                    let err = map_status(status, &text, retry_after);
-                    if err.retryable && attempt < 2 {
-                        let wait = err.retry_after_ms.unwrap_or(1000 * (1 << attempt));
-                        tokio::time::sleep(Duration::from_millis(wait.min(8000))).await;
-                        last_err = Some(err);
-                        continue;
-                    }
-                    return Err(err);
-                }
-                Err(e) => {
-                    let err = network_error(e);
-                    if err.retryable && attempt < 2 {
-                        tokio::time::sleep(Duration::from_millis(1000 * (1 << attempt))).await;
-                        last_err = Some(err);
-                        continue;
-                    }
-                    return Err(err);
-                }
-            }
+        // 网络/429 重试统一由任务层负责；这里只发一次，避免重试栈层层放大。
+        let req = self.client.post(url).headers(headers.clone()).json(body);
+        let resp = send_with_first_byte(req, self.cfg.first_byte_secs).await?;
+        if resp.status().is_success() {
+            return Ok(resp);
         }
-        Err(last_err.unwrap_or_else(|| TranslationError::retryable("NETWORK", "request failed")))
+        let status = resp.status();
+        let retry_after = http::retry_after_ms(resp.headers());
+        let text = read_text_limited(resp).await.unwrap_or_default();
+        Err(map_status(status, &text, retry_after))
     }
 
     async fn call_once(
@@ -328,7 +305,7 @@ impl LlmProvider {
         }
         let resp = self.post_json(&self.chat_url(), headers, &body).await?;
         let text = read_limited(resp).await?;
-        let mut out = if plan.stream && text.contains("event:") || text.contains("data:") {
+        let mut out = if plan.stream && (text.contains("event:") || text.contains("data:")) {
             parse_anthropic_sse(&text)?
         } else {
             parse_anthropic_json(&text)?
@@ -736,7 +713,6 @@ impl TranslationProvider for LlmProvider {
                         text_len: 5,
                     }],
                     context_before: None,
-                    context_after: None,
                     glossary: vec![],
                     options: crate::TranslateOptions { chunk_chars: 500, ..Default::default() },
                     document_title: None,
@@ -927,12 +903,7 @@ impl TranslationProvider for LlmProvider {
                             // Gemini 没有 think 字段；交给上层
                         }
                     }
-                    if e.code == "RATE_LIMIT" || e.code == "NETWORK" || e.code == "TIMEOUT" {
-                        if attempts >= 2 {
-                            return Err(e);
-                        }
-                        continue;
-                    }
+                    // 网络/429/超时不在这里重试；任务层统一退避，避免 Provider 与任务层叠加。
                     return Err(e);
                 }
             }

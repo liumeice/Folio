@@ -1,7 +1,7 @@
 //! 专业翻译引擎：DeepL / Google / Microsoft / 百度 / 有道 / 自定义 HTTP。
 //! 只发送 Text 片段，Fixed 完全不经过网络；批量引擎按顺序回填。
 
-use super::http::{self, client, map_status, network_error, read_text_limited};
+use super::http::{self, client, map_status, read_text_limited, send_with_first_byte};
 use super::require_secret;
 use crate::{
     EngineConfig, ModelInfo, Piece, ProviderCapabilities, ProviderContext, ProviderKind, ProviderStatus, Result,
@@ -23,16 +23,40 @@ struct Unit {
 pub struct EngineProvider {
     cfg: EngineConfig,
     client: reqwest::Client,
+    /// 单条引擎的最小请求间隔；批量启用后按“批次数”而不是“文本条数”等待。
+    last_request: tokio::sync::Mutex<Instant>,
 }
 
 impl EngineProvider {
     pub fn new(cfg: EngineConfig) -> Result<Self> {
         let client = client(cfg.timeout_secs)?;
-        Ok(Self { cfg, client })
+        Ok(Self {
+            cfg,
+            client,
+            // 第一次请求不额外等待；之后按引擎最小间隔节流。
+            last_request: tokio::sync::Mutex::new(Instant::now() - Duration::from_secs(10)),
+        })
     }
 
     fn engine(&self) -> String {
         self.cfg.engine.to_ascii_lowercase()
+    }
+
+    /// 批量默认值：DeepL/Google/Microsoft 已支持；百度/有道需要显式打开；google_free 不启用。
+    fn batch_enabled(&self) -> bool {
+        if self.engine() == "google_free" {
+            return false;
+        }
+        self.cfg.batch.unwrap_or(matches!(self.engine().as_str(), "deepl" | "google" | "microsoft" | "azure"))
+    }
+
+    async fn throttle(&self, min: Duration) {
+        let mut last = self.last_request.lock().await;
+        let elapsed = last.elapsed();
+        if elapsed < min {
+            tokio::time::sleep(min - elapsed).await;
+        }
+        *last = Instant::now();
     }
 
     fn endpoint(&self) -> String {
@@ -132,10 +156,8 @@ impl EngineProvider {
         };
         let lang = google_lang(target);
         let mut out = Vec::with_capacity(texts.len());
-        for (i, t) in texts.iter().enumerate() {
-            if i > 0 {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
+        for t in texts {
+            self.throttle(Duration::from_millis(250)).await;
             let resp = self
                 .request(
                     self.client.get(&endpoint).query(&[
@@ -238,35 +260,124 @@ impl EngineProvider {
             self.endpoint()
         };
         let lang = baidu_lang(target);
+        if !self.batch_enabled() {
+            return self.translate_baidu_serial(&url, appid, secret, &lang, texts).await;
+        }
+
         let mut out = Vec::with_capacity(texts.len());
-        for (i, t) in texts.iter().enumerate() {
-            if i > 0 {
-                tokio::time::sleep(Duration::from_millis(1100)).await;
+        for (start, end) in batch_ranges(texts, 4500, |t| t.len()) {
+            if end - start == 1 {
+                out.push(self.translate_baidu_one(&url, appid, secret, &lang, &texts[start]).await?);
+                continue;
             }
-            let salt = crate::now_secs();
-            let salt_s = salt.to_string();
-            let sign = format!("{:x}", Md5::digest(format!("{appid}{t}{salt}{secret}").as_bytes()));
-            let resp = self
-                .request(
-                    self.client.get(&url).query(&[
-                        ("q", t.as_str()),
-                        ("from", "auto"),
-                        ("to", lang.as_str()),
-                        ("appid", appid),
-                        ("salt", salt_s.as_str()),
-                        ("sign", sign.as_str()),
-                    ]),
-                    true,
-                )
-                .await?;
-            let text = read_text_limited(resp).await?;
-            let v: Value = serde_json::from_str(&text)
-                .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("baidu json: {e}")))?;
-            if let Some(err) = v.get("error_code").and_then(|x| x.as_str()) {
-                return Err(map_engine_code(err, &text));
+            let batch = &texts[start..end];
+            match self.translate_baidu_batch(&url, appid, secret, &lang, batch).await {
+                Ok(values) if values.len() == batch.len() => out.extend(values),
+                Ok(_) => {
+                    for text in batch {
+                        out.push(self.translate_baidu_one(&url, appid, secret, &lang, text).await?);
+                    }
+                }
+                // 只有“对不齐/超长”才回退逐条；429/鉴权等直接交给任务层重试，避免批量失败放大成 N 个请求。
+                Err(e) if e.code == "INVALID_RESPONSE" || e.code == "PAYLOAD_TOO_LARGE" => {
+                    for text in batch {
+                        out.push(self.translate_baidu_one(&url, appid, secret, &lang, text).await?);
+                    }
+                }
+                Err(e) => return Err(e),
             }
-            let dst = v.pointer("/trans_result/0/dst").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            out.push(dst);
+        }
+        Ok(out)
+    }
+
+    async fn translate_baidu_serial(
+        &self,
+        url: &str,
+        appid: &str,
+        secret: &str,
+        lang: &str,
+        texts: &[String],
+    ) -> Result<Vec<String>> {
+        let mut out = Vec::with_capacity(texts.len());
+        for text in texts {
+            out.push(self.translate_baidu_one(url, appid, secret, lang, text).await?);
+        }
+        Ok(out)
+    }
+
+    async fn translate_baidu_one(
+        &self,
+        url: &str,
+        appid: &str,
+        secret: &str,
+        lang: &str,
+        text: &str,
+    ) -> Result<String> {
+        self.throttle(Duration::from_millis(1100)).await;
+        let salt = crate::now_secs();
+        let salt_s = salt.to_string();
+        let sign = format!("{:x}", Md5::digest(format!("{appid}{text}{salt}{secret}").as_bytes()));
+        // 单条路径保留原来的 GET 行为，避免批量开关关闭时改变现有用户路径。
+        let resp = self
+            .request(
+                self.client.get(url).query(&[
+                    ("q", text),
+                    ("from", "auto"),
+                    ("to", lang),
+                    ("appid", appid),
+                    ("salt", salt_s.as_str()),
+                    ("sign", sign.as_str()),
+                ]),
+                true,
+            )
+            .await?;
+        let body = read_text_limited(resp).await?;
+        let v: Value = serde_json::from_str(&body)
+            .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("baidu json: {e}")))?;
+        if let Some(err) = v.get("error_code").and_then(|x| x.as_str()) {
+            return Err(map_engine_code(err, &body));
+        }
+        Ok(v.pointer("/trans_result/0/dst").and_then(|x| x.as_str()).unwrap_or("").to_string())
+    }
+
+    async fn translate_baidu_batch(
+        &self,
+        url: &str,
+        appid: &str,
+        secret: &str,
+        lang: &str,
+        texts: &[String],
+    ) -> Result<Vec<String>> {
+        self.throttle(Duration::from_millis(1100)).await;
+        let q = texts.join("\n");
+        let salt = crate::now_secs();
+        let salt_s = salt.to_string();
+        let sign = format!("{:x}", Md5::digest(format!("{appid}{q}{salt}{secret}").as_bytes()));
+        let form = [
+            ("q", q.as_str()),
+            ("from", "auto"),
+            ("to", lang),
+            ("appid", appid),
+            ("salt", salt_s.as_str()),
+            ("sign", sign.as_str()),
+        ];
+        let resp = self.request(self.client.post(url).form(&form), true).await?;
+        let body = read_text_limited(resp).await?;
+        let v: Value = serde_json::from_str(&body)
+            .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("baidu json: {e}")))?;
+        if let Some(err) = v.get("error_code").and_then(|x| x.as_str()) {
+            return Err(map_engine_code(err, &body));
+        }
+        let Some(arr) = v.get("trans_result").and_then(|x| x.as_array()) else {
+            return Err(TranslationError::new("INVALID_RESPONSE", "baidu response missing trans_result"));
+        };
+        let out: Vec<String> =
+            arr.iter().map(|x| x.get("dst").and_then(|s| s.as_str()).unwrap_or("").to_string()).collect();
+        if out.len() != texts.len() {
+            return Err(TranslationError::new(
+                "INVALID_RESPONSE",
+                format!("baidu returned {} lines for {} texts", out.len(), texts.len()),
+            ));
         }
         Ok(out)
     }
@@ -282,50 +393,134 @@ impl EngineProvider {
         let url =
             if self.endpoint().is_empty() { "https://openapi.youdao.com/api".to_string() } else { self.endpoint() };
         let lang = youdao_lang(target);
+        if !self.batch_enabled() {
+            return self.translate_youdao_serial(&url, app_key, secret, &lang, texts).await;
+        }
+
         let mut out = Vec::with_capacity(texts.len());
-        for (i, t) in texts.iter().enumerate() {
-            if i > 0 {
-                tokio::time::sleep(Duration::from_millis(1100)).await;
+        for (start, end) in batch_ranges(texts, 5000, |t| t.chars().count()) {
+            if end - start == 1 {
+                out.push(self.translate_youdao_one(&url, app_key, secret, &lang, &texts[start]).await?);
+                continue;
             }
-            let salt = uuid_like();
-            let curtime = crate::now_secs().to_string();
-            let input = truncate_for_sign(t);
-            let sign_src = format!("{app_key}{input}{salt}{curtime}{secret}");
-            let sign = format!("{:x}", Sha256::digest(sign_src.as_bytes()));
-            let form = [
-                ("q", t.as_str()),
-                ("from", "auto"),
-                ("to", lang.as_str()),
-                ("appKey", app_key),
-                ("salt", salt.as_str()),
-                ("sign", sign.as_str()),
-                ("signType", "v3"),
-                ("curtime", curtime.as_str()),
-            ];
-            let body =
-                form.iter().map(|(k, v)| format!("{}={}", k, urlencoding::encode(v))).collect::<Vec<_>>().join("&");
-            let resp = self
-                .request(
-                    self.client.post(&url).header("Content-Type", "application/x-www-form-urlencoded").body(body),
-                    true,
-                )
-                .await?;
-            let text = read_text_limited(resp).await?;
-            let v: Value = serde_json::from_str(&text)
-                .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("youdao json: {e}")))?;
-            if let Some(err) = v.get("errorCode").and_then(|x| x.as_str()) {
-                if err != "0" {
-                    return Err(map_engine_code(err, &text));
+            let batch = &texts[start..end];
+            match self.translate_youdao_batch(&url, app_key, secret, &lang, batch).await {
+                Ok(values) if values.len() == batch.len() => out.extend(values),
+                Ok(_) => {
+                    for text in batch {
+                        out.push(self.translate_youdao_one(&url, app_key, secret, &lang, text).await?);
+                    }
                 }
+                Err(e) if e.code == "INVALID_RESPONSE" || e.code == "PAYLOAD_TOO_LARGE" => {
+                    for text in batch {
+                        out.push(self.translate_youdao_one(&url, app_key, secret, &lang, text).await?);
+                    }
+                }
+                Err(e) => return Err(e),
             }
-            let dst = v
-                .get("translation")
-                .and_then(|x| x.as_array())
-                .and_then(|a| a.first())
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            out.push(dst);
+        }
+        Ok(out)
+    }
+
+    async fn translate_youdao_serial(
+        &self,
+        url: &str,
+        app_key: &str,
+        secret: &str,
+        lang: &str,
+        texts: &[String],
+    ) -> Result<Vec<String>> {
+        let mut out = Vec::with_capacity(texts.len());
+        for text in texts {
+            out.push(self.translate_youdao_one(url, app_key, secret, lang, text).await?);
+        }
+        Ok(out)
+    }
+
+    async fn translate_youdao_one(
+        &self,
+        url: &str,
+        app_key: &str,
+        secret: &str,
+        lang: &str,
+        text: &str,
+    ) -> Result<String> {
+        self.throttle(Duration::from_millis(1100)).await;
+        let salt = uuid_like();
+        let curtime = crate::now_secs().to_string();
+        let input = truncate_for_sign(text);
+        let sign_src = format!("{app_key}{input}{salt}{curtime}{secret}");
+        let sign = format!("{:x}", Sha256::digest(sign_src.as_bytes()));
+        let form = [
+            ("q", text),
+            ("from", "auto"),
+            ("to", lang),
+            ("appKey", app_key),
+            ("salt", salt.as_str()),
+            ("sign", sign.as_str()),
+            ("signType", "v3"),
+            ("curtime", curtime.as_str()),
+        ];
+        let resp = self.request(self.client.post(url).form(&form), true).await?;
+        let body = read_text_limited(resp).await?;
+        let v: Value = serde_json::from_str(&body)
+            .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("youdao json: {e}")))?;
+        if let Some(err) = v.get("errorCode").and_then(|x| x.as_str()) {
+            if err != "0" {
+                return Err(map_engine_code(err, &body));
+            }
+        }
+        Ok(v.get("translation")
+            .and_then(|x| x.as_array())
+            .and_then(|a| a.first())
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string())
+    }
+
+    async fn translate_youdao_batch(
+        &self,
+        url: &str,
+        app_key: &str,
+        secret: &str,
+        lang: &str,
+        texts: &[String],
+    ) -> Result<Vec<String>> {
+        self.throttle(Duration::from_millis(1100)).await;
+        let q = texts.join("\n");
+        let salt = uuid_like();
+        let curtime = crate::now_secs().to_string();
+        let input = truncate_for_sign(&q);
+        let sign_src = format!("{app_key}{input}{salt}{curtime}{secret}");
+        let sign = format!("{:x}", Sha256::digest(sign_src.as_bytes()));
+        let form = [
+            ("q", q.as_str()),
+            ("from", "auto"),
+            ("to", lang),
+            ("appKey", app_key),
+            ("salt", salt.as_str()),
+            ("sign", sign.as_str()),
+            ("signType", "v3"),
+            ("curtime", curtime.as_str()),
+        ];
+        let resp = self.request(self.client.post(url).form(&form), true).await?;
+        let body = read_text_limited(resp).await?;
+        let v: Value = serde_json::from_str(&body)
+            .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("youdao json: {e}")))?;
+        if let Some(err) = v.get("errorCode").and_then(|x| x.as_str()) {
+            if err != "0" {
+                return Err(map_engine_code(err, &body));
+            }
+        }
+        let Some(arr) = v.get("translation").and_then(|x| x.as_array()) else {
+            return Err(TranslationError::new("INVALID_RESPONSE", "youdao response missing translation"));
+        };
+        let out: Vec<String> = arr.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
+        if out.len() != texts.len() {
+            return Err(TranslationError::new(
+                "INVALID_RESPONSE",
+                format!("youdao returned {} lines for {} texts", out.len(), texts.len()),
+            ));
         }
         Ok(out)
     }
@@ -357,41 +552,49 @@ impl EngineProvider {
         Ok(out)
     }
 
-    async fn request(&self, req: reqwest::RequestBuilder, retry: bool) -> Result<reqwest::Response> {
-        let mut last: Option<TranslationError> = None;
-        for attempt in 0..3u32 {
-            let builder =
-                req.try_clone().ok_or_else(|| TranslationError::new("INVALID_CONFIG", "request cannot be cloned"))?;
-            match builder.send().await {
-                Ok(resp) if resp.status().is_success() => return Ok(resp),
-                Ok(resp) => {
-                    let status = resp.status();
-                    let retry_after = http::retry_after_ms(resp.headers());
-                    let body = read_text_limited(resp).await.unwrap_or_default();
-                    let err = map_status(status, &body, retry_after);
-                    if retry && err.retryable && attempt < 2 {
-                        tokio::time::sleep(Duration::from_millis(
-                            err.retry_after_ms.unwrap_or(1000 * (1 << attempt)).min(8000),
-                        ))
-                        .await;
-                        last = Some(err);
-                        continue;
-                    }
-                    return Err(err);
-                }
-                Err(e) => {
-                    let err = network_error(e);
-                    if retry && err.retryable && attempt < 2 {
-                        tokio::time::sleep(Duration::from_millis(1000 * (1 << attempt))).await;
-                        last = Some(err);
-                        continue;
-                    }
-                    return Err(err);
-                }
-            }
+    async fn request(&self, req: reqwest::RequestBuilder, _retry: bool) -> Result<reqwest::Response> {
+        // 网络/429 重试统一由任务层负责；这里只发一次，避免重试栈层层放大。
+        let resp = send_with_first_byte(req, self.cfg.first_byte_secs).await?;
+        if resp.status().is_success() {
+            return Ok(resp);
         }
-        Err(last.unwrap_or_else(|| TranslationError::retryable("NETWORK", "engine request failed")))
+        let status = resp.status();
+        let retry_after = http::retry_after_ms(resp.headers());
+        let body = read_text_limited(resp).await.unwrap_or_default();
+        Err(map_status(status, &body, retry_after))
     }
+}
+
+/// 按字节/字符预算把文本切成连续批次；含换行的文本单独成批，交给单条路径处理。
+/// 返回的是 `[start, end)` 区间，保证区间内文本可用 `\n` join 后逐行回填。
+fn batch_ranges(texts: &[String], limit: usize, measure: impl Fn(&str) -> usize) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    while start < texts.len() {
+        let mut end = start;
+        let mut size = 0usize;
+        while end < texts.len() {
+            let text = &texts[end];
+            if text.contains('\n') {
+                break;
+            }
+            let add = if end == start { 0 } else { 1 };
+            let next = size + measure(text) + add;
+            if end > start && next > limit {
+                break;
+            }
+            size = next;
+            end += 1;
+        }
+        if end == start {
+            ranges.push((start, start + 1));
+            start += 1;
+        } else {
+            ranges.push((start, end));
+            start = end;
+        }
+    }
+    ranges
 }
 
 fn truncate_for_sign(q: &str) -> String {
@@ -502,7 +705,7 @@ impl TranslationProvider for EngineProvider {
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        let batch = self.batch_limit() > 1;
+        let batch = self.batch_enabled();
         ProviderCapabilities {
             streaming: false,
             batch_text: batch,
@@ -589,6 +792,15 @@ mod tests {
         assert_eq!(baidu_lang("ja"), "jp");
         assert_eq!(youdao_lang("zh-CN"), "zh-CHS");
         assert_eq!(microsoft_lang("zh-TW"), "zh-Hant");
+    }
+
+    #[test]
+    fn batch_ranges_respect_limits_and_newlines() {
+        let texts = vec!["aaaa".to_string(), "bbbb".to_string(), "cc\ncc".to_string(), "dddd".to_string()];
+        let byte_ranges = batch_ranges(&texts, 10, |t| t.len());
+        assert_eq!(byte_ranges, vec![(0, 2), (2, 3), (3, 4)]);
+        let char_ranges = batch_ranges(&texts, 4, |t| t.chars().count());
+        assert_eq!(char_ranges, vec![(0, 1), (1, 2), (2, 3), (3, 4)]);
     }
 
     #[test]

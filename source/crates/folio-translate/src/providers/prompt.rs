@@ -69,6 +69,14 @@ pub fn system_prompt(target: &str, source: Option<&str>, custom: &str) -> String
 
 pub fn user_prompt(chunk: &TranslateChunk, rendered: &RenderedChunk) -> String {
     let mut s = String::new();
+    // Glossary 放在最前，与 system prompt 一起构成跨 chunk 稳定的前缀，便于供应商做 prompt cache。
+    if !chunk.glossary.is_empty() {
+        s.push_str("Glossary:\n");
+        for g in chunk.glossary.iter().take(200) {
+            s.push_str(&format!("- {} => {}\n", g.source, g.target));
+        }
+        s.push('\n');
+    }
     if let Some(title) = &chunk.document_title {
         s.push_str(&format!("Document: {title}\n"));
     }
@@ -77,12 +85,6 @@ pub fn user_prompt(chunk: &TranslateChunk, rendered: &RenderedChunk) -> String {
     }
     if let Some(before) = &chunk.context_before {
         s.push_str(&format!("Previous heading: {before}\n"));
-    }
-    if !chunk.glossary.is_empty() {
-        s.push_str("\nGlossary:\n");
-        for g in chunk.glossary.iter().take(200) {
-            s.push_str(&format!("- {} => {}\n", g.source, g.target));
-        }
     }
     s.push_str("\nSegments:\n");
     let arr: Vec<serde_json::Value> =
@@ -224,7 +226,6 @@ mod tests {
             target_lang: "en".into(),
             segments: r.segments,
             context_before: None,
-            context_after: None,
             glossary: vec![],
             options: TranslateOptions::default(),
             document_title: None,

@@ -80,6 +80,7 @@ function seedLlm(vendorId: string, apiStyle?: ApiStyle, label?: string): Provide
     temperature: 0.2,
     maxTokens: 4096,
     timeoutSecs: 600,
+    firstByteSecs: 60,
     extraHeaders: {},
     caps,
     privacyAck: null,
@@ -108,6 +109,8 @@ function seedEngine(engineId: string): ProviderProfile {
     jsonPath: preset.id === "custom" ? "translations" : null,
     extraHeaders: {},
     timeoutSecs: 600,
+    firstByteSecs: 60,
+    batch: null,
   };
   return {
     id: `engine:${preset.id}`,
@@ -129,6 +132,7 @@ function seedOllama(): ProviderProfile {
     temperature: 0.2,
     keepAlive: "10m",
     timeoutSecs: 180,
+    firstByteSecs: 120,
   };
   return {
     id: "ollama",
@@ -542,7 +546,8 @@ export default function TranslationSettings() {
         ? t("settings.translation.caps.geminiNative")
         : t("settings.translation.caps.geminiCompat");
     }
-    return t("settings.translation.caps.generic", { base: c.baseUrl });
+    // 通用 OpenAI 兼容供应商不再显示接口地址提示；地址本身已在“接口地址”输入框里。
+    return "";
   });
 
   const modelChoices = createMemo(() => {
@@ -837,10 +842,12 @@ export default function TranslationSettings() {
               </div>
             </div>
           </Show>
-          <div class="tp-caps">
-            <b>{t("settings.translation.capsLabel")}</b>
-            {capsText()}
-          </div>
+          <Show when={capsText()}>
+            <div class="tp-caps">
+              <b>{t("settings.translation.capsLabel")}</b>
+              {capsText()}
+            </div>
+          </Show>
           <div class="tp-field">
             <div class="tp-lab">
               <span class="lb">{t("settings.translation.apiKey")}</span>
@@ -1036,6 +1043,20 @@ export default function TranslationSettings() {
                 </div>
                 {secretRow()}
               </div>
+            </div>
+            <div class="tp-field">
+              <div class="tp-lab">
+                <span class="lb">{t("settings.translation.engine.batch")}</span>
+                <span class="hint">{t("settings.translation.engine.batchHint")}</span>
+              </div>
+              <button
+                type="button"
+                class="tp-switch"
+                role="switch"
+                aria-checked={p.batch === true}
+                aria-label={t("settings.translation.engine.batchEnable")}
+                onClick={() => updateEngine({ batch: !(p.batch === true) })}
+              />
             </div>
           </Show>
           <Show when={p.engine === "custom"}>
@@ -1288,7 +1309,7 @@ export default function TranslationSettings() {
           </div>
         </div>
 
-        <details class="tp-advanced" open>
+        <details class="tp-advanced">
           <summary>
             <svg class="ico ico-14 chev">
               <use href="#i-chev-r" />
@@ -1328,6 +1349,23 @@ export default function TranslationSettings() {
                       <option value={String(n)}>{t(`settings.translation.concurrency.${n}` as MessageKey)}</option>
                     )}
                   </For>
+                </select>
+              </div>
+              <div class="tp-field tp-span2">
+                <div class="tp-lab">
+                  <span class="lb">{t("settings.translation.chunkPreset")}</span>
+                </div>
+                <select
+                  class="tp-sel"
+                  value={draft().chunkChars >= 2000 ? "throughput" : "interactive"}
+                  onChange={(e) =>
+                    patchDraft({
+                      chunkChars: e.currentTarget.value === "throughput" ? 3000 : 1000,
+                    })
+                  }
+                >
+                  <option value="interactive">{t("settings.translation.chunkPresetInteractive")}</option>
+                  <option value="throughput">{t("settings.translation.chunkPresetThroughput")}</option>
                 </select>
               </div>
             </div>

@@ -8,10 +8,22 @@ pub const MAX_BODY: usize = 8 * 1024 * 1024;
 
 pub fn client(timeout_secs: u64) -> Result<reqwest::Client> {
     reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(timeout_secs.max(5)))
         .user_agent("Folio/1.0 (+https://folio.local)")
         .build()
         .map_err(|e| TranslationError::new("INVALID_CONFIG", format!("http client: {e}")))
+}
+
+/// 建连 + 响应头超时；响应体仍由 client 的总超时覆盖。
+pub async fn send_with_first_byte(req: reqwest::RequestBuilder, first_byte_secs: u64) -> Result<Response> {
+    let secs = if first_byte_secs == 0 { 60 } else { first_byte_secs.max(5) };
+    let wait = Duration::from_secs(secs);
+    match tokio::time::timeout(wait, req.send()).await {
+        Ok(Ok(resp)) => Ok(resp),
+        Ok(Err(e)) => Err(network_error(e)),
+        Err(_) => Err(TranslationError::retryable("TIMEOUT", "first byte timeout")),
+    }
 }
 
 pub fn map_status(status: StatusCode, body: &str, retry_after: Option<u64>) -> TranslationError {
@@ -79,18 +91,13 @@ pub async fn read_text_limited(resp: Response) -> Result<String> {
 
 /// 从缓冲区取出完整的 SSE 事件（以空行分隔），返回每个事件的 data 拼接串。
 pub fn take_sse_events(buf: &mut String) -> Vec<String> {
+    // 一次归一化 + 顺序扫描；旧实现对每个事件都重建整个残留 buffer，事件多时接近 O(n²)。
+    let normalized = buf.replace("\r\n", "\n");
     let mut out = Vec::new();
-    loop {
-        let normalized = buf.replace("\r\n", "\n");
-        let Some(pos) = normalized.find("\n\n") else {
-            if normalized != *buf {
-                *buf = normalized;
-            }
-            break;
-        };
-        let block: String = normalized[..pos].to_string();
-        let rest = normalized[pos + 2..].to_string();
-        *buf = rest;
+    let mut start = 0usize;
+    while let Some(pos) = normalized[start..].find("\n\n") {
+        let end = start + pos;
+        let block = &normalized[start..end];
         let mut data = Vec::new();
         for line in block.lines() {
             if let Some(v) = line.strip_prefix("data:") {
@@ -100,7 +107,9 @@ pub fn take_sse_events(buf: &mut String) -> Vec<String> {
         if !data.is_empty() {
             out.push(data.join("\n"));
         }
+        start = end + 2;
     }
+    *buf = normalized[start..].to_string();
     out
 }
 

@@ -1,6 +1,6 @@
 //! Ollama 本地模型：`/api/tags` + `/api/chat`，NDJSON 流式，`think=false`。
 
-use super::http::{self, client, map_status, read_text_limited};
+use super::http::{self, client, map_status, network_error, read_text_limited, send_with_first_byte};
 use super::prompt::{self, SegmentsResponse};
 use crate::{
     ModelInfo, OllamaConfig, ProviderCapabilities, ProviderContext, ProviderKind, ProviderStatus, Result,
@@ -165,13 +165,12 @@ impl TranslationProvider for OllamaProvider {
         });
         let mut think_sent = true;
         let mut format_sent = true;
-        let mut last_err: Option<TranslationError> = None;
 
-        for attempt in 0..6u32 {
-            match self.client.post(&url).json(&body).send().await {
+        loop {
+            let req = self.client.post(&url).json(&body);
+            match send_with_first_byte(req, self.cfg.first_byte_secs).await {
                 Ok(resp) if resp.status().is_success() => {
-                    let text = read_text_limited(resp).await?;
-                    let out = parse_ndjson(&text)?;
+                    let out = read_ndjson_stream(resp).await?;
                     if out.truncated {
                         return Err(TranslationError::retryable(
                             "OUTPUT_TRUNCATED",
@@ -189,6 +188,7 @@ impl TranslationProvider for OllamaProvider {
                     let status = resp.status();
                     let text = read_text_limited(resp).await.unwrap_or_default();
                     let lower = text.to_ascii_lowercase();
+                    // 协议参数降级仍留在 Provider 层；网络/429/超时交给任务层。
                     if status == reqwest::StatusCode::BAD_REQUEST && format_sent && lower.contains("format") {
                         if let Some(o) = body.as_object_mut() {
                             o.remove("format");
@@ -203,26 +203,11 @@ impl TranslationProvider for OllamaProvider {
                         think_sent = false;
                         continue;
                     }
-                    let err = map_local_status(status, &text);
-                    if err.retryable && attempt < 4 {
-                        tokio::time::sleep(Duration::from_millis(1000 * (1 << attempt.min(3)))).await;
-                        last_err = Some(err);
-                        continue;
-                    }
-                    return Err(err);
+                    return Err(map_local_status(status, &text));
                 }
-                Err(e) => {
-                    let err = self.local_error(e);
-                    if err.retryable && attempt < 4 {
-                        tokio::time::sleep(Duration::from_millis(1000 * (1 << attempt.min(3)))).await;
-                        last_err = Some(err);
-                        continue;
-                    }
-                    return Err(err);
-                }
+                Err(e) => return Err(e),
             }
         }
-        Err(last_err.unwrap_or_else(|| TranslationError::retryable("LOCAL_SERVICE_DOWN", "ollama request failed")))
     }
 }
 
@@ -232,43 +217,69 @@ struct NdjsonOut {
     truncated: bool,
 }
 
-fn parse_ndjson(text: &str) -> Result<NdjsonOut> {
-    let mut out = String::new();
-    let mut prompt = 0u64;
-    let mut completion = 0u64;
-    let mut truncated = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
-            return Err(TranslationError::new("INVALID_RESPONSE", format!("ollama error: {err}")));
-        }
-        if let Some(msg) = v.get("message") {
-            if let Some(c) = msg.get("content").and_then(|x| x.as_str()) {
-                out.push_str(c);
-            }
-        }
-        if let Some(p) = v.get("prompt_eval_count").and_then(|x| x.as_u64()) {
-            prompt = p;
-        }
-        if let Some(e) = v.get("eval_count").and_then(|x| x.as_u64()) {
-            completion = e;
-        }
-        if let Some(reason) = v.get("done_reason").and_then(|x| x.as_str()) {
-            if reason == "length" {
-                truncated = true;
-            }
+fn apply_ndjson_line(line: &str, out: &mut NdjsonOut) -> Result<()> {
+    let line = line.trim();
+    if line.is_empty() {
+        return Ok(());
+    }
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return Ok(()) };
+    if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
+        return Err(TranslationError::new("INVALID_RESPONSE", format!("ollama error: {err}")));
+    }
+    if let Some(msg) = v.get("message") {
+        if let Some(c) = msg.get("content").and_then(|x| x.as_str()) {
+            out.text.push_str(c);
         }
     }
-    let usage = if prompt > 0 || completion > 0 {
-        Some(Usage { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion })
-    } else {
-        None
-    };
-    Ok(NdjsonOut { text: out, usage, truncated })
+    let prompt = v.get("prompt_eval_count").and_then(|x| x.as_u64()).unwrap_or(0);
+    let completion = v.get("eval_count").and_then(|x| x.as_u64()).unwrap_or(0);
+    if prompt > 0 || completion > 0 {
+        let usage = out.usage.get_or_insert_with(Usage::default);
+        if prompt > 0 {
+            usage.prompt_tokens = prompt;
+        }
+        if completion > 0 {
+            usage.completion_tokens = completion;
+        }
+        usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
+    }
+    if v.get("done_reason").and_then(|x| x.as_str()) == Some("length") {
+        out.truncated = true;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn parse_ndjson(text: &str) -> Result<NdjsonOut> {
+    let mut out = NdjsonOut { text: String::new(), usage: None, truncated: false };
+    for line in text.lines() {
+        apply_ndjson_line(line, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// 逐块读取 NDJSON：Ollama 本地生成可能持续很久，不能等整包读完再解析。
+async fn read_ndjson_stream(mut resp: reqwest::Response) -> Result<NdjsonOut> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut out = NdjsonOut { text: String::new(), usage: None, truncated: false };
+    let mut total = 0usize;
+    while let Some(chunk) = resp.chunk().await.map_err(network_error)? {
+        total = total.saturating_add(chunk.len());
+        if total > http::MAX_BODY {
+            return Err(TranslationError::new("INVALID_RESPONSE", "response body too large"));
+        }
+        buf.extend_from_slice(&chunk);
+        while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+            let line = String::from_utf8_lossy(&buf[..pos]).into_owned();
+            buf.drain(..=pos);
+            apply_ndjson_line(&line, &mut out)?;
+        }
+    }
+    if !buf.is_empty() {
+        let line = String::from_utf8_lossy(&buf).into_owned();
+        apply_ndjson_line(&line, &mut out)?;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

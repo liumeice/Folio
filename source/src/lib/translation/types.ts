@@ -32,6 +32,9 @@ export interface LlmConfig {
   temperature: number;
   maxTokens: number;
   timeoutSecs: number;
+  /** 模型上下文窗口；0 = 未知/不检查。 */
+  contextTokens?: number;
+  firstByteSecs?: number;
   extraHeaders: Record<string, string>;
   caps: LlmCaps;
   privacyAck?: PrivacyAck | null;
@@ -50,6 +53,8 @@ export interface EngineConfig {
   jsonPath?: string | null;
   extraHeaders: Record<string, string>;
   timeoutSecs: number;
+  firstByteSecs?: number;
+  batch?: boolean | null;
 }
 
 export interface OllamaConfig {
@@ -60,6 +65,7 @@ export interface OllamaConfig {
   temperature: number;
   keepAlive: string;
   timeoutSecs: number;
+  firstByteSecs?: number;
 }
 
 export type ProviderConfig = LlmConfig | EngineConfig | OllamaConfig;
@@ -110,6 +116,8 @@ export interface FileResult {
   status: "running" | "done" | "failed" | "skipped";
   errorCode?: string | null;
   reason?: string | null;
+  /** 前端本地排序用；来自 translation://file 的 index，done 事件结果可能没有。 */
+  index?: number;
 }
 
 export interface TranslationSummary {
@@ -128,6 +136,16 @@ export interface ProgressEvent {
   elapsedMs: number;
   fileElapsedMs?: number;
   currentFile?: string | null;
+  /** v1.1：当前并行文件数。 */
+  activeFiles?: number;
+  /** v1.1：分片所属文件的源序号。 */
+  fileIndex?: number | null;
+  /** v1.1：任务级已完成/已登记分片数。 */
+  jobDone?: number;
+  jobTotal?: number;
+  /** v1.1：当前文件内已完成/总分片数。 */
+  fileDone?: number;
+  fileTotal?: number;
 }
 
 export interface FileEvent extends FileResult {

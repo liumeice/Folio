@@ -189,6 +189,10 @@ pub struct LlmConfig {
     pub temperature: f64,
     pub max_tokens: u32,
     pub timeout_secs: u64,
+    /// 模型上下文窗口；0 = 未知/不检查。仅用于分块预算，不参与请求参数。
+    pub context_tokens: usize,
+    /// 建连 + 响应头超时；响应体仍由总超时覆盖。0 表示按默认值。
+    pub first_byte_secs: u64,
     pub extra_headers: BTreeMap<String, String>,
     pub caps: LlmCaps,
     pub privacy_ack: Option<PrivacyAck>,
@@ -206,6 +210,8 @@ impl Default for LlmConfig {
             temperature: 0.2,
             max_tokens: 4096,
             timeout_secs: 600,
+            context_tokens: 0,
+            first_byte_secs: 60,
             extra_headers: BTreeMap::new(),
             caps: LlmCaps::default(),
             privacy_ack: None,
@@ -228,6 +234,10 @@ pub struct EngineConfig {
     pub json_path: Option<String>,
     pub extra_headers: BTreeMap<String, String>,
     pub timeout_secs: u64,
+    /// 建连 + 响应头超时；响应体仍由总超时覆盖。0 表示按默认值。
+    pub first_byte_secs: u64,
+    /// 批量文本能力；None = 按厂商默认（DeepL/Google/Microsoft 已批量，百度/有道/google_free 暂不批量）。
+    pub batch: Option<bool>,
 }
 
 impl Default for EngineConfig {
@@ -242,6 +252,8 @@ impl Default for EngineConfig {
             json_path: None,
             extra_headers: BTreeMap::new(),
             timeout_secs: 600,
+            first_byte_secs: 60,
+            batch: None,
         }
     }
 }
@@ -256,6 +268,8 @@ pub struct OllamaConfig {
     pub temperature: f64,
     pub keep_alive: String,
     pub timeout_secs: u64,
+    /// 建连 + 响应头超时；响应体仍由总超时覆盖。0 表示按默认值。
+    pub first_byte_secs: u64,
 }
 
 impl Default for OllamaConfig {
@@ -268,6 +282,7 @@ impl Default for OllamaConfig {
             temperature: 0.2,
             keep_alive: "10m".into(),
             timeout_secs: 180,
+            first_byte_secs: 120,
         }
     }
 }
@@ -518,7 +533,6 @@ pub struct TranslateChunk {
     pub target_lang: String,
     pub segments: Vec<Segment>,
     pub context_before: Option<String>,
-    pub context_after: Option<String>,
     pub glossary: Vec<GlossaryEntry>,
     pub options: TranslateOptions,
     pub document_title: Option<String>,

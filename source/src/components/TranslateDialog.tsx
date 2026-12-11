@@ -68,10 +68,16 @@ export default function TranslateDialog() {
   const [starting, setStarting] = createSignal(false);
   const [jobId, setJobId] = createSignal<string | null>(null);
   const [progress, setProgress] = createSignal<ProgressEvent | null>(null);
-  /** 当前文件的分片进度：文件级事件不会把它清掉，避免进度条在两个文件交接时回跳。 */
+  /** 最近一个分片事件的单文件进度；文件夹总进度改用文件完成数，避免多文件交错时回跳。 */
   const [chunkProgress, setChunkProgress] = createSignal<{ done: number; total: number } | null>(null);
-  let lastChunkFile: string | null = null;
   const [results, setResults] = createSignal<FileResult[]>([]);
+  // 文件事件乱序到达时按源 index 插入；Map 避免每个事件都全表扫描。
+  const resultIndex = new Map<string, number>();
+  function replaceResults(list: FileResult[]) {
+    resultIndex.clear();
+    list.forEach((row, i) => resultIndex.set(row.sourcePath, i));
+    setResults(list);
+  }
   const [summary, setSummary] = createSignal<TranslationSummary | null>(null);
   const [error, setError] = createSignal<ErrorInfo | null>(null);
   const [openedDocPath, setOpenedDocPath] = createSignal<string | null>(null);
@@ -111,10 +117,26 @@ export default function TranslateDialog() {
   const scopePath = createMemo(() => (scope() === "doc" ? (currentDoc()?.meta.path ?? "") : (folderPath() ?? "")));
   const running = createMemo(() => phase() === "running");
   const percent = createMemo(() => {
+    // 文件夹模式按“已完成文件 / 总文件”给总进度；多文件并行时分片进度会来回跳。
+    if (scope() === "folder") {
+      const total = scan()?.fileCount ?? 0;
+      if (total > 0) {
+        const done = results().filter((r) => r.status !== "running").length;
+        return Math.min(100, Math.round((done / total) * 100));
+      }
+    }
     const cp = chunkProgress();
     if (!cp || cp.total <= 0) return running() ? 4 : 0;
     return Math.min(100, Math.round((cp.done / cp.total) * 100));
   });
+  const jobChunkProgress = createMemo(() => {
+    const p = progress();
+    if (!p?.jobTotal) return null;
+    return { done: p.jobDone ?? 0, total: p.jobTotal };
+  });
+  const chunkMeta = createMemo(() =>
+    scope() === "folder" ? (jobChunkProgress() ?? chunkProgress()) : chunkProgress(),
+  );
   const failedCount = createMemo(() => results().filter((r) => r.status === "failed").length);
   const skippedCount = createMemo(() => results().filter((r) => r.status === "skipped").length);
   const okCount = createMemo(() => results().filter((r) => r.status === "done").length);
@@ -231,11 +253,11 @@ export default function TranslateDialog() {
   function resetState() {
     setPhase("setup");
     setResults([]);
+    resultIndex.clear();
     setSummary(null);
     setError(null);
     setProgress(null);
     setChunkProgress(null);
-    lastChunkFile = null;
     setOpenedDocPath(null);
     setJobId(null);
     setPreview(null);
@@ -336,17 +358,16 @@ export default function TranslateDialog() {
         if (p.jobId !== jobId()) return;
         setProgress(p);
         if (p.unit === "chunk") {
-          lastChunkFile = p.currentFile ?? null;
-          setChunkProgress({ done: p.done, total: p.total });
-        } else if (p.phase === "running" && p.currentFile && p.currentFile !== lastChunkFile) {
-          // 新文件开始：等它的第一个分片事件再恢复分片进度。
+          const done = p.fileDone ?? p.done;
+          const total = p.fileTotal ?? p.total;
+          if (total > 0) setChunkProgress({ done, total });
+        } else if (p.phase === "preparing") {
           setChunkProgress(null);
         }
       }),
       translationApi.onFile((p) => {
         if (p.jobId !== jobId()) return;
         setResults((prev) => {
-          const i = prev.findIndex((r) => r.sourcePath === p.sourcePath);
           const row: FileResult = {
             sourcePath: p.sourcePath,
             fileName: p.fileName,
@@ -356,17 +377,30 @@ export default function TranslateDialog() {
             status: p.status,
             errorCode: p.errorCode,
             reason: p.reason,
+            index: p.index,
           };
-          if (i < 0) return [...prev, row];
-          const next = prev.slice();
-          next[i] = row;
+          // 文件事件可能乱序到达：按源 index 插入，不能简单 append。
+          const existing = resultIndex.get(p.sourcePath);
+          if (existing !== undefined && prev[existing]?.sourcePath === p.sourcePath) {
+            const next = prev.slice();
+            next[existing] = row;
+            return next;
+          }
+          if (prev.length === 0 || (prev[prev.length - 1].index ?? -1) < p.index) {
+            resultIndex.set(p.sourcePath, prev.length);
+            return [...prev, row];
+          }
+          let at = prev.findIndex((r) => (r.index ?? Number.MAX_SAFE_INTEGER) > p.index);
+          if (at < 0) at = prev.length;
+          const next = [...prev.slice(0, at), row, ...prev.slice(at)];
+          for (let i = at; i < next.length; i++) resultIndex.set(next[i].sourcePath, i);
           return next;
         });
       }),
       translationApi.onDone((p) => {
         if (p.jobId !== jobId()) return;
         setSummary(p.summary);
-        setResults(p.results);
+        replaceResults(p.results);
         setOpenedDocPath(p.openedDocPath ?? null);
         completedJobId = p.jobId;
         setPhase("done");
@@ -380,7 +414,7 @@ export default function TranslateDialog() {
         if (p.jobId !== jobId()) return;
         const ev = p as ErrorEvent;
         setError(ev.error);
-        setResults(ev.saved ?? []);
+        replaceResults(ev.saved ?? []);
         completedJobId = p.jobId;
         setPhase("failed");
         setJobId(null);
@@ -389,7 +423,7 @@ export default function TranslateDialog() {
         if (p.jobId !== jobId()) return;
         const ev = p as CancelledEvent;
         setSummary(ev.summary);
-        setResults(ev.results);
+        replaceResults(ev.results);
         completedJobId = p.jobId;
         setPhase("cancelled");
         setJobId(null);
@@ -564,11 +598,11 @@ export default function TranslateDialog() {
       const { jobId: id } = await translationApi.start(req);
       setJobId(id);
       setResults([]);
+      resultIndex.clear();
       setSummary(null);
       setError(null);
       setProgress(null);
       setChunkProgress(null);
-      lastChunkFile = null;
       setPhase("running");
       s.saveSettings({
         translation: {
@@ -605,11 +639,11 @@ export default function TranslateDialog() {
       const { jobId: next } = await translationApi.retryFailed(id);
       setJobId(next);
       setResults([]);
+      resultIndex.clear();
       setSummary(null);
       setError(null);
       setProgress(null);
       setChunkProgress(null);
-      lastChunkFile = null;
       setPhase("running");
     } catch (e) {
       s.toast(ui.fmtErr(e));
@@ -925,6 +959,11 @@ export default function TranslateDialog() {
                     {t("translation.dialog.scanOversized", { count: scan()!.oversizedCount })}
                   </div>
                 </Show>
+                <Show when={scope() === "folder" && (scan()?.excludedCount ?? 0) > 0}>
+                  <div class="tr-done-note warn">
+                    {t("translation.dialog.scanExcluded", { count: scan()!.excludedCount })}
+                  </div>
+                </Show>
 
                 <div class="tsx-privacy">
                   <svg class="ico ico-14">
@@ -955,8 +994,8 @@ export default function TranslateDialog() {
                 <div class="tr-run-meta">
                   <span>
                     {t("translation.dialog.run.chunks", {
-                      done: chunkProgress()?.done ?? 0,
-                      total: chunkProgress()?.total ?? 0,
+                      done: chunkMeta()?.done ?? 0,
+                      total: chunkMeta()?.total ?? 0,
                     })}
                   </span>
                   <span>

@@ -15,7 +15,7 @@ use folio_translate::{
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -141,6 +141,16 @@ pub struct ProgressEvent {
     /// 当前文件已用时间；准备阶段/文件级事件可为 0。分片进度用它显示单文件用时。
     pub file_elapsed_ms: u64,
     pub current_file: Option<String>,
+    /// v1.1：同时运行的文件数，前端据此决定展示聚合进度还是单文件进度。
+    pub active_files: usize,
+    /// v1.1：当前分片所属文件在任务中的源序号。
+    pub file_index: Option<usize>,
+    /// v1.1：任务级已完成分片数/已登记分片总数（后者随文件开始规划而增长）。
+    pub job_done: usize,
+    pub job_total: usize,
+    /// v1.1：当前文件内已完成分片数/分片总数。
+    pub file_done: usize,
+    pub file_total: usize,
 }
 
 #[derive(Clone, Serialize)]
@@ -189,6 +199,49 @@ pub struct ErrorInfo {
 
 /* ── 任务管理 ─────────────────────────────────────────────────────────── */
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailurePhase {
+    Chunk,
+    Assembly,
+    Write,
+}
+
+/// 失败文件已成功分块的暂存；`translation_retry_failed` 新建 job 时复用。
+/// 只按“源路径 + chunk index”缓存；源文件 mtime/size 变化时整文件失效。
+#[derive(Default)]
+struct RetryCache {
+    chunks: HashMap<(String, usize), TranslatedChunk>,
+    phases: HashMap<String, FailurePhase>,
+    stamps: HashMap<String, (i64, u64)>,
+}
+
+fn clear_cached_file(cache: &Mutex<RetryCache>, path: &str) {
+    if let Ok(mut c) = cache.lock() {
+        c.chunks.retain(|(p, _), _| p != path);
+        c.phases.remove(path);
+    }
+}
+
+fn mark_assembly_failure(cache: &Mutex<RetryCache>, path: &str) {
+    clear_cached_file(cache, path);
+    if let Ok(mut c) = cache.lock() {
+        c.phases.insert(path.to_string(), FailurePhase::Assembly);
+    }
+}
+
+fn cache_successes(cache: &Mutex<RetryCache>, path: &str, successes: &[(usize, TranslatedChunk)], phase: FailurePhase) {
+    if let Ok(mut c) = cache.lock() {
+        for (index, chunk) in successes {
+            c.chunks.insert((path.to_string(), *index), chunk.clone());
+        }
+        c.phases.insert(path.to_string(), phase);
+        if c.chunks.len() > 10_000 {
+            // 只保留失败文件；极端情况下避免无界增长。
+            c.chunks.clear();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct JobSpec {
     pub job_id: String,
@@ -201,6 +254,8 @@ pub struct JobSpec {
     pub target_lang: String,
     pub suffix_style: String,
     pub options: TranslateOptions,
+    /// 仅重试失败任务时由 `LastJob` 带入；普通任务为 None。
+    retry_cache: Option<Arc<Mutex<RetryCache>>>,
 }
 
 struct RunningJob {
@@ -1001,9 +1056,16 @@ pub async fn translation_start(
         return Err(CommandError::new("UNSUPPORTED_LANG", "unsupported target language"));
     }
     let db = state.db();
-    let settings = db.settings().map_err(CommandError::from)?;
-    let rows = db.translation_providers().map_err(CommandError::from)?;
-    let providers: Vec<ProviderProfile> = rows.iter().map(row_to_profile).collect();
+    // SQLite + Windows 凭据管理器都是同步阻塞调用，放到阻塞线程，避免拖住任务启动。
+    let db_for_config = db.clone();
+    let (settings, providers) = tauri::async_runtime::spawn_blocking(move || {
+        let settings = db_for_config.settings().map_err(CommandError::from)?;
+        let rows = db_for_config.translation_providers().map_err(CommandError::from)?;
+        let providers: Vec<ProviderProfile> = rows.iter().map(row_to_profile).collect();
+        Ok::<_, CommandError>((settings, providers))
+    })
+    .await
+    .map_err(|e| CommandError::new("internal", e.to_string()))??;
     let profile = providers
         .iter()
         .find(|p| p.id == req.provider_id || p.profile_key == req.provider_id)
@@ -1033,15 +1095,26 @@ pub async fn translation_start(
             if !folder.is_dir() {
                 return Err(CommandError::new("OUTPUT_DIR_UNAVAILABLE", "folder does not exist"));
             }
-            let scan = scan_folder_impl(
-                &folder,
-                true,
-                &req.target_lang,
-                req.suffix_style.as_deref().unwrap_or(&settings.translation.suffix_style),
-                req.options.output_mode,
-                req.options.output_dir.as_deref().map(Path::new),
-                req.options.preserve_structure,
-            )
+            let folder_for_scan = folder.clone();
+            let target_lang_for_scan = req.target_lang.clone();
+            let suffix_style_for_scan =
+                req.suffix_style.clone().unwrap_or_else(|| settings.translation.suffix_style.clone());
+            let output_mode_for_scan = req.options.output_mode;
+            let output_dir_for_scan = req.options.output_dir.clone();
+            let preserve_structure_for_scan = req.options.preserve_structure;
+            let scan = tauri::async_runtime::spawn_blocking(move || {
+                scan_folder_impl(
+                    &folder_for_scan,
+                    true,
+                    &target_lang_for_scan,
+                    &suffix_style_for_scan,
+                    output_mode_for_scan,
+                    output_dir_for_scan.as_deref().map(Path::new),
+                    preserve_structure_for_scan,
+                )
+            })
+            .await
+            .map_err(|e| CommandError::new("internal", e.to_string()))?
             .map_err(command_err)?;
             if scan.file_count == 0 {
                 return Err(CommandError::new("NO_FILES", "folder contains no Markdown files"));
@@ -1084,6 +1157,7 @@ pub async fn translation_start(
         target_lang: req.target_lang,
         suffix_style: req.suffix_style.unwrap_or(settings.translation.suffix_style),
         options,
+        retry_cache: None,
     };
     launch(app, manager, spec.clone());
     Ok(serde_json::json!({ "jobId": job_id }))
@@ -1138,6 +1212,139 @@ fn next_job_id() -> String {
 
 /* ── 任务执行 ─────────────────────────────────────────────────────────── */
 
+/// 开跑前算好的单文件输出计划；`error` 表示该文件在规划阶段就失败（如路径过长）。
+struct PreparedFile {
+    source: PathBuf,
+    index: usize,
+    target: Option<PathBuf>,
+    action: ConflictAction,
+    error: Option<TranslationError>,
+}
+
+#[derive(Default)]
+struct JobProgress {
+    active_files: AtomicUsize,
+    completed_files: AtomicUsize,
+    job_done_chunks: AtomicUsize,
+    job_total_chunks: AtomicUsize,
+    /// 429 全局冷却：所有 lane 共享同一个暂停截止时间（epoch ms）。
+    pause_until_ms: AtomicU64,
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+impl JobProgress {
+    fn snapshot(&self) -> (usize, usize, usize) {
+        (
+            self.active_files.load(Ordering::SeqCst),
+            self.job_done_chunks.load(Ordering::SeqCst),
+            self.job_total_chunks.load(Ordering::SeqCst),
+        )
+    }
+}
+
+struct ActiveFileGuard(Arc<JobProgress>);
+
+impl Drop for ActiveFileGuard {
+    fn drop(&mut self) {
+        self.0.active_files.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn normalized_output_path(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// 在 `base` 基础上找第一个“磁盘不存在且未被本任务预留”的编号路径。
+fn numbered_path_reserved(base: &Path, reserved: &HashSet<String>) -> PathBuf {
+    if !base.exists() && !reserved.contains(&normalized_output_path(base)) {
+        return base.to_path_buf();
+    }
+    let parent = base.parent().unwrap_or_else(|| Path::new(""));
+    let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = base.extension().and_then(|s| s.to_str()).unwrap_or("md");
+    for n in 2..10_000u32 {
+        let p = parent.join(format!("{stem} ({n}).{ext}"));
+        if !p.exists() && !reserved.contains(&normalized_output_path(&p)) {
+            return p;
+        }
+    }
+    base.to_path_buf()
+}
+
+fn preallocate_files(spec: &JobSpec) -> Vec<PreparedFile> {
+    let mut reserved: HashSet<String> = HashSet::new();
+    let batch = spec.scope == "folder";
+    let decision = spec.options.conflict_decision.as_deref();
+    let mut out = Vec::with_capacity(spec.files.len());
+    for (index, path) in spec.files.iter().enumerate() {
+        let base = match naming::output_path(
+            path,
+            &spec.target_lang,
+            &spec.suffix_style,
+            spec.options.output_mode,
+            spec.options.output_dir.as_deref().map(Path::new),
+            spec.options.preserve_structure,
+            spec.source_root.as_deref(),
+        ) {
+            Ok(base) => base,
+            Err(e) => {
+                out.push(PreparedFile {
+                    source: path.clone(),
+                    index,
+                    target: None,
+                    action: ConflictAction::Skip,
+                    error: Some(e),
+                });
+                continue;
+            }
+        };
+        let (base_target, action) = match naming::resolve_conflict(&base, spec.options.conflict_policy, batch, decision)
+        {
+            Ok(v) => v,
+            Err(e) => {
+                out.push(PreparedFile {
+                    source: path.clone(),
+                    index,
+                    target: None,
+                    action: ConflictAction::Skip,
+                    error: Some(e),
+                });
+                continue;
+            }
+        };
+        let target = match action {
+            ConflictAction::Skip => None,
+            ConflictAction::Number => Some(numbered_path_reserved(&base, &reserved)),
+            ConflictAction::Overwrite => {
+                if reserved.contains(&normalized_output_path(&base_target)) {
+                    Some(numbered_path_reserved(&base, &reserved))
+                } else {
+                    Some(base_target)
+                }
+            }
+            ConflictAction::None => {
+                // 磁盘上还不存在，但可能已被本任务中较早的源文件预留。
+                if reserved.contains(&normalized_output_path(&base_target)) {
+                    Some(numbered_path_reserved(&base, &reserved))
+                } else {
+                    Some(base_target)
+                }
+            }
+            ConflictAction::Ask => Some(base_target),
+        };
+        if let Some(target) = &target {
+            if !matches!(action, ConflictAction::Ask) {
+                reserved.insert(normalized_output_path(target));
+            }
+        }
+        out.push(PreparedFile { source: path.clone(), index, target, action, error: None });
+    }
+    out
+}
+
 async fn run_job(
     app: AppHandle,
     manager: Arc<TranslationManager>,
@@ -1167,7 +1374,14 @@ async fn run_job(
             return;
         }
     };
-    let ctx = ProviderContext { profile: spec.provider.clone(), secret: spec.secret.clone() };
+    let ctx = Arc::new(ProviderContext { profile: spec.provider.clone(), secret: spec.secret.clone() });
+    let cache = spec.retry_cache.clone().unwrap_or_else(|| Arc::new(Mutex::new(RetryCache::default())));
+    let spec = Arc::new(spec);
+
+    let progress = Arc::new(JobProgress::default());
+    let permits = Arc::new(tokio::sync::Semaphore::new(spec.options.concurrency.max(1)));
+    let fatal: Arc<Mutex<Option<TranslationError>>> = Arc::new(Mutex::new(None));
+    let ok_count = Arc::new(AtomicUsize::new(0));
 
     let _ = app.emit(
         "translation://progress",
@@ -1180,93 +1394,194 @@ async fn run_job(
             elapsed_ms: 0,
             file_elapsed_ms: 0,
             current_file: None,
+            active_files: 0,
+            file_index: None,
+            job_done: 0,
+            job_total: 0,
+            file_done: 0,
+            file_total: 0,
         },
     );
 
-    let mut results: Vec<FileResult> = Vec::new();
-    let mut ok = 0usize;
-    let mut fail = 0usize;
-    let mut skip = 0usize;
-    let mut fatal: Option<TranslationError> = None;
-
-    'files: for (idx, path) in spec.files.iter().enumerate() {
-        if cancel.load(Ordering::SeqCst) {
-            break;
-        }
-        let file_start = Instant::now();
-        let file_name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let mut result = FileResult {
-            source_path: path.to_string_lossy().to_string(),
-            file_name: file_name.clone(),
-            output_path: None,
-            words: 0,
-            elapsed_ms: 0,
-            status: "running".into(),
-            error_code: None,
-            reason: None,
-        };
-        let _ = app.emit(
-            "translation://file",
-            FileEvent { job_id: job_id.clone(), index: idx, total: total_files, result: result.clone() },
-        );
-        let _ = app.emit(
-            "translation://progress",
-            ProgressEvent {
-                job_id: job_id.clone(),
-                phase: "running".into(),
-                done: idx,
-                total: total_files,
-                unit: "file".into(),
-                elapsed_ms: started.elapsed().as_millis() as u64,
-                file_elapsed_ms: 0,
-                current_file: Some(file_name.clone()),
-            },
-        );
-
-        match translate_one(&app, &spec, provider.as_ref(), &ctx, path, &cancel, &cancel_rx, started, idx, total_files)
-            .await
-        {
-            Ok(OneFile::Done { output, words }) => {
-                result.output_path = Some(output.to_string_lossy().to_string());
-                result.words = words;
-                result.status = "done".into();
-                ok += 1;
-            }
-            Ok(OneFile::Skipped) => {
-                result.status = "skipped".into();
-                skip += 1;
-            }
-            Err(e) if e.code == "CANCELLED" => {
-                break 'files;
-            }
+    // 输出路径必须在任何并发翻译/写盘之前定好；否则两个源文件可能同时看到“目标不存在”。
+    let prepared = {
+        let spec_for_prepare = spec.clone();
+        match tauri::async_runtime::spawn_blocking(move || preallocate_files(&spec_for_prepare)).await {
+            Ok(v) => v,
             Err(e) => {
-                result.status = "failed".into();
-                result.error_code = Some(e.code.clone());
-                result.reason = Some(tr::providers::http::redact(&e.detail));
-                fail += 1;
-                if is_fatal(&e.code) && ok == 0 {
-                    fatal = Some(e);
+                let err = TranslationError::new("internal", format!("preallocate outputs: {e}"));
+                let _ = app.emit(
+                    "translation://error",
+                    ErrorEvent {
+                        job_id: job_id.clone(),
+                        error: ErrorInfo {
+                            code: err.code,
+                            detail: tr::providers::http::redact(&err.detail),
+                            retryable: err.retryable,
+                        },
+                        saved: Vec::new(),
+                    },
+                );
+                manager.store_last((*spec).clone(), Vec::new());
+                return;
+            }
+        }
+    };
+
+    let lanes = spec.options.concurrency.max(1);
+    let file_lanes = lanes.min(4).max(1);
+    let outcomes: Vec<(usize, Option<FileResult>)> = futures_util::stream::iter(prepared.into_iter().map(|pf| {
+        let app = app.clone();
+        let spec = spec.clone();
+        let provider = provider.clone();
+        let ctx = ctx.clone();
+        let cancel = cancel.clone();
+        let cancel_rx = cancel_rx.clone();
+        let progress = progress.clone();
+        let permits = permits.clone();
+        let fatal = fatal.clone();
+        let ok_count = ok_count.clone();
+        let cache = cache.clone();
+        let job_id = job_id.clone();
+        async move {
+            if cancel.load(Ordering::SeqCst) || fatal.lock().map(|g| g.is_some()).unwrap_or(true) {
+                return (pf.index, None);
+            }
+            let file_start = Instant::now();
+            let file_name = pf.source.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            progress.active_files.fetch_add(1, Ordering::SeqCst);
+            let _active = ActiveFileGuard(progress.clone());
+            let (active, job_done, job_total) = progress.snapshot();
+            let mut result = FileResult {
+                source_path: pf.source.to_string_lossy().to_string(),
+                file_name: file_name.clone(),
+                output_path: None,
+                words: 0,
+                elapsed_ms: 0,
+                status: "running".into(),
+                error_code: None,
+                reason: None,
+            };
+            let _ = app.emit(
+                "translation://file",
+                FileEvent { job_id: job_id.clone(), index: pf.index, total: total_files, result: result.clone() },
+            );
+            let _ = app.emit(
+                "translation://progress",
+                ProgressEvent {
+                    job_id: job_id.clone(),
+                    phase: "running".into(),
+                    done: progress.completed_files.load(Ordering::SeqCst),
+                    total: total_files,
+                    unit: "file".into(),
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    file_elapsed_ms: 0,
+                    current_file: Some(file_name.clone()),
+                    active_files: active,
+                    file_index: Some(pf.index),
+                    job_done,
+                    job_total,
+                    file_done: 0,
+                    file_total: 0,
+                },
+            );
+
+            let outcome = translate_one(
+                &app,
+                spec.as_ref(),
+                provider.as_ref(),
+                ctx.as_ref(),
+                &pf,
+                &cancel,
+                &cancel_rx,
+                started,
+                &progress,
+                &permits,
+                &fatal,
+                &cache,
+            )
+            .await;
+            let mut terminal = true;
+            match outcome {
+                Ok(OneFile::Done { output, words }) => {
+                    result.output_path = Some(output.to_string_lossy().to_string());
+                    result.words = words;
+                    result.status = "done".into();
+                    ok_count.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(OneFile::Skipped) => {
+                    result.status = "skipped".into();
+                }
+                Err(e) if e.code == "CANCELLED" => {
+                    // 用户取消或致命错误：未完成文件不计入结果（与旧串行 break 语义一致）。
+                    terminal = false;
+                }
+                Err(e) => {
+                    result.status = "failed".into();
+                    result.error_code = Some(e.code.clone());
+                    result.reason = Some(tr::providers::http::redact(&e.detail));
+                    if is_fatal(&e.code) && ok_count.load(Ordering::SeqCst) == 0 {
+                        if let Ok(mut slot) = fatal.lock() {
+                            if slot.is_none() {
+                                *slot = Some(e);
+                            }
+                        }
+                    }
                 }
             }
+            if terminal {
+                result.elapsed_ms = file_start.elapsed().as_millis() as u64;
+                let _ = app.emit(
+                    "translation://file",
+                    FileEvent { job_id: job_id.clone(), index: pf.index, total: total_files, result: result.clone() },
+                );
+                progress.completed_files.fetch_add(1, Ordering::SeqCst);
+                let (active, job_done, job_total) = progress.snapshot();
+                let _ = app.emit(
+                    "translation://progress",
+                    ProgressEvent {
+                        job_id,
+                        phase: "running".into(),
+                        done: progress.completed_files.load(Ordering::SeqCst),
+                        total: total_files,
+                        unit: "file".into(),
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                        file_elapsed_ms: result.elapsed_ms,
+                        current_file: Some(file_name),
+                        active_files: active,
+                        file_index: Some(pf.index),
+                        job_done,
+                        job_total,
+                        file_done: 0,
+                        file_total: 0,
+                    },
+                );
+                (pf.index, Some(result))
+            } else {
+                (pf.index, None)
+            }
         }
-        result.elapsed_ms = file_start.elapsed().as_millis() as u64;
-        let _ = app.emit(
-            "translation://file",
-            FileEvent { job_id: job_id.clone(), index: idx, total: total_files, result: result.clone() },
-        );
-        results.push(result);
-        if fatal.is_some() {
-            break;
-        }
-    }
+    }))
+    .buffer_unordered(file_lanes)
+    .collect()
+    .await;
 
+    let mut outcomes = outcomes;
+    outcomes.sort_by_key(|(idx, _)| *idx);
+    let results: Vec<FileResult> = outcomes.into_iter().filter_map(|(_, result)| result).collect();
+    let ok = results.iter().filter(|r| r.status == "done").count();
+    let fail = results.iter().filter(|r| r.status == "failed").count();
+    let skip = results.iter().filter(|r| r.status == "skipped").count();
     let summary = TranslationSummary { ok, fail, skip, elapsed_ms: started.elapsed().as_millis() as u64 };
     let cancelled = cancel.load(Ordering::SeqCst);
     let failed_paths: Vec<String> =
         results.iter().filter(|r| r.status == "failed").map(|r| r.source_path.clone()).collect();
-    manager.store_last(spec.clone(), failed_paths);
+    let mut stored_spec = (*spec).clone();
+    stored_spec.retry_cache = Some(cache);
+    manager.store_last(stored_spec, failed_paths);
 
-    if let Some(e) = fatal {
+    let fatal_error = fatal.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(e) = fatal_error {
         let saved: Vec<FileResult> = results.iter().filter(|r| r.status == "done").cloned().collect();
         let _ = app.emit(
             "translation://error",
@@ -1328,71 +1643,147 @@ async fn translate_one(
     spec: &JobSpec,
     provider: &dyn TranslationProvider,
     ctx: &ProviderContext,
-    path: &Path,
+    prepared: &PreparedFile,
     cancel: &AtomicBool,
     cancel_rx: &tokio::sync::watch::Receiver<bool>,
     job_started: Instant,
-    file_index: usize,
-    total_files: usize,
+    progress: &JobProgress,
+    permits: &tokio::sync::Semaphore,
+    fatal: &Mutex<Option<TranslationError>>,
+    cache: &Mutex<RetryCache>,
 ) -> std::result::Result<OneFile, TranslationError> {
     let file_started = Instant::now();
+    let path = prepared.source.as_path();
+    if let Some(e) = &prepared.error {
+        return Err(e.clone());
+    }
+    match prepared.action {
+        ConflictAction::Skip => return Ok(OneFile::Skipped),
+        ConflictAction::Ask => {
+            return Err(TranslationError::new("CONFLICT_DECISION_REQUIRED", "conflict decision is required"))
+        }
+        ConflictAction::Overwrite if !spec.options.overwrite_confirmed => {
+            return Err(TranslationError::new("OVERWRITE_NOT_CONFIRMED", "overwrite requires explicit confirmation"))
+        }
+        _ => {}
+    }
+    let Some(target) = prepared.target.clone() else { return Ok(OneFile::Skipped) };
+    if naming::same_path(&target, path) {
+        return Err(TranslationError::new("OUTPUT_EXISTS", "output path equals source path"));
+    }
     // 扫描后文件仍可能变大（外部写入/重试旧任务），处理前再守一次 10 MiB 单文件上限。
     if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
         return Err(TranslationError::new("TOO_LARGE", "file exceeds the 10 MiB translation limit"));
     }
-    let (src, _encoding) =
-        folio_fs::read_md_dec(path).map_err(|e| TranslationError::new("INVALID_RESPONSE", e.to_string()))?;
-    let words = markdown::stats(&src).0;
-    let seg_opts = tr::segment::SegmentOptions { translate_frontmatter: spec.options.translate_frontmatter };
-    let segmented = tr::segment::segment_markdown(&src, &seg_opts);
-    let glossary = prompt::glossary_for_prompt(&spec.options.glossary_text);
-    let token_budget = match spec.provider.kind {
-        ProviderKind::Ollama => spec
-            .provider
-            .ollama()
-            .ok()
-            .map(|c| (c.num_ctx as usize).saturating_sub(c.num_predict as usize + 512).max(256)),
-        _ => None,
-    };
-    let plan = tr::chunk::PlanInput {
-        job_id: spec.job_id.clone(),
-        source_lang: None,
-        target_lang: spec.target_lang.clone(),
-        document_title: path.file_stem().map(|s| s.to_string_lossy().to_string()),
-        options: spec.options.clone(),
-        glossary,
-        token_budget,
-    };
-    let chunks = tr::chunk::plan_chunks(&segmented.segments, &plan);
+
+    let cache_path = path.to_string_lossy().to_string();
+    let stamp = (folio_fs::mtime_secs(path), folio_fs::file_size(path));
+    if let Ok(mut c) = cache.lock() {
+        if c.stamps.get(&cache_path).copied() != Some(stamp) {
+            c.chunks.retain(|(p, _), _| p != &cache_path);
+            c.phases.remove(&cache_path);
+            c.stamps.insert(cache_path.clone(), stamp);
+        } else if c.phases.get(&cache_path) == Some(&FailurePhase::Assembly) {
+            // 上次是装配/质量失败：成功分块不能复用，否则会瞬间再次失败。
+            c.chunks.retain(|(p, _), _| p != &cache_path);
+            c.phases.remove(&cache_path);
+        }
+    }
+
+    // 读盘、分段、分块与术语表解析都是同步 I/O/CPU，放到阻塞线程，避免占用 async worker。
+    let path_for_read = path.to_path_buf();
+    let options_for_plan = spec.options.clone();
+    let provider_for_plan = spec.provider.clone();
+    let job_id_for_plan = spec.job_id.clone();
+    let target_lang_for_plan = spec.target_lang.clone();
+    let (src, words, segmented, chunks) = tauri::async_runtime::spawn_blocking(move || {
+        let (src, _encoding) = folio_fs::read_md_dec(&path_for_read)
+            .map_err(|e| TranslationError::new("INVALID_RESPONSE", e.to_string()))?;
+        let words = markdown::stats(&src).0;
+        let seg_opts = tr::segment::SegmentOptions { translate_frontmatter: options_for_plan.translate_frontmatter };
+        let segmented = tr::segment::segment_markdown(&src, &seg_opts);
+        let glossary = prompt::glossary_for_prompt(&options_for_plan.glossary_text);
+        let system_tokens =
+            tr::estimate_tokens(&prompt::system_prompt(&target_lang_for_plan, None, &options_for_plan.custom_prompt));
+        let glossary_tokens: usize =
+            glossary.iter().map(|g| tr::estimate_tokens(&g.source) + tr::estimate_tokens(&g.target) + 4).sum();
+        let static_prompt_tokens = system_tokens + glossary_tokens;
+        let (token_budget, output_token_limit, context_tokens) = match provider_for_plan.kind {
+            ProviderKind::Ollama => {
+                let cfg = provider_for_plan.ollama().ok();
+                let num_ctx = cfg.as_ref().map(|c| c.num_ctx as usize).unwrap_or(8192);
+                let num_predict = cfg.as_ref().map(|c| c.num_predict as usize).unwrap_or(4096);
+                (Some(num_ctx.saturating_sub(num_predict + 512 + static_prompt_tokens).max(256)), num_predict, num_ctx)
+            }
+            ProviderKind::Llm => {
+                let cfg = provider_for_plan.llm().ok();
+                (
+                    None,
+                    cfg.as_ref().map(|c| c.max_tokens as usize).unwrap_or(0),
+                    cfg.as_ref().map(|c| c.context_tokens).unwrap_or(0),
+                )
+            }
+            ProviderKind::Engine => (None, 0, 0),
+        };
+        let plan = tr::chunk::PlanInput {
+            job_id: job_id_for_plan,
+            source_lang: None,
+            target_lang: target_lang_for_plan,
+            document_title: path_for_read.file_stem().map(|s| s.to_string_lossy().to_string()),
+            options: options_for_plan,
+            glossary,
+            token_budget,
+            static_prompt_tokens,
+            output_token_limit,
+            context_tokens,
+        };
+        let chunks = tr::chunk::plan_chunks(&segmented.segments, &plan);
+        Ok::<_, TranslationError>((src, words, segmented, chunks))
+    })
+    .await
+    .map_err(|e| TranslationError::new("internal", format!("prepare file: {e}")))??;
+
     let total_chunks = chunks.len();
+    progress.job_total_chunks.fetch_add(total_chunks, Ordering::SeqCst);
     let done_chunks = Arc::new(AtomicUsize::new(0));
-    let concurrency = spec.options.concurrency.max(1);
+    let concurrency = spec.options.concurrency.max(1).min(total_chunks.max(1));
 
     let app_for_progress = app.clone();
     let job_id = spec.job_id.clone();
     let file_name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let results: Vec<std::result::Result<TranslatedChunk, TranslationError>> =
+    let file_index = prepared.index;
+    let results: Vec<(usize, std::result::Result<TranslatedChunk, TranslationError>)> =
         futures_util::stream::iter(chunks.into_iter().map(|chunk| {
+            let chunk_index = chunk.index;
             let app = app_for_progress.clone();
             let job_id = job_id.clone();
             let file_name = file_name.clone();
             let done_chunks = done_chunks.clone();
             let cancel_rx = cancel_rx.clone();
+            let cache_path = cache_path.clone();
             async move {
                 if cancel.load(Ordering::SeqCst) {
-                    return Err(TranslationError::new("CANCELLED", "cancelled"));
+                    return (chunk_index, Err(TranslationError::new("CANCELLED", "cancelled")));
                 }
+                // 上次失败任务留下的成功分块：命中即跳过 HTTP，只补失败分块。
+                let cached = cache.lock().ok().and_then(|c| c.chunks.get(&(cache_path, chunk_index)).cloned());
                 let mut cancel_rx = cancel_rx;
-                // cancel 是可由 await 唤醒的 watch 状态；select 会在用户取消时立即 drop 在途请求，
-                // 不再等 600s 超时或一整轮重试。
-                let r = tokio::select! {
-                    r = translate_resilient(provider, ctx, chunk, cancel) => r,
-                    _ = cancel_rx.wait_for(|v| *v) => {
-                        Err(TranslationError::new("CANCELLED", "cancelled"))
+                let r = if let Some(cached) = cached {
+                    Ok(cached)
+                } else {
+                    // cancel 是可由 await 唤醒的 watch 状态；select 会在用户取消时立即 drop 在途请求，
+                    // 不再等 600s 超时或一整轮重试。
+                    tokio::select! {
+                        r = translate_resilient(provider, ctx, chunk, cancel, permits, fatal, progress) => r,
+                        _ = cancel_rx.wait_for(|v| *v) => {
+                            Err(TranslationError::new("CANCELLED", "cancelled"))
+                        }
                     }
                 };
                 if r.is_ok() {
                     let n = done_chunks.fetch_add(1, Ordering::SeqCst) + 1;
+                    progress.job_done_chunks.fetch_add(1, Ordering::SeqCst);
+                    let (active_files, job_done, job_total) = progress.snapshot();
                     let _ = app.emit(
                         "translation://progress",
                         ProgressEvent {
@@ -1404,84 +1795,83 @@ async fn translate_one(
                             elapsed_ms: job_started.elapsed().as_millis() as u64,
                             file_elapsed_ms: file_started.elapsed().as_millis() as u64,
                             current_file: Some(file_name),
+                            active_files,
+                            file_index: Some(file_index),
+                            job_done,
+                            job_total,
+                            file_done: n,
+                            file_total: total_chunks,
                         },
                     );
                 }
-                r
+                (chunk_index, r)
             }
         }))
         .buffer_unordered(concurrency)
         .collect()
         .await;
 
-    let mut translated = Vec::new();
-    for r in results {
-        translated.push(r?);
+    let mut translated: Vec<(usize, TranslatedChunk)> = Vec::new();
+    let mut first_error: Option<TranslationError> = None;
+    for (index, r) in results {
+        match r {
+            Ok(chunk) => translated.push((index, chunk)),
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+    }
+    if let Some(e) = first_error {
+        if e.code != "CANCELLED" {
+            cache_successes(cache, &cache_path, &translated, FailurePhase::Chunk);
+        }
+        return Err(e);
     }
     if cancel.load(Ordering::SeqCst) || *cancel_rx.borrow() {
         return Err(TranslationError::new("CANCELLED", "cancelled"));
     }
 
+    let mut flat = Vec::new();
+    for (_, chunk) in &translated {
+        flat.extend(chunk.segments.iter().cloned());
+    }
     let mut output = if segmented.segments.iter().any(|s| s.has_text()) {
-        tr::quality::apply_translations(&src, segmented.bom_len, &segmented.segments, &flat_segments(&translated))?
+        match tr::quality::apply_translations(&src, segmented.bom_len, &segmented.segments, &flat) {
+            Ok(output) => output,
+            Err(e) => {
+                mark_assembly_failure(cache, &cache_path);
+                return Err(e);
+            }
+        }
     } else {
         src.trim_start_matches('\u{FEFF}').to_string()
     };
 
-    tr::quality::validate_structure(&src, &output)?;
+    if let Err(e) = tr::quality::validate_structure(&src, &output) {
+        mark_assembly_failure(cache, &cache_path);
+        return Err(e);
+    }
 
     if spec.options.add_translated_metadata {
         output = add_metadata(&output, &file_name, &spec.target_lang);
     }
 
-    let base = naming::output_path(
-        path,
-        &spec.target_lang,
-        &spec.suffix_style,
-        spec.options.output_mode,
-        spec.options.output_dir.as_deref().map(Path::new),
-        spec.options.preserve_structure,
-        spec.source_root.as_deref(),
-    )?;
-    let batch = spec.scope == "folder";
-    let decision = spec.options.conflict_decision.as_deref();
-    let (target, action) = naming::resolve_conflict(&base, spec.options.conflict_policy, batch, decision)?;
-    match action {
-        ConflictAction::Skip => return Ok(OneFile::Skipped),
-        ConflictAction::Ask => {
-            return Err(TranslationError::new("CONFLICT_DECISION_REQUIRED", "conflict decision is required"))
-        }
-        ConflictAction::Overwrite if !spec.options.overwrite_confirmed => {
-            return Err(TranslationError::new("OVERWRITE_NOT_CONFIRMED", "overwrite requires explicit confirmation"))
-        }
-        _ => {}
+    let target_for_write = target.clone();
+    let output_for_write = output.clone();
+    let write_result =
+        tauri::async_runtime::spawn_blocking(move || folio_fs::write_text(&target_for_write, &output_for_write))
+            .await
+            .map_err(|e| TranslationError::retryable("WRITE_FAILED", format!("write join: {e}")))
+            .and_then(|r| r.map_err(|e| TranslationError::retryable("WRITE_FAILED", e.to_string())));
+    if let Err(e) = write_result {
+        cache_successes(cache, &cache_path, &translated, FailurePhase::Write);
+        return Err(e);
     }
-    if naming::same_path(&target, path) {
-        return Err(TranslationError::new("OUTPUT_EXISTS", "output path equals source path"));
-    }
-    folio_fs::write_text(&target, &output).map_err(|e| TranslationError::retryable("WRITE_FAILED", e.to_string()))?;
-    let _ = app.emit(
-        "translation://progress",
-        ProgressEvent {
-            job_id: spec.job_id.clone(),
-            phase: "running".into(),
-            done: file_index + 1,
-            total: total_files,
-            unit: "file".into(),
-            elapsed_ms: job_started.elapsed().as_millis() as u64,
-            file_elapsed_ms: file_started.elapsed().as_millis() as u64,
-            current_file: Some(file_name),
-        },
-    );
+    // 成功写盘后不再需要该文件的失败缓存。
+    clear_cached_file(cache, &cache_path);
     Ok(OneFile::Done { output: target, words })
-}
-
-fn flat_segments(chunks: &[TranslatedChunk]) -> Vec<tr::TranslatedSegment> {
-    let mut out = Vec::new();
-    for c in chunks {
-        out.extend(c.segments.iter().cloned());
-    }
-    out
 }
 
 fn chunk_retryable(code: &str) -> bool {
@@ -1492,7 +1882,6 @@ fn chunk_retryable(code: &str) -> bool {
             | "NETWORK"
             | "TIMEOUT"
             | "INVALID_RESPONSE"
-            | "STRUCTURE_MISMATCH"
             | "PLACEHOLDER_LOST"
             | "OUTPUT_TRUNCATED"
             | "PAYLOAD_TOO_LARGE"
@@ -1513,17 +1902,39 @@ async fn translate_resilient(
     ctx: &ProviderContext,
     chunk: TranslateChunk,
     cancel: &AtomicBool,
+    permits: &tokio::sync::Semaphore,
+    fatal: &Mutex<Option<TranslationError>>,
+    progress: &JobProgress,
 ) -> std::result::Result<TranslatedChunk, TranslationError> {
     let mut queue: std::collections::VecDeque<TranslateChunk> = std::collections::VecDeque::new();
     queue.push_back(chunk);
     let mut out: Vec<TranslatedChunk> = Vec::new();
     while let Some(mut c) = queue.pop_front() {
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst) || fatal.lock().map(|g| g.is_some()).unwrap_or(true) {
             return Err(TranslationError::new("CANCELLED", "cancelled"));
         }
         let mut retries = 0usize;
         loop {
-            let result = provider.translate_chunk(ctx, c.clone()).await;
+            // 全局许可只包住单次 provider 调用；退避 sleep 时不占 lane。
+            let result = {
+                if cancel.load(Ordering::SeqCst) || fatal.lock().map(|g| g.is_some()).unwrap_or(true) {
+                    return Err(TranslationError::new("CANCELLED", "cancelled"));
+                }
+                // 429 全局冷却：同作业的 lane 共享暂停截止时间，避免各自撞限流窗口。
+                let until = progress.pause_until_ms.load(Ordering::SeqCst);
+                let now = now_millis();
+                if until > now {
+                    tokio::time::sleep(Duration::from_millis((until - now).min(15_000))).await;
+                    if cancel.load(Ordering::SeqCst) || fatal.lock().map(|g| g.is_some()).unwrap_or(true) {
+                        return Err(TranslationError::new("CANCELLED", "cancelled"));
+                    }
+                }
+                let _permit = match permits.acquire().await {
+                    Ok(p) => p,
+                    Err(_) => return Err(TranslationError::new("CANCELLED", "cancelled")),
+                };
+                provider.translate_chunk(ctx, c.clone()).await
+            };
             match result {
                 Ok(r) => {
                     out.push(r);
@@ -1548,8 +1959,16 @@ async fn translate_resilient(
                     if cancel.load(Ordering::SeqCst) {
                         return Err(TranslationError::new("CANCELLED", "cancelled"));
                     }
-                    // 优先遵守上游 Retry-After；普通错误按 800ms、1.6s、3.2s 退避。
-                    let wait_ms = e.retry_after_ms.unwrap_or(800 * (1u64 << (retries.saturating_sub(1)))).min(15_000);
+                    // 优先遵守上游 Retry-After；普通错误按 800ms、1.6s、3.2s 退避，并加少量抖动。
+                    let base = e.retry_after_ms.unwrap_or(800 * (1u64 << (retries.saturating_sub(1))));
+                    let jitter = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.subsec_nanos() as u64 % 250)
+                        .unwrap_or(0);
+                    let wait_ms = base.saturating_add(jitter).min(15_000);
+                    if e.code == "RATE_LIMIT" {
+                        progress.pause_until_ms.fetch_max(now_millis() + wait_ms, Ordering::SeqCst);
+                    }
                     tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                 }
                 Err(e) => return Err(retry_note(e, retries)),
@@ -1637,5 +2056,67 @@ mod tests {
         assert!(is_temp_name("a.tmp"));
         assert!(is_temp_name("a.bak"));
         assert!(!is_temp_name("a.md"));
+    }
+
+    #[test]
+    fn folder_scan_includes_nested_markdown() {
+        let unique =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("folio-scan-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(root.join("nested").join("deeper")).unwrap();
+        std::fs::write(root.join("top.md"), "# Top\n\nHello\n").unwrap();
+        std::fs::write(root.join("nested").join("child.md"), "# Child\n\nHello\n").unwrap();
+        std::fs::write(root.join("nested").join("deeper").join("leaf.md"), "# Leaf\n\nHello\n").unwrap();
+        let scan = scan_folder_impl(&root, true, "en", "tag", OutputMode::SameDir, None, true).unwrap();
+        assert_eq!(scan.file_count, 3);
+        assert!(scan.files.iter().any(|f| f.file_name == "leaf.md"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preallocate_reserves_duplicate_output_names() {
+        let unique =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("folio-prealloc-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        let files = vec![root.join("a").join("guide.md"), root.join("b").join("guide.md")];
+        let spec = JobSpec {
+            job_id: "test-job".into(),
+            scope: "folder".into(),
+            files,
+            source_root: Some(root.clone()),
+            provider_id: "test".into(),
+            provider: ProviderProfile {
+                id: "test".into(),
+                profile_key: "llm:test".into(),
+                kind: ProviderKind::Llm,
+                name: "test".into(),
+                enabled: true,
+                has_secret: false,
+                secret_mask: None,
+                config: serde_json::json!({}),
+            },
+            secret: None,
+            target_lang: "en".into(),
+            suffix_style: "tag".into(),
+            options: TranslateOptions {
+                output_mode: OutputMode::OtherDir,
+                output_dir: Some(root.join("out").to_string_lossy().to_string()),
+                preserve_structure: false,
+                conflict_policy: ConflictPolicy::Number,
+                conflict_decision: Some("number".into()),
+                ..Default::default()
+            },
+            retry_cache: None,
+        };
+        let prepared = preallocate_files(&spec);
+        assert_eq!(prepared.len(), 2);
+        let first = prepared[0].target.as_ref().unwrap();
+        let second = prepared[1].target.as_ref().unwrap();
+        assert_ne!(normalized_output_path(first), normalized_output_path(second));
+        assert!(first.to_string_lossy().ends_with("guide.en.md"));
+        assert!(second.to_string_lossy().contains("(2)"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
