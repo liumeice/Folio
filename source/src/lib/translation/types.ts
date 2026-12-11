@@ -55,6 +55,8 @@ export interface EngineConfig {
   timeoutSecs: number;
   firstByteSecs?: number;
   batch?: boolean | null;
+  /** 测试连接成功后置 true；仅用于引擎下拉的已连通标记。 */
+  lastTestOk?: boolean;
 }
 
 export interface OllamaConfig {

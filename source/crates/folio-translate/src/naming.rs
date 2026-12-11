@@ -237,12 +237,15 @@ pub fn resolve_conflict(
     if !base.exists() {
         return Ok((base.to_path_buf(), ConflictAction::None));
     }
+    // 批量预检给出了明确选择时优先遵循；没有决定时仍按用户配置的策略处理。
+    // 不能默认 skip，否则「冲突时覆盖 / 自动编号」在文件夹模式下会被静默跳过。
     if batch {
-        return match decision.unwrap_or("skip") {
-            "overwrite" => Ok((base.to_path_buf(), ConflictAction::Overwrite)),
-            "number" => Ok((numbered_path(base), ConflictAction::Number)),
-            _ => Ok((base.to_path_buf(), ConflictAction::Skip)),
-        };
+        match decision {
+            Some("overwrite") => return Ok((base.to_path_buf(), ConflictAction::Overwrite)),
+            Some("number") => return Ok((numbered_path(base), ConflictAction::Number)),
+            Some("skip") => return Ok((base.to_path_buf(), ConflictAction::Skip)),
+            _ => {}
+        }
     }
     match policy {
         ConflictPolicy::Number => Ok((numbered_path(base), ConflictAction::Number)),
@@ -307,6 +310,35 @@ mod tests {
         let base = dir.join("guide.en.md");
         std::fs::write(&base, "x").unwrap();
         assert_eq!(numbered_path(&base).file_name().unwrap().to_string_lossy(), "guide.en (2).md");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn conflict_policy_applies_without_batch_decision() {
+        let dir = std::env::temp_dir().join(format!("folio-tr-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("guide.en.md");
+        std::fs::write(&base, "x").unwrap();
+
+        // 文件夹批量：没有预检决定时必须回落到用户选择的策略。
+        let (path, action) = resolve_conflict(&base, ConflictPolicy::Overwrite, true, None).unwrap();
+        assert_eq!(action, ConflictAction::Overwrite);
+        assert_eq!(path, base);
+
+        let (path, action) = resolve_conflict(&base, ConflictPolicy::Number, true, None).unwrap();
+        assert_eq!(action, ConflictAction::Number);
+        assert_eq!(path.file_name().unwrap().to_string_lossy(), "guide.en (2).md");
+
+        let (_, action) = resolve_conflict(&base, ConflictPolicy::Ask, true, None).unwrap();
+        assert_eq!(action, ConflictAction::Ask);
+
+        // 预检里的明确决定仍然优先。
+        let (_, action) = resolve_conflict(&base, ConflictPolicy::Overwrite, true, Some("skip")).unwrap();
+        assert_eq!(action, ConflictAction::Skip);
+        let (_, action) = resolve_conflict(&base, ConflictPolicy::Number, true, Some("overwrite")).unwrap();
+        assert_eq!(action, ConflictAction::Overwrite);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

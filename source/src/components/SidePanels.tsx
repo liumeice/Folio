@@ -1071,9 +1071,9 @@ export function PaneBar() {
       <button
         type="button"
         class="tbtn"
-        disabled={!s.current()}
+        disabled={!s.current() && s.roots().length === 0}
         title={t("app.toolbar.translateTitle")}
-        onClick={() => ui.openTranslate("doc")}
+        onClick={() => ui.openTranslate(s.current() ? "doc" : "folder")}
       >
         <svg class="ico ico-14">
           <use href="#i-translate" />

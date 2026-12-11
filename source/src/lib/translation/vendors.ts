@@ -12,6 +12,8 @@ export interface VendorPreset {
   hasModelsEndpoint: boolean;
   models: string[];
   needsKey: boolean;
+  /** 厂商管理控制台（获取 API Key）地址；本机/自定义可省略。 */
+  consoleUrl?: string;
   /** 仅 Anthropic / Gemini 出现协议切换 */
   protocolSwitch?: "anthropic" | "gemini";
   /** Azure：模型字段是部署名，必须手填 */
@@ -30,6 +32,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "o4-mini"],
     needsKey: true,
+    consoleUrl: "https://platform.openai.com/api-keys",
   },
   {
     id: "deepseek",
@@ -41,6 +44,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["deepseek-chat", "deepseek-reasoner"],
     needsKey: true,
+    consoleUrl: "https://platform.deepseek.com/api_keys",
   },
   {
     id: "qwen",
@@ -52,6 +56,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["qwen-plus", "qwen-turbo", "qwen-max", "qwen3-235b-a22b"],
     needsKey: true,
+    consoleUrl: "https://bailian.console.aliyun.com/?apiKey=1",
   },
   {
     id: "kimi",
@@ -63,6 +68,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["moonshot-v1-8k", "moonshot-v1-32k", "kimi-k2-0711-preview"],
     needsKey: true,
+    consoleUrl: "https://platform.kimi.com/console/api-keys",
   },
   {
     id: "zhipu",
@@ -74,6 +80,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["glm-4-plus", "glm-4-air", "glm-4-flash"],
     needsKey: true,
+    consoleUrl: "https://open.bigmodel.cn/usercenter/apikeys",
   },
   {
     id: "minimax",
@@ -85,6 +92,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["MiniMax-Text-01", "abab6.5s-chat"],
     needsKey: true,
+    consoleUrl: "https://platform.minimax.cn/console/keys",
   },
   {
     id: "volcengine",
@@ -96,6 +104,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["doubao-1-5-pro-32k-250115", "doubao-1-5-lite-32k-250115"],
     needsKey: true,
+    consoleUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
   },
   {
     id: "qianfan",
@@ -107,6 +116,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["ernie-4.5-8k-preview", "ernie-speed-128k"],
     needsKey: true,
+    consoleUrl: "https://console.bce.baidu.com/qianfan/ais/console/applicationConsole/application",
   },
   {
     id: "openrouter",
@@ -118,6 +128,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["openai/gpt-4.1-mini", "anthropic/claude-sonnet-4", "google/gemini-2.5-flash"],
     needsKey: true,
+    consoleUrl: "https://openrouter.ai/keys",
   },
   {
     id: "siliconflow",
@@ -129,6 +140,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["Qwen/Qwen3-8B", "deepseek-ai/DeepSeek-V3"],
     needsKey: true,
+    consoleUrl: "https://cloud.siliconflow.cn/account/ak",
   },
   {
     id: "groq",
@@ -140,6 +152,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["llama-3.3-70b-versatile", "qwen/qwen3-32b"],
     needsKey: true,
+    consoleUrl: "https://console.groq.com/keys",
   },
   {
     id: "mistral",
@@ -151,6 +164,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["mistral-large-latest", "mistral-small-latest"],
     needsKey: true,
+    consoleUrl: "https://console.mistral.ai/api-keys",
   },
   {
     id: "xai",
@@ -162,6 +176,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["grok-3", "grok-3-mini"],
     needsKey: true,
+    consoleUrl: "https://console.x.ai/",
   },
   {
     id: "gemini",
@@ -173,6 +188,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-pro"],
     needsKey: true,
+    consoleUrl: "https://aistudio.google.com/apikey",
     protocolSwitch: "gemini",
   },
   {
@@ -185,6 +201,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
     needsKey: true,
+    consoleUrl: "https://console.anthropic.com/settings/keys",
     protocolSwitch: "anthropic",
   },
   {
@@ -197,6 +214,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: false,
     models: [],
     needsKey: true,
+    consoleUrl: "https://portal.azure.com/",
     deploymentName: true,
     apiVersion: "2024-10-21",
   },
@@ -210,6 +228,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: [],
     needsKey: false,
+    consoleUrl: "https://lmstudio.ai/docs/developer/openai-compat",
   },
   {
     id: "ollama-compat",
@@ -221,6 +240,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: ["qwen3:8b", "llama3.1:8b"],
     needsKey: false,
+    consoleUrl: "https://docs.ollama.com/api/openai-compatibility",
   },
   {
     id: "vllm",
@@ -232,6 +252,7 @@ export const VENDORS: readonly VendorPreset[] = [
     hasModelsEndpoint: true,
     models: [],
     needsKey: false,
+    consoleUrl: "https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html",
   },
   {
     id: "custom",
@@ -289,6 +310,8 @@ export interface EnginePreset {
   needsSecret: boolean;
   needsAppId: boolean;
   needsRegion: boolean;
+  /** 厂商管理控制台（获取密钥）地址；免密钥/自定义可省略。 */
+  consoleUrl?: string;
   custom?: boolean;
 }
 
@@ -300,6 +323,7 @@ export const ENGINES: readonly EnginePreset[] = [
     needsSecret: true,
     needsAppId: false,
     needsRegion: false,
+    consoleUrl: "https://www.deepl.com/your-account/keys",
   },
   {
     id: "google",
@@ -308,6 +332,7 @@ export const ENGINES: readonly EnginePreset[] = [
     needsSecret: true,
     needsAppId: false,
     needsRegion: false,
+    consoleUrl: "https://console.cloud.google.com/apis/credentials",
   },
   {
     id: "google_free",
@@ -325,6 +350,7 @@ export const ENGINES: readonly EnginePreset[] = [
     needsSecret: true,
     needsAppId: false,
     needsRegion: true,
+    consoleUrl: "https://portal.azure.com/",
   },
   {
     id: "baidu",
@@ -333,6 +359,7 @@ export const ENGINES: readonly EnginePreset[] = [
     needsSecret: true,
     needsAppId: true,
     needsRegion: false,
+    consoleUrl: "https://fanyi-api.baidu.com/manage/developer",
   },
   {
     id: "youdao",
@@ -341,6 +368,7 @@ export const ENGINES: readonly EnginePreset[] = [
     needsSecret: true,
     needsAppId: true,
     needsRegion: false,
+    consoleUrl: "https://ai.youdao.com/console/#/",
   },
   {
     id: "custom",
@@ -352,6 +380,13 @@ export const ENGINES: readonly EnginePreset[] = [
     custom: true,
   },
 ];
+
+/** 引擎下拉的分组顺序：国产在前、国外在后、自定义收尾。 */
+export const ENGINE_GROUPS = [
+  ["domestic", ["baidu", "youdao"]],
+  ["foreign", ["deepl", "google", "google_free", "microsoft"]],
+  ["custom", ["custom"]],
+] as const;
 
 export function engineById(id: string): EnginePreset | undefined {
   return ENGINES.find((e) => e.id === id);

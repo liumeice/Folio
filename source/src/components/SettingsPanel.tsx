@@ -213,6 +213,15 @@ export default function SettingsPanel() {
     }),
   );
 
+  // 外部（如翻译对话框「更换」）打开设置时定位到指定分组；设置已开时也能切换。
+  createEffect(() => {
+    const target = ui.settingsGroup();
+    if (!target || !ui.settingsOpen()) return;
+    setActive(target);
+    translationVisited = target === "translation";
+    ui.setSettingsGroup(null);
+  });
+
   /* 滚动定位（bug 2026-11-23：滚动详情页时导航高亮不跟随）。
    * 判定线=详情区视口顶 + 12px：最后一个「标题已越过判定线」的分组为当前组；
    * 滚到底时强制最后一组（末组内容短、标题永远到不了判定线的场景）。 */

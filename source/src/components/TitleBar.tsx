@@ -114,6 +114,12 @@ export default function TitleBar() {
           icon: "i-translate",
           enabled: () => !!s.current(),
         },
+        {
+          act: "translate-folder",
+          label: t("app.menu.file.translateFolder"),
+          icon: "i-translate",
+          enabled: () => s.roots().length > 0,
+        },
         { sep: true },
         { act: "edit", label: t("app.menu.document.toggleEdit"), kbd: "Ctrl E", icon: "i-type" },
         // 源码自动格式化（2026-11-18）：结构空白归一，不改代码块内容；结果可 Ctrl+Z 整体撤销
@@ -162,6 +168,9 @@ export default function TitleBar() {
         break;
       case "translate-doc":
         ui.openTranslate("doc");
+        break;
+      case "translate-folder":
+        ui.openTranslate("folder");
         break;
       case "focus":
         s.toggleFocus();

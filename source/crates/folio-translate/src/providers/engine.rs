@@ -618,13 +618,26 @@ fn uuid_like() -> String {
 }
 
 fn map_engine_code(code: &str, body: &str) -> TranslationError {
+    // 百度：5xxxx/9xxxx；有道：1xx-4xx。两家的错误码不重叠，可共用一张表。
     let c = match code {
-        "52001" | "52002" | "52003" | "54001" | "54003" | "54004" => "AUTH",
-        "54005" | "1301" | "411" => "RATE_LIMIT",
-        "58001" | "58002" | "110" | "111" | "112" | "113" => "UNSUPPORTED_LANG",
+        // 鉴权/账号：重试无意义，检查 APP ID、密钥、服务开通与实名认证。
+        "52003" | "54001" | "58000" | "58002" | "90107" | "108" | "110" | "111" | "202" | "203" => "AUTH",
+        // 账户余额/配额。
+        "54004" | "401" => "QUOTA",
+        // 频率限制：退避后重试。百度 54003 = Invalid Access Limit（访问频率受限）。
+        "54003" | "54005" | "411" | "412" | "1301" => "RATE_LIMIT",
+        // 上游抖动：可重试。
+        "52001" => "TIMEOUT",
+        "52002" | "303" => "NETWORK",
+        // 语言方向不支持。
+        "58001" | "102" => "UNSUPPORTED_LANG",
+        // 文本过长：交给分块拆半逻辑。
+        "103" => "PAYLOAD_TOO_LARGE",
+        // 请求参数/格式问题。
+        "101" | "104" | "105" | "106" | "107" | "112" | "113" | "201" => "INVALID_CONFIG",
         _ => "INVALID_RESPONSE",
     };
-    let retry = matches!(c, "RATE_LIMIT");
+    let retry = matches!(c, "RATE_LIMIT" | "NETWORK" | "TIMEOUT" | "PAYLOAD_TOO_LARGE");
     let detail = http::redact(&http::truncate(body, 500));
     if retry {
         TranslationError::retryable(c, detail)
@@ -808,6 +821,25 @@ mod tests {
         assert_eq!(truncate_for_sign("short"), "short");
         let long = "1234567890123456789012345";
         assert_eq!(truncate_for_sign(long), "1234567890256789012345");
+    }
+
+    #[test]
+    fn engine_error_codes_map_to_actions() {
+        // 百度 54003 是频率受限，不是密钥无效；必须走重试而不是直接失败。
+        let rate = map_engine_code("54003", r#"{"error_code":"54003","error_msg":"Invalid Access Limit"}"#);
+        assert_eq!(rate.code, "RATE_LIMIT");
+        assert!(rate.retryable);
+        assert_eq!(map_engine_code("54004", "{}").code, "QUOTA");
+        assert_eq!(map_engine_code("54001", "{}").code, "AUTH");
+        assert_eq!(map_engine_code("52003", "{}").code, "AUTH");
+        assert_eq!(map_engine_code("90107", "{}").code, "AUTH");
+        assert_eq!(map_engine_code("52001", "{}").code, "TIMEOUT");
+        assert!(map_engine_code("52001", "{}").retryable);
+        assert_eq!(map_engine_code("52002", "{}").code, "NETWORK");
+        assert_eq!(map_engine_code("58001", "{}").code, "UNSUPPORTED_LANG");
+        assert_eq!(map_engine_code("411", "{}").code, "RATE_LIMIT");
+        assert_eq!(map_engine_code("108", "{}").code, "AUTH");
+        assert_eq!(map_engine_code("102", "{}").code, "UNSUPPORTED_LANG");
     }
 
     #[test]

@@ -2119,4 +2119,52 @@ mod tests {
         assert!(second.to_string_lossy().contains("(2)"));
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn preallocate_folder_uses_policy_without_batch_decision() {
+        let unique =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("folio-prealloc-policy-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("guide.md"), "# Guide\n\nHello\n").unwrap();
+        std::fs::write(root.join("guide.en.md"), "existing\n").unwrap();
+        let mut spec = JobSpec {
+            job_id: "test-job".into(),
+            scope: "folder".into(),
+            files: vec![root.join("guide.md")],
+            source_root: Some(root.clone()),
+            provider_id: "test".into(),
+            provider: ProviderProfile {
+                id: "test".into(),
+                profile_key: "llm:test".into(),
+                kind: ProviderKind::Llm,
+                name: "test".into(),
+                enabled: true,
+                has_secret: false,
+                secret_mask: None,
+                config: serde_json::json!({}),
+            },
+            secret: None,
+            target_lang: "en".into(),
+            suffix_style: "tag".into(),
+            options: TranslateOptions {
+                conflict_policy: ConflictPolicy::Overwrite,
+                overwrite_confirmed: true,
+                ..Default::default()
+            },
+            retry_cache: None,
+        };
+
+        // 没有批量预检决定时，按设置里的「覆盖」执行，而不是默认跳过。
+        let prepared = preallocate_files(&spec);
+        assert_eq!(prepared[0].action, ConflictAction::Overwrite);
+        assert_eq!(prepared[0].target.as_ref().unwrap(), &root.join("guide.en.md"));
+
+        spec.options.conflict_policy = ConflictPolicy::Number;
+        let prepared = preallocate_files(&spec);
+        assert_eq!(prepared[0].action, ConflictAction::Number);
+        assert!(prepared[0].target.as_ref().unwrap().to_string_lossy().contains("(2)"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

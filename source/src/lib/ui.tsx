@@ -12,6 +12,12 @@ import type { DocMeta } from "./types";
 export const [menuOpen, setMenuOpen] = createSignal<string | null>(null);
 // 设置中心（右侧面板）：取代原 FontPopover 小浮层与挤在一起的 TypeDrawer
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
+/** 打开设置时可选定位到某个分组（如 from 翻译对话框「更换」→ translation）。 */
+export const [settingsGroup, setSettingsGroup] = createSignal<string | null>(null);
+export function openSettings(group?: string) {
+  setSettingsGroup(group ?? null);
+  setSettingsOpen(true);
+}
 export const [searchOpen, setSearchOpen] = createSignal(false);
 /** 阅读窗「搜索文中」预填词：SearchPalette 打开时消费一次（空串=不预填） */
 export const [searchSeed, setSearchSeed] = createSignal("");

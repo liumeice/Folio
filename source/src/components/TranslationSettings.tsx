@@ -2,6 +2,7 @@
  * 草稿态：打开时从后端载入，确定时一次性提交 settings + providers + 变更的密钥；
  * 取消/遮罩/Esc 丢弃草稿并重载。 */
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { DEFAULT_SETTINGS } from "../lib/defaults";
 import { type MessageKey, t } from "../lib/i18n";
 import { useStore } from "../lib/store";
@@ -19,7 +20,15 @@ import type {
   SecretChange,
   TranslationSettings as TranslationDefaults,
 } from "../lib/translation/types";
-import { ENGINES, engineById, VENDOR_GROUPS, VENDOR_LABEL_KEYS, VENDORS, vendorById } from "../lib/translation/vendors";
+import {
+  ENGINE_GROUPS,
+  ENGINES,
+  engineById,
+  VENDOR_GROUPS,
+  VENDOR_LABEL_KEYS,
+  VENDORS,
+  vendorById,
+} from "../lib/translation/vendors";
 import * as ui from "../lib/ui";
 
 function clone<T>(v: T): T {
@@ -42,6 +51,26 @@ function textToHeaders(text: string): Record<string, string> {
     if (k) out[k] = v;
   }
   return out;
+}
+
+/** 下拉菜单挂 body 的 fixed 定位：水平夹取，垂直放不下时向上翻转。 */
+function placeFixedMenu(
+  anchor: HTMLElement | undefined,
+  menu: HTMLElement | undefined,
+  minWidth: number,
+  set: (pos: { left: number; top: number; width: number }) => void,
+) {
+  if (!anchor) return;
+  const r = anchor.getBoundingClientRect();
+  const pad = 8;
+  const width = Math.max(r.width, minWidth);
+  // 先按目标宽度排版再量高度，避免初始 width:0 把菜单撑成超高、导致翻转判断错误。
+  if (menu) menu.style.width = `${width}px`;
+  const mh = menu?.offsetHeight ?? 0;
+  const left = Math.min(Math.max(pad, r.left), Math.max(pad, window.innerWidth - width - pad));
+  let top = r.bottom + 2;
+  if (mh && top + mh > window.innerHeight - pad) top = Math.max(pad, r.top - mh - 2);
+  set({ left, top, width });
 }
 
 function baseCaps(apiStyle: ApiStyle, jsonMode: LlmCaps["jsonMode"]): LlmCaps {
@@ -155,6 +184,9 @@ export default function TranslationSettings() {
   const [secretEditing, setSecretEditing] = createSignal(false);
   const [showSecret, setShowSecret] = createSignal(false);
   const [vendorOpen, setVendorOpen] = createSignal(false);
+  const [vendorPos, setVendorPos] = createSignal({ left: 0, top: 0, width: 0 });
+  const [engineOpen, setEngineOpen] = createSignal(false);
+  const [enginePos, setEnginePos] = createSignal({ left: 0, top: 0, width: 0 });
   const [savedKeys, setSavedKeys] = createSignal<Set<string>>(new Set());
   const [models, setModels] = createSignal<string[]>([]);
   const [status, setStatus] = createSignal<ProviderStatus | null>(null);
@@ -167,6 +199,9 @@ export default function TranslationSettings() {
   let pendingSecrets = new Map<string, string>();
   let committed = false;
   let vendorWrap: HTMLDivElement | undefined;
+  let vendorMenu: HTMLDivElement | undefined;
+  let engineWrap: HTMLDivElement | undefined;
+  let engineMenu: HTMLDivElement | undefined;
 
   const current = createMemo(() => providers().find((p) => p.profileKey === selectedKey()));
   const llm = createMemo(() => (current()?.kind === "llm" ? (current()!.config as LlmConfig) : null));
@@ -189,6 +224,20 @@ export default function TranslationSettings() {
     if (!savedKeys().has(key)) return false;
     const p = providers().find((x) => x.profileKey === key);
     return p?.kind === "llm" && !!(p.config as LlmConfig).lastTestOk;
+  }
+  function engineTested(engineId: string): boolean {
+    const key = `engine:${engineId}`;
+    if (!savedKeys().has(key)) return false;
+    const p = providers().find((x) => x.profileKey === key);
+    return p?.kind === "engine" && !!(p.config as EngineConfig).lastTestOk;
+  }
+
+  // 两个下拉都挂 body 用 fixed 定位，绕开设置卡片和滚动容器的 overflow 裁剪。
+  function placeVendorMenu() {
+    placeFixedMenu(vendorWrap, vendorMenu, 220, setVendorPos);
+  }
+  function placeEngineMenu() {
+    placeFixedMenu(engineWrap, engineMenu, 220, setEnginePos);
   }
 
   function patchDraft(patch: Partial<TranslationDefaults>) {
@@ -249,6 +298,7 @@ export default function TranslationSettings() {
     setSecretEditing(false);
     setShowSecret(false);
     setVendorOpen(false);
+    setEngineOpen(false);
     setModels([]);
     resetFetchState();
     setStatus(null);
@@ -329,6 +379,19 @@ export default function TranslationSettings() {
     updateLlm({ apiStyle: style, baseUrl, caps });
   }
 
+  async function openConsole(url: string) {
+    if (s.isTauri) {
+      try {
+        const { openUrl } = await import("@tauri-apps/plugin-opener");
+        await openUrl(url);
+      } catch {
+        s.toast(t("about.openLinkFailed"));
+      }
+    } else {
+      window.open(url, "_blank", "noopener");
+    }
+  }
+
   function errMessage(e: unknown): string {
     const code = (e as { code?: string } | null)?.code;
     if (code) {
@@ -361,6 +424,7 @@ export default function TranslationSettings() {
       setSecretInput("");
       setSecretEditing(false);
       setVendorOpen(false);
+      setEngineOpen(false);
       setModels([]);
       resetFetchState();
       setStatus(null);
@@ -389,6 +453,7 @@ export default function TranslationSettings() {
       setSavedKeys(new Set(cfg.providers.map((p) => p.profileKey)));
       setSecretEditing(false);
       setVendorOpen(false);
+      setEngineOpen(false);
       pendingSecrets = new Map();
       committed = true;
       s.toast(t("settings.translation.saved"));
@@ -415,6 +480,7 @@ export default function TranslationSettings() {
     setGlossaryStat("");
     setSecretEditing(false);
     setVendorOpen(false);
+    setEngineOpen(false);
   }
 
   onMount(() => {
@@ -427,17 +493,38 @@ export default function TranslationSettings() {
 
   onMount(() => {
     const onDocDown = (e: MouseEvent) => {
-      if (vendorOpen() && vendorWrap && !vendorWrap.contains(e.target as Node)) setVendorOpen(false);
+      const tgt = e.target as Node;
+      if (vendorOpen() && vendorWrap && !vendorWrap.contains(tgt) && !vendorMenu?.contains(tgt)) setVendorOpen(false);
+      if (engineOpen() && engineWrap && !engineWrap.contains(tgt) && !engineMenu?.contains(tgt)) setEngineOpen(false);
+    };
+    const onScroll = (e: Event) => {
+      const tgt = e.target as Node | null;
+      // 菜单自身滚动不算；设置页一旦滚动就收起，避免菜单与锚点脱节。
+      if (vendorOpen() && !(tgt && vendorMenu?.contains(tgt))) setVendorOpen(false);
+      if (engineOpen() && !(tgt && engineMenu?.contains(tgt))) setEngineOpen(false);
+    };
+    const onResize = () => {
+      if (vendorOpen()) setVendorOpen(false);
+      if (engineOpen()) setEngineOpen(false);
     };
     document.addEventListener("mousedown", onDocDown);
-    onCleanup(() => document.removeEventListener("mousedown", onDocDown));
+    document.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    onCleanup(() => {
+      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    });
   });
 
   function markTested(key: string, ok: boolean) {
     setProviders((list) =>
-      list.map((x) =>
-        x.profileKey === key && x.kind === "llm" ? { ...x, config: { ...(x.config as LlmConfig), lastTestOk: ok } } : x,
-      ),
+      list.map((x) => {
+        if (x.profileKey !== key) return x;
+        if (x.kind === "llm") return { ...x, config: { ...(x.config as LlmConfig), lastTestOk: ok } };
+        if (x.kind === "engine") return { ...x, config: { ...(x.config as EngineConfig), lastTestOk: ok } };
+        return x;
+      }),
     );
   }
 
@@ -445,7 +532,11 @@ export default function TranslationSettings() {
   async function persistTested(profile: ProviderProfile, secret: string) {
     const base = await translationApi.getConfig();
     const tested: ProviderProfile =
-      profile.kind === "llm" ? { ...profile, config: { ...(profile.config as LlmConfig), lastTestOk: true } } : profile;
+      profile.kind === "llm"
+        ? { ...profile, config: { ...(profile.config as LlmConfig), lastTestOk: true } }
+        : profile.kind === "engine"
+          ? { ...profile, config: { ...(profile.config as EngineConfig), lastTestOk: true } }
+          : profile;
     const merged = base.providers.some((x) => x.profileKey === tested.profileKey)
       ? base.providers.map((x) => (x.profileKey === tested.profileKey ? tested : x))
       : [...base.providers, tested];
@@ -713,7 +804,16 @@ export default function TranslationSettings() {
           <div class="tp-field">
             <div class="tp-lab">
               <span class="lb">{t("settings.translation.vendor")}</span>
-              <span class="hint">{t("settings.translation.vendorHint")}</span>
+              <Show when={v?.consoleUrl} fallback={<span class="hint">{t("settings.translation.vendorHint")}</span>}>
+                <button
+                  type="button"
+                  class="tp-console-link"
+                  title={v!.consoleUrl}
+                  onClick={() => void openConsole(v!.consoleUrl!)}
+                >
+                  {t("settings.translation.officialLink")}
+                </button>
+              </Show>
             </div>
             <div class="tp-vendor" ref={vendorWrap}>
               <button
@@ -730,39 +830,53 @@ export default function TranslationSettings() {
                 </svg>
               </button>
               <Show when={vendorOpen()}>
-                <div class="tp-vendor-menu" role="listbox">
-                  <For each={VENDOR_GROUPS}>
-                    {([group, ids]) => (
-                      <div class="tp-vendor-group">
-                        <div class="tp-vendor-group-label">
-                          {t(`settings.translation.vendorGroup.${group}` as MessageKey)}
+                <Portal mount={document.body}>
+                  <div
+                    ref={(el) => {
+                      vendorMenu = el;
+                      placeVendorMenu();
+                    }}
+                    class="tp-vendor-menu tp-menu-portal"
+                    role="listbox"
+                    style={{
+                      left: `${vendorPos().left}px`,
+                      top: `${vendorPos().top}px`,
+                      width: `${vendorPos().width}px`,
+                    }}
+                  >
+                    <For each={VENDOR_GROUPS}>
+                      {([group, ids]) => (
+                        <div class="tp-vendor-group">
+                          <div class="tp-vendor-group-label">
+                            {t(`settings.translation.vendorGroup.${group}` as MessageKey)}
+                          </div>
+                          <For each={VENDORS.filter((x) => (ids as readonly string[]).includes(x.id))}>
+                            {(x) => (
+                              <button
+                                type="button"
+                                class="tp-vendor-item"
+                                classList={{ on: p.vendor === x.id }}
+                                role="option"
+                                aria-selected={p.vendor === x.id}
+                                onClick={() => {
+                                  chooseVendor(x.id);
+                                  setVendorOpen(false);
+                                }}
+                              >
+                                <span>{vendorLabel(x)}</span>
+                                <Show when={vendorTested(x.id)}>
+                                  <svg class="ico ico-12 tp-vendor-check">
+                                    <use href="#i-check" />
+                                  </svg>
+                                </Show>
+                              </button>
+                            )}
+                          </For>
                         </div>
-                        <For each={VENDORS.filter((x) => (ids as readonly string[]).includes(x.id))}>
-                          {(x) => (
-                            <button
-                              type="button"
-                              class="tp-vendor-item"
-                              classList={{ on: p.vendor === x.id }}
-                              role="option"
-                              aria-selected={p.vendor === x.id}
-                              onClick={() => {
-                                chooseVendor(x.id);
-                                setVendorOpen(false);
-                              }}
-                            >
-                              <span>{vendorLabel(x)}</span>
-                              <Show when={vendorTested(x.id)}>
-                                <svg class="ico ico-12 tp-vendor-check">
-                                  <use href="#i-check" />
-                                </svg>
-                              </Show>
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    )}
-                  </For>
-                </div>
+                      )}
+                    </For>
+                  </div>
+                </Portal>
               </Show>
             </div>
           </div>
@@ -961,12 +1075,80 @@ export default function TranslationSettings() {
             <div class="tp-field">
               <div class="tp-lab">
                 <span class="lb">{t("settings.translation.engine")}</span>
+                <Show when={preset?.consoleUrl}>
+                  <button
+                    type="button"
+                    class="tp-console-link"
+                    title={preset!.consoleUrl}
+                    onClick={() => void openConsole(preset!.consoleUrl!)}
+                  >
+                    {preset!.consoleUrl}
+                  </button>
+                </Show>
               </div>
-              <select class="tp-sel" value={p.engine} onChange={(e) => chooseEngine(e.currentTarget.value)}>
-                <For each={ENGINES}>
-                  {(x) => <option value={x.id}>{x.labelKey ? t(x.labelKey as MessageKey) : x.name}</option>}
-                </For>
-              </select>
+              <div class="tp-vendor" ref={engineWrap}>
+                <button
+                  type="button"
+                  class="tp-sel tp-vendor-btn"
+                  aria-haspopup="listbox"
+                  aria-expanded={engineOpen()}
+                  onClick={() => setEngineOpen((v) => !v)}
+                >
+                  <span>{preset?.labelKey ? t(preset.labelKey as MessageKey) : (preset?.name ?? p.engine)}</span>
+                  <svg class="ico ico-12 tp-vendor-chev">
+                    <use href="#i-chev-d" />
+                  </svg>
+                </button>
+                <Show when={engineOpen()}>
+                  <Portal mount={document.body}>
+                    <div
+                      ref={(el) => {
+                        engineMenu = el;
+                        placeEngineMenu();
+                      }}
+                      class="tp-vendor-menu tp-menu-portal"
+                      role="listbox"
+                      style={{
+                        left: `${enginePos().left}px`,
+                        top: `${enginePos().top}px`,
+                        width: `${enginePos().width}px`,
+                      }}
+                    >
+                      <For each={ENGINE_GROUPS}>
+                        {([group, ids]) => (
+                          <div class="tp-vendor-group">
+                            <div class="tp-vendor-group-label">
+                              {t(`settings.translation.engineGroup.${group}` as MessageKey)}
+                            </div>
+                            <For each={ENGINES.filter((x) => (ids as readonly string[]).includes(x.id))}>
+                              {(x) => (
+                                <button
+                                  type="button"
+                                  class="tp-vendor-item"
+                                  classList={{ on: p.engine === x.id }}
+                                  role="option"
+                                  aria-selected={p.engine === x.id}
+                                  onClick={() => {
+                                    chooseEngine(x.id);
+                                    setEngineOpen(false);
+                                  }}
+                                >
+                                  <span>{x.labelKey ? t(x.labelKey as MessageKey) : x.name}</span>
+                                  <Show when={engineTested(x.id)}>
+                                    <svg class="ico ico-12 tp-vendor-check">
+                                      <use href="#i-check" />
+                                    </svg>
+                                  </Show>
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Portal>
+                </Show>
+              </div>
             </div>
             <div class="tp-field">
               <div class="tp-lab">
@@ -1320,6 +1502,23 @@ export default function TranslationSettings() {
           </summary>
           <div class="adv-body">
             <div class="tp-row4" style={{ "margin-top": "10px" }}>
+              <div class="tp-field tp-span2">
+                <div class="tp-lab">
+                  <span class="lb">{t("settings.translation.chunkPreset")}</span>
+                </div>
+                <select
+                  class="tp-sel"
+                  value={draft().chunkChars >= 2000 ? "throughput" : "interactive"}
+                  onChange={(e) =>
+                    patchDraft({
+                      chunkChars: e.currentTarget.value === "throughput" ? 3000 : 1000,
+                    })
+                  }
+                >
+                  <option value="interactive">{t("settings.translation.chunkPresetInteractive")}</option>
+                  <option value="throughput">{t("settings.translation.chunkPresetThroughput")}</option>
+                </select>
+              </div>
               <div class="tp-field">
                 <div class="tp-lab">
                   <span class="lb">{t("settings.translation.chunkChars")}</span>
@@ -1349,23 +1548,6 @@ export default function TranslationSettings() {
                       <option value={String(n)}>{t(`settings.translation.concurrency.${n}` as MessageKey)}</option>
                     )}
                   </For>
-                </select>
-              </div>
-              <div class="tp-field tp-span2">
-                <div class="tp-lab">
-                  <span class="lb">{t("settings.translation.chunkPreset")}</span>
-                </div>
-                <select
-                  class="tp-sel"
-                  value={draft().chunkChars >= 2000 ? "throughput" : "interactive"}
-                  onChange={(e) =>
-                    patchDraft({
-                      chunkChars: e.currentTarget.value === "throughput" ? 3000 : 1000,
-                    })
-                  }
-                >
-                  <option value="interactive">{t("settings.translation.chunkPresetInteractive")}</option>
-                  <option value="throughput">{t("settings.translation.chunkPresetThroughput")}</option>
                 </select>
               </div>
             </div>

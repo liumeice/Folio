@@ -1365,7 +1365,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "folio-app"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "base64 0.23.1",
  "folio-core",
@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "folio-core"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "insta",
  "proptest",
@@ -1408,7 +1408,7 @@ dependencies = [
 
 [[package]]
 name = "folio-db"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "folio-core",
  "rusqlite",
@@ -1417,7 +1417,7 @@ dependencies = [
 
 [[package]]
 name = "folio-fs"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1426,14 +1426,14 @@ dependencies = [
 
 [[package]]
 name = "folio-search"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "folio-core",
 ]
 
 [[package]]
 name = "folio-translate"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "async-trait",
  "chrono",

@@ -1,7 +1,7 @@
 /* 翻译对话框（方案 v0.3 §7.7 / §7.8；界面严格对齐原型 2.2）。
  * 边翻边写：后端每完成一个文件即原子落盘；取消后保留已完成文件。 */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { revealInFolder } from "../lib/actions";
+import { pickPaths, revealInFolder } from "../lib/actions";
 import { type MessageKey, t } from "../lib/i18n";
 import { rootOf } from "../lib/libtree";
 import { useStore } from "../lib/store";
@@ -22,6 +22,15 @@ import type {
 import * as ui from "../lib/ui";
 
 type Phase = "setup" | "running" | "done" | "cancelled" | "failed";
+type RunRowStatus = FileResult["status"] | "queued";
+type RunRow = {
+  key: string;
+  index: number;
+  name: string;
+  note: string;
+  status: RunRowStatus;
+  elapsedMs: number;
+};
 
 function baseName(path: string | null | undefined): string {
   if (!path) return "";
@@ -57,11 +66,15 @@ export default function TranslateDialog() {
   const [config, setConfig] = createSignal<TranslationConfig | null>(null);
   const [providerId, setProviderId] = createSignal<string | null>(null);
   const [scope, setScope] = createSignal<"doc" | "folder">("doc");
+  /** 未打开文档时从磁盘临时选择的源文件（只用于翻译，不在阅读器里打开）。 */
+  const [pickedPath, setPickedPath] = createSignal<string | null>(null);
   const [targetLang, setTargetLang] = createSignal("en");
   const [outputMode, setOutputMode] = createSignal<"same_dir" | "other_dir">("same_dir");
   const [outputDir, setOutputDir] = createSignal<string | null>(null);
   const [translateFrontmatter, setTranslateFrontmatter] = createSignal(false);
   const [openAfter, setOpenAfter] = createSignal(true);
+  const [suffixStyle, setSuffixStyle] = createSignal<"tag" | "name">("tag");
+  const [conflictPolicy, setConflictPolicy] = createSignal<"number" | "ask" | "overwrite">("number");
   const [preview, setPreview] = createSignal<NamingPreview | null>(null);
   const [scan, setScan] = createSignal<FolderScan | null>(null);
   const [dirError, setDirError] = createSignal(false);
@@ -81,12 +94,19 @@ export default function TranslateDialog() {
   const [summary, setSummary] = createSignal<TranslationSummary | null>(null);
   const [error, setError] = createSignal<ErrorInfo | null>(null);
   const [openedDocPath, setOpenedDocPath] = createSignal<string | null>(null);
-  let lastRequest: StartRequest | null = null;
   let completedJobId: string | null = null;
   let previewSeq = 0;
   let scanSeq = 0;
 
   const currentDoc = createMemo(() => s.current());
+  const pickedMeta = createMemo(() => {
+    const p = pickedPath();
+    return p ? (s.docs().find((d) => d.path === p) ?? null) : null;
+  });
+  /** 文件范围的源文件：优先当前打开文档，其次手动选择的文件。 */
+  const docPath = createMemo(() => currentDoc()?.meta.path ?? pickedPath() ?? "");
+  const docMeta = createMemo(() => currentDoc()?.meta ?? pickedMeta());
+  const docDir = createMemo(() => currentDoc()?.meta.dir ?? (pickedPath() ? dirName(pickedPath()) : ""));
   const defaults = createMemo(() => config()?.settings.translation ?? s.settings().translation);
   const providers = createMemo(() => config()?.providers ?? []);
   const provider = createMemo(() => {
@@ -111,10 +131,10 @@ export default function TranslateDialog() {
   const folderPath = createMemo(() => {
     const rs = s.roots();
     if (!rs.length) return null;
-    const dir = currentDoc()?.meta.dir;
+    const dir = currentDoc()?.meta.dir || (pickedPath() ? dirName(pickedPath()) : "");
     return (dir ? rootOf(dir, rs)?.raw : undefined) ?? rs[0] ?? null;
   });
-  const scopePath = createMemo(() => (scope() === "doc" ? (currentDoc()?.meta.path ?? "") : (folderPath() ?? "")));
+  const scopePath = createMemo(() => (scope() === "doc" ? docPath() : (folderPath() ?? "")));
   const running = createMemo(() => phase() === "running");
   const percent = createMemo(() => {
     // 文件夹模式按“已完成文件 / 总文件”给总进度；多文件并行时分片进度会来回跳。
@@ -137,6 +157,14 @@ export default function TranslateDialog() {
   const chunkMeta = createMemo(() =>
     scope() === "folder" ? (jobChunkProgress() ?? chunkProgress()) : chunkProgress(),
   );
+  function runDoneCount(): number {
+    return scope() === "folder" ? results().filter((r) => r.status !== "running").length : (chunkMeta()?.done ?? 0);
+  }
+  function runTotalCount(): number {
+    return scope() === "folder"
+      ? Math.max(scan()?.fileCount ?? 0, results().length)
+      : Math.max(1, chunkMeta()?.total ?? estimateChunks());
+  }
   const failedCount = createMemo(() => results().filter((r) => r.status === "failed").length);
   const skippedCount = createMemo(() => results().filter((r) => r.status === "skipped").length);
   const okCount = createMemo(() => results().filter((r) => r.status === "done").length);
@@ -145,44 +173,57 @@ export default function TranslateDialog() {
     const first = results().find((r) => r.outputPath)?.outputPath;
     return first ? dirName(first) : (folderPath() ?? "");
   });
-  const docSub = createMemo(() => {
-    const d = currentDoc();
-    if (!d) return "";
-    return t("translation.dialog.scope.docMeta", {
-      name: d.meta.fileName,
-      words: fmtWords(d.meta.wordCount),
-      sections: d.outline.length,
-    });
-  });
-  const folderSub = createMemo(() => {
-    const sc = scan();
-    if (!sc) return folderPath() ?? "";
-    return t("translation.dialog.scope.folderMeta", {
-      name: sc.folderName,
-      files: sc.fileCount,
-      words: fmtWords(sc.totalWords),
-    });
-  });
   const previewParts = createMemo(() => {
     const name = scope() === "doc" ? (preview()?.resolvedName ?? "guide.en.md") : (scan()?.folderName ?? "—");
-    const label = defaults().suffixStyle === "name" ? langName(targetLang()) : targetLang();
+    const label = suffixStyle() === "name" ? langName(targetLang()) : targetLang();
     const marker = `.${label}.`;
     const i = name.lastIndexOf(marker);
     if (i >= 0) return { stem: name.slice(0, i), label, ext: name.slice(i + marker.length) };
     return { stem: name, label: "", ext: "" };
   });
   const previewPath = createMemo(() => {
-    if (scope() === "doc") return preview()?.relativePath ?? folderPath() ?? "—";
+    if (scope() === "doc") return preview()?.relativePath ?? (docPath() || "—");
     return outputMode() === "other_dir" ? (outputDir() ?? "—") : (folderPath() ?? "—");
   });
   const estimateChunks = createMemo(() => {
-    const words = scope() === "folder" ? (scan()?.totalWords ?? 0) : (currentDoc()?.meta.wordCount ?? 0);
+    const words = scope() === "folder" ? (scan()?.totalWords ?? 0) : (docMeta()?.wordCount ?? 0);
     return Math.max(1, Math.ceil(words / 400));
+  });
+  /**
+   * 粗略耗时：按分块数 × 单块耗时 / 并发车道估算。
+   * 云端 LLM 每块约 10 秒；引擎按批处理 3 秒、逐条 6 秒；Ollama 按 20 秒。
+   * 引擎受请求节流、Ollama 受单机算力限制，统一按单车道；范围给 0.75–1.4 倍。
+   */
+  const estimateTime = createMemo(() => {
+    const chunks = estimateChunks();
+    const p = provider();
+    const kind = p?.kind ?? "llm";
+    const batch = kind === "engine" && (p?.config as { batch?: boolean | null } | undefined)?.batch === true;
+    const perChunk = kind === "ollama" ? 20 : kind === "engine" ? (batch ? 3 : 6) : 10;
+    const lanes = kind === "llm" ? Math.max(1, defaults().concurrency) : 1;
+    const waves = Math.ceil(chunks / lanes);
+    const overhead = scope() === "folder" ? 8 + (scan()?.fileCount ?? 0) * 0.4 : 4;
+    const mid = waves * perChunk + overhead;
+    return { min: mid * 0.75, max: mid * 1.4 };
+  });
+  const estimateText = createMemo(() => {
+    const { min, max } = estimateTime();
+    if (max <= 90) {
+      const lo = Math.max(5, Math.floor(min / 5) * 5);
+      const hi = Math.max(lo + 5, Math.ceil(max / 5) * 5);
+      return t("translation.dialog.estimate.seconds", { min: lo, max: hi });
+    }
+    if (max <= 5400) {
+      const lo = Math.max(1, Math.floor(min / 60));
+      const hi = Math.max(lo + 1, Math.ceil(max / 60));
+      return t("translation.dialog.estimate.minutes", { min: lo, max: hi });
+    }
+    return t("translation.dialog.estimate.hours", { min: (min / 3600).toFixed(1), max: (max / 3600).toFixed(1) });
   });
   const runningTitle = createMemo(() => {
     if (scope() === "folder") return t("translation.dialog.running.titleFolder");
     return t("translation.dialog.running.titleDoc", {
-      name: progress()?.currentFile ?? currentDoc()?.meta.fileName ?? "",
+      name: progress()?.currentFile ?? docMeta()?.fileName ?? baseName(docPath()),
     });
   });
   const runningSub = createMemo(() => {
@@ -250,6 +291,220 @@ export default function TranslateDialog() {
     }
   });
 
+  const suffixLabel = createMemo(() => (suffixStyle() === "name" ? langName(targetLang()) : targetLang()));
+  const sourceName = createMemo(() =>
+    scope() === "doc"
+      ? (docMeta()?.fileName ?? baseName(docPath()))
+      : (scan()?.folderName ?? baseName(folderPath()) ?? t("side.crumb.folder")),
+  );
+  const sourceMeta = createMemo(() => {
+    if (scope() === "folder") {
+      return t("translation.dialog.sourceMetaFolder", {
+        files: scan()?.fileCount ?? 0,
+        words: fmtWords(scan()?.totalWords ?? 0),
+      });
+    }
+    const meta = docMeta();
+    if (meta) {
+      return t("translation.dialog.sourceMetaDoc", {
+        words: fmtWords(meta.wordCount),
+        sections: meta.secCount,
+      });
+    }
+    return docPath() ? t("translation.dialog.sourceMetaPicked") : "";
+  });
+  const sampleName = createMemo(() => docMeta()?.fileName || baseName(docPath()) || "guide.md");
+  const sampleStem = createMemo(() => sampleName().replace(/\.[^.]+$/, ""));
+  const sampleExt = createMemo(() => sampleName().split(".").pop() || "md");
+  const namingHint = createMemo(() =>
+    scope() === "doc"
+      ? `${sampleStem()}.${suffixLabel()}.${sampleExt()}`
+      : t("translation.dialog.folderNamingHint", { label: suffixLabel() }),
+  );
+  const conflictHint = createMemo(() => t(`translation.dialog.conflictHint.${conflictPolicy()}` as MessageKey));
+  const saveDir = createMemo(() =>
+    outputMode() === "other_dir" ? (outputDir() ?? "") : scope() === "doc" ? docDir() : (folderPath() ?? ""),
+  );
+  const outputPreviewName = createMemo(() =>
+    scope() === "doc"
+      ? `${previewParts().stem}${previewParts().label ? `.${previewParts().label}` : ""}.${previewParts().ext}`
+      : t("translation.dialog.folderOutputCount", { count: scan()?.fileCount ?? 0 }),
+  );
+  const outputPath = createMemo(() =>
+    scope() === "doc" ? (preview()?.relativePath ?? previewPath()) : outputFolder(),
+  );
+  const routeSourceSub = createMemo(() => {
+    if (scope() === "folder") return t("translation.dialog.routeSourceFolder", { files: scan()?.fileCount ?? 0 });
+    const meta = docMeta();
+    if (meta) return t("translation.dialog.routeSourceDoc", { words: fmtWords(meta.wordCount) });
+    return docPath() ? t("translation.dialog.routeSourceFile") : "";
+  });
+  const langMark = createMemo(() => targetLang().split("-")[0].slice(0, 2).toUpperCase());
+  const currentName = createMemo(() => {
+    const p = progress();
+    if (scope() === "doc") return p?.currentFile ?? docMeta()?.fileName ?? baseName(docPath());
+    return p?.currentFile ?? results().find((r) => r.status === "running")?.fileName ?? "";
+  });
+  const runRows = createMemo<RunRow[]>(() => {
+    if (scope() === "folder") {
+      const byPath = new Map(results().map((r) => [r.sourcePath, r]));
+      const rows = (scan()?.files ?? []).map((f, i) => {
+        const r = byPath.get(f.path);
+        let status: RunRowStatus = r?.status ?? "queued";
+        if (!r && phase() === "running" && currentName() === f.fileName) status = "running";
+        return {
+          key: f.path,
+          index: i,
+          name: f.fileName,
+          note: t("translation.dialog.wordsCount", { count: fmtWords(f.words) }),
+          status,
+          elapsedMs: r?.elapsedMs ?? 0,
+        };
+      });
+      if (rows.length) return rows;
+      return results().map((r, i) => ({
+        key: r.sourcePath,
+        index: r.index ?? i,
+        name: r.fileName,
+        note: t("translation.dialog.wordsCount", { count: fmtWords(r.words) }),
+        status: r.status,
+        elapsedMs: r.elapsedMs,
+      }));
+    }
+    const total = Math.max(1, chunkMeta()?.total ?? estimateChunks());
+    const done = chunkMeta()?.done ?? 0;
+    return Array.from({ length: total }, (_, i) => ({
+      key: `chunk-${i}`,
+      index: i,
+      name: t("translation.dialog.chunkN", { n: i + 1 }),
+      note: "",
+      status: i < done ? "done" : phase() === "running" && i === done ? "running" : "queued",
+      elapsedMs: 0,
+    }));
+  });
+  const currentRow = createMemo(
+    () => runRows().find((r) => r.status === "running") ?? runRows().find((r) => r.status === "queued") ?? null,
+  );
+  const currentIndex = createMemo(() => (currentRow()?.index ?? 0) + 1);
+  const currentNote = createMemo(() =>
+    scope() === "folder"
+      ? (currentRow()?.note ?? "")
+      : t("translation.dialog.chunkProgress", {
+          done: chunkMeta()?.done ?? 0,
+          total: chunkMeta()?.total ?? 0,
+        }),
+  );
+  const activityTitle = createMemo(() =>
+    scope() === "folder" ? t("translation.dialog.activity.files") : t("translation.dialog.activity.chunks"),
+  );
+  const activitySub = createMemo(() =>
+    scope() === "folder" ? t("translation.dialog.activity.filesSub") : t("translation.dialog.activity.chunksSub"),
+  );
+  const activityNote = createMemo(() =>
+    scope() === "folder" ? t("translation.dialog.activity.filesNote") : t("translation.dialog.activity.chunksNote"),
+  );
+  const visibleRunRows = createMemo(() => {
+    const rows = runRows();
+    if (rows.length <= 200) return rows;
+    const center = Math.min(rows.length - 1, Math.max(0, currentRow()?.index ?? 0));
+    const start = Math.max(0, Math.min(rows.length - 200, center - 100));
+    return rows.slice(start, start + 200);
+  });
+  function headerTitle(): string {
+    if (phase() === "setup") return t("translation.dialog.title");
+    if (phase() === "running") return t("translation.dialog.head.runningTitle");
+    return doneTitleText();
+  }
+  const runStatusText = createMemo(() => {
+    switch (phase()) {
+      case "running":
+        return t("translation.dialog.run.state");
+      case "done":
+        return t("translation.dialog.state.done");
+      case "failed":
+        return t("translation.dialog.state.failed");
+      case "cancelled":
+        return t("translation.dialog.state.cancelled");
+      default:
+        return t("translation.dialog.state.setup");
+    }
+  });
+  function rowStateText(status: RunRowStatus): string {
+    switch (status) {
+      case "done":
+        return t("translation.dialog.status.done");
+      case "failed":
+        return t("translation.dialog.status.failed");
+      case "skipped":
+        return t("translation.dialog.status.skippedShort");
+      case "running":
+        return t("translation.dialog.status.running");
+      default:
+        return t("translation.dialog.status.pending");
+    }
+  }
+  function rowMark(row: RunRow): string {
+    if (row.status === "done") return "✓";
+    if (row.status === "failed") return "×";
+    if (row.status === "skipped") return "−";
+    if (row.status === "running") return "●";
+    return String(row.index + 1);
+  }
+  const doneOutputName = createMemo(() =>
+    scope() === "doc"
+      ? results().find((r) => r.outputPath)?.outputPath
+        ? baseName(results().find((r) => r.outputPath)!.outputPath!)
+        : outputPreviewName()
+      : t("translation.dialog.folderOutputCount", { count: okCount() }),
+  );
+  const doneOutputPath = createMemo(() =>
+    scope() === "doc" ? (results().find((r) => r.outputPath)?.outputPath ?? outputPath()) : outputFolder(),
+  );
+  const doneTitleText = createMemo(() => {
+    if (phase() === "cancelled") return t("translation.dialog.cancelledTitle");
+    if (phase() === "failed") return t("translation.dialog.failedTitle");
+    return scope() === "folder" ? t("translation.dialog.folderDoneTitle") : t("translation.dialog.doneTitle");
+  });
+  const headStateText = createMemo(() => {
+    switch (phase()) {
+      case "running":
+        return t("translation.dialog.state.running");
+      case "done":
+        return t("translation.dialog.state.done");
+      case "cancelled":
+        return t("translation.dialog.state.cancelled");
+      case "failed":
+        return t("translation.dialog.state.failed");
+      default:
+        return t("translation.dialog.state.setup");
+    }
+  });
+  const headerIcon = createMemo(() => {
+    if (phase() === "failed") return "#i-warn-tri";
+    if (phase() === "cancelled") return "#i-stop";
+    if (phase() === "done") return "#i-check";
+    return "#i-translate";
+  });
+  function stepClass(n: number): string {
+    if (phase() === "setup") return n === 1 ? "on" : "";
+    if (phase() === "running") return n === 1 ? "done" : n === 2 ? "on" : "";
+    return n === 3 ? "on" : "done";
+  }
+  function lineDone(n: number): boolean {
+    if (phase() === "running") return n === 1;
+    return phase() !== "setup" && n <= 2;
+  }
+  async function copyOutputPath() {
+    const path = doneOutputPath();
+    if (!path) return;
+    try {
+      await navigator.clipboard.writeText(path);
+      s.toast(t("translation.dialog.copied"));
+    } catch {
+      s.toast(t("translation.dialog.copyFailed"));
+    }
+  }
+
   function resetState() {
     setPhase("setup");
     setResults([]);
@@ -263,6 +518,7 @@ export default function TranslateDialog() {
     setPreview(null);
     setScan(null);
     setDirError(false);
+    setPickedPath(null);
   }
 
   async function load() {
@@ -273,6 +529,12 @@ export default function TranslateDialog() {
     setOutputDir(s.settings().translation.outputDir);
     setTranslateFrontmatter(s.settings().translation.translateFrontmatter);
     setOpenAfter(s.settings().translation.openAfterSave);
+    setSuffixStyle(s.settings().translation.suffixStyle === "name" ? "name" : "tag");
+    setConflictPolicy(
+      s.settings().translation.conflictPolicy === "ask" || s.settings().translation.conflictPolicy === "overwrite"
+        ? (s.settings().translation.conflictPolicy as "ask" | "overwrite")
+        : "number",
+    );
     try {
       const cfg = await translationApi.getConfig();
       setConfig(cfg);
@@ -284,26 +546,32 @@ export default function TranslateDialog() {
       setOutputDir(cfg.settings.translation.outputDir);
       setTranslateFrontmatter(cfg.settings.translation.translateFrontmatter);
       setOpenAfter(cfg.settings.translation.openAfterSave);
+      setSuffixStyle(cfg.settings.translation.suffixStyle === "name" ? "name" : "tag");
+      setConflictPolicy(
+        cfg.settings.translation.conflictPolicy === "ask" || cfg.settings.translation.conflictPolicy === "overwrite"
+          ? (cfg.settings.translation.conflictPolicy as "ask" | "overwrite")
+          : "number",
+      );
     } catch (e) {
       s.toast(t("settings.translation.loadFailed") + ui.fmtErr(e));
     }
-    if (currentDoc()) void refreshPreview();
+    if (docPath()) void refreshPreview();
     void refreshScan();
   }
 
   async function refreshPreview() {
-    const doc = currentDoc();
-    if (!doc || scope() !== "doc") return;
+    const path = docPath();
+    if (!path || scope() !== "doc") return;
     const seq = ++previewSeq;
     try {
       const pv = await translationApi.pickOutput({
-        docPath: doc.meta.path,
+        docPath: path,
         targetLang: targetLang(),
-        suffixStyle: defaults().suffixStyle,
+        suffixStyle: suffixStyle(),
         outputMode: outputMode(),
         outputDir: outputMode() === "other_dir" ? outputDir() : null,
         preserveStructure: defaults().preserveStructure,
-        conflictPolicy: defaults().conflictPolicy,
+        conflictPolicy: conflictPolicy(),
       });
       if (seq === previewSeq) setPreview(pv);
     } catch {
@@ -320,7 +588,7 @@ export default function TranslateDialog() {
         folderPath: path,
         includeSubdirs: true,
         targetLang: targetLang(),
-        suffixStyle: defaults().suffixStyle,
+        suffixStyle: suffixStyle(),
         outputMode: outputMode(),
         outputDir: outputMode() === "other_dir" ? outputDir() : null,
         preserveStructure: defaults().preserveStructure,
@@ -340,9 +608,12 @@ export default function TranslateDialog() {
   createEffect(() => {
     if (!ui.translateOpen() || phase() !== "setup") return;
     scope();
+    pickedPath();
     targetLang();
     outputMode();
     outputDir();
+    suffixStyle();
+    conflictPolicy();
     if (scope() === "folder") void refreshScan();
     else void refreshPreview();
   });
@@ -447,15 +718,28 @@ export default function TranslateDialog() {
     setOutputDir(path);
   }
 
+  /** 没有打开文档时，从磁盘选一个 Markdown 作为文件范围的源；不切换到阅读器。 */
+  async function pickDoc() {
+    const ps = await pickPaths("files");
+    if (!ps?.length) return;
+    const path = ps.find((p) => /\.(md|markdown)$/i.test(p));
+    if (!path) {
+      s.toast(t("translation.dialog.onlyMarkdown"));
+      return;
+    }
+    setPickedPath(path);
+    setPreview(null);
+  }
+
   async function preflight(): Promise<{ decision?: string; overwrite: boolean; cancel?: boolean }> {
-    const d = defaults();
+    const policy = conflictPolicy();
     if (scope() === "doc") {
       const pv = preview();
       if (!pv || pv.conflict === "none" || pv.conflict === "numbered") {
         return { decision: pv?.conflict === "numbered" ? "number" : undefined, overwrite: false };
       }
-      if (d.conflictPolicy === "number") return { decision: "number", overwrite: false };
-      if (d.conflictPolicy === "overwrite") {
+      if (policy === "number") return { decision: "number", overwrite: false };
+      if (policy === "overwrite") {
         const ok = await ui.ask({
           title: t("translation.dialog.overwriteTitle"),
           note: t("translation.dialog.overwriteNote"),
@@ -487,8 +771,20 @@ export default function TranslateDialog() {
       return { decision: String(chosen), overwrite: false };
     }
     const sc = scan();
+    // 文件夹模式选了「冲突时覆盖」也要二次确认；扫描未完成时不当作“无冲突”，
+    // 否则后端会按未确认拒绝覆盖。
+    if (policy === "overwrite") {
+      if (sc && sc.conflictCount === 0) return { overwrite: false };
+      const ok = await ui.ask({
+        title: t("translation.dialog.overwriteTitle"),
+        note: t("translation.dialog.overwriteNote"),
+        icon: "i-warn-tri",
+        ok: t("translation.dialog.confirmOverwrite"),
+      });
+      return { decision: "overwrite", overwrite: ok === true, cancel: ok !== true };
+    }
     if (!sc || sc.conflictCount === 0) return { overwrite: false };
-    if (d.conflictPolicy !== "ask") return { overwrite: false };
+    if (policy !== "ask") return { overwrite: false };
     const chosen = await ui.ask({
       title: t("translation.dialog.batchConflictTitle"),
       note: t("translation.dialog.batchConflictNote", { count: sc.conflictCount }),
@@ -554,12 +850,12 @@ export default function TranslateDialog() {
   async function start() {
     if (starting() || running()) return;
     const p = provider();
-    const doc = currentDoc();
+    const path = docPath();
     if (!p) {
       s.toast(t("translation.dialog.noProvider"));
       return;
     }
-    if (scope() === "doc" && !doc) return;
+    if (scope() === "doc" && !path) return;
     if (scope() === "folder" && !folderPath()) return;
     if (outputMode() === "other_dir" && !outputDir()) {
       s.toast(t("translation.dialog.noDir"));
@@ -573,11 +869,11 @@ export default function TranslateDialog() {
       const d = defaults();
       const req: StartRequest = {
         scope: scope(),
-        docPath: doc?.meta.path ?? null,
+        docPath: path || null,
         folderPath: folderPath(),
         providerId: p.profileKey,
         targetLang: targetLang(),
-        suffixStyle: d.suffixStyle,
+        suffixStyle: suffixStyle(),
         options: {
           translateFrontmatter: translateFrontmatter(),
           addTranslatedMetadata: d.addTranslatedMetadata,
@@ -589,12 +885,11 @@ export default function TranslateDialog() {
           outputMode: outputMode(),
           outputDir: outputMode() === "other_dir" ? outputDir() : null,
           preserveStructure: d.preserveStructure,
-          conflictPolicy: d.conflictPolicy,
+          conflictPolicy: conflictPolicy(),
           conflictDecision: pre.decision ?? null,
           overwriteConfirmed: pre.overwrite,
         },
       };
-      lastRequest = req;
       const { jobId: id } = await translationApi.start(req);
       setJobId(id);
       setResults([]);
@@ -610,6 +905,8 @@ export default function TranslateDialog() {
           targetLang: targetLang(),
           outputMode: outputMode(),
           outputDir: outputDir(),
+          suffixStyle: suffixStyle(),
+          conflictPolicy: conflictPolicy(),
         },
       });
     } catch (e) {
@@ -666,6 +963,8 @@ export default function TranslateDialog() {
       s.toast(t("translation.dialog.openFolderFailed"));
       return;
     }
+    // 完成页的「打开文件夹」是收尾动作：先关对话框，再唤起资源管理器。
+    ui.setTranslateOpen(false);
     await revealInFolder(dir, s);
   }
 
@@ -678,14 +977,7 @@ export default function TranslateDialog() {
 
   function changeProvider() {
     ui.setTranslateOpen(false);
-    ui.setSettingsOpen(true);
-  }
-
-  function resultClass(status: FileResult["status"]): string {
-    if (status === "done") return "ok";
-    if (status === "failed") return "fail";
-    if (status === "skipped") return "skip";
-    return "active";
+    ui.openSettings("translation");
   }
 
   return (
@@ -694,557 +986,738 @@ export default function TranslateDialog() {
         class="tr-panel open"
         id="translate-panel"
         onMouseDown={(e) => {
-          // 翻译进行中点击遮罩不弹取消确认，也不改变任务状态。
           if (e.target === e.currentTarget && phase() !== "running" && !starting()) requestClose();
         }}
       >
-        <div class="tr-win tr-simple" role="dialog" aria-modal="true" aria-label={t("translation.dialog.title")}>
-          <header class="tr-head">
-            <div class="hi">
-              <svg class="ico ico-18">
-                <use href="#i-translate" />
+        <div
+          class="tr3-win"
+          data-phase={phase()}
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("translation.dialog.title")}
+        >
+          <header class="tr3-head">
+            <div class="tr3-mark">
+              <svg class="ico ico-18" aria-hidden="true">
+                <use href={headerIcon()} />
               </svg>
             </div>
-            <div class="ht">
-              <h2>{t("translation.dialog.title")}</h2>
-              <div class="sub">{headSub()}</div>
+            <div class="tr3-head-copy">
+              <h2>{headerTitle()}</h2>
+              <p>{headSub()}</p>
             </div>
-            <button type="button" class="tr-close" title={t("translation.dialog.close")} onClick={() => requestClose()}>
-              <svg class="ico ico-18">
+            <span class="tr3-state">
+              <span class="dot" />
+              <span>{headStateText()}</span>
+            </span>
+            <button
+              type="button"
+              class="tr3-close"
+              title={t("translation.dialog.close")}
+              aria-label={t("translation.dialog.close")}
+              onClick={() => requestClose()}
+            >
+              <svg class="ico ico-18" aria-hidden="true">
                 <use href="#i-x" />
               </svg>
             </button>
           </header>
 
-          <div class="tr-body">
-            <section class="tr-phase" id="trSetup" classList={{ on: phase() === "setup" }}>
-              <div class="tsy-top">
-                <div class="tsy-top-main">
-                  <header class="tsy-sec-h">
-                    <span class="tsy-sec-ic">
-                      <svg class="ico ico-16">
-                        <use href="#i-folder" />
-                      </svg>
-                    </span>
-                    <div class="tsy-sec-t">
-                      <b>{t("translation.dialog.scope")}</b>
-                      <span>{t("translation.dialog.scopeSub")}</span>
-                    </div>
-                  </header>
+          <div class="tr3-steps" role="group" aria-label={t("translation.dialog.steps")}>
+            <div class={"tr3-step " + stepClass(1)}>
+              <span class="tr3-step-dot">
+                <span class="num">1</span>
+                <svg class="ico ico-12 check" aria-hidden="true">
+                  <use href="#i-check" />
+                </svg>
+              </span>
+              <span class="tr3-step-copy">
+                <b>{t("translation.dialog.step.setup")}</b>
+                <small>{t("translation.dialog.step.setupSub")}</small>
+              </span>
+            </div>
+            <i class={"tr3-line" + (lineDone(1) ? " done" : "")} aria-hidden="true" />
+            <div class={"tr3-step " + stepClass(2)}>
+              <span class="tr3-step-dot">
+                <span class="num">2</span>
+                <svg class="ico ico-12 check" aria-hidden="true">
+                  <use href="#i-check" />
+                </svg>
+              </span>
+              <span class="tr3-step-copy">
+                <b>{t("translation.dialog.step.running")}</b>
+                <small>{t("translation.dialog.step.runningSub")}</small>
+              </span>
+            </div>
+            <i class={"tr3-line" + (lineDone(2) ? " done" : "")} aria-hidden="true" />
+            <div class={"tr3-step " + stepClass(3)}>
+              <span class="tr3-step-dot">
+                <span class="num">3</span>
+                <svg class="ico ico-12 check" aria-hidden="true">
+                  <use href="#i-check" />
+                </svg>
+              </span>
+              <span class="tr3-step-copy">
+                <b>{t("translation.dialog.step.done")}</b>
+                <small>{t("translation.dialog.step.doneSub")}</small>
+              </span>
+            </div>
+          </div>
 
-                  <div class="tr-scope">
-                    <button
-                      type="button"
-                      class="tsx-scope-card tr-scope-card"
-                      aria-pressed={scope() === "doc"}
-                      disabled={!currentDoc()}
-                      onClick={() => setScope("doc")}
-                    >
-                      <span class="ts-ic">
-                        <svg class="ico ico-18">
-                          <use href="#i-md" />
-                        </svg>
-                      </span>
-                      <span class="ts-main">
-                        <b>{t("translation.dialog.scope.doc")}</b>
-                        <span>{docSub()}</span>
-                      </span>
-                      <span class="ts-check">
-                        <svg class="ico ico-12">
-                          <use href="#i-check" />
-                        </svg>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      class="tsx-scope-card tr-scope-card"
-                      aria-pressed={scope() === "folder"}
-                      disabled={!folderPath()}
-                      onClick={() => setScope("folder")}
-                    >
-                      <span class="ts-ic">
-                        <svg class="ico ico-18">
-                          <use href="#i-folder" />
-                        </svg>
-                      </span>
-                      <span class="ts-main">
-                        <b>{t("translation.dialog.scope.folder")}</b>
-                        <span>{folderSub()}</span>
-                      </span>
-                      <span class="ts-check">
-                        <svg class="ico ico-12">
-                          <use href="#i-check" />
-                        </svg>
-                      </span>
-                    </button>
+          <div class="tr3-body">
+            <section class="tr3-screen tr3-setup" classList={{ on: phase() === "setup" }} id="trSetup">
+              <section class="tr3-section">
+                <div class="tr3-section-head">
+                  <div class="tr3-section-title">
+                    <span class="tr3-section-index">01</span>
+                    <h3>{t("translation.dialog.section.content")}</h3>
                   </div>
-                  <div class="tr-scope-path" title={scopePath()}>
-                    <svg class="ico ico-12">
-                      <use href={scope() === "doc" ? "#i-md" : "#i-folder"} />
+                  <span class="tr3-section-hint">{t("translation.dialog.section.contentHint")}</span>
+                </div>
+                <div class="tr3-scope-tabs" role="group" aria-label={t("translation.dialog.scope")}>
+                  <button
+                    type="button"
+                    class="tr3-scope-tab"
+                    classList={{ selected: scope() === "doc" }}
+                    aria-pressed={scope() === "doc"}
+                    disabled={!docPath() && !folderPath()}
+                    onClick={() => setScope("doc")}
+                  >
+                    <svg class="ico ico-14" aria-hidden="true">
+                      <use href="#i-file" />
                     </svg>
-                    <span>{scopePath() || (scope() === "folder" ? t("translation.dialog.scope.pathEmpty") : "—")}</span>
-                  </div>
-
-                  <div class="tr-out-row">
-                    <div class="tsx-field tsy-field">
-                      <label for="trTargetLang">{t("translation.dialog.target")}</label>
-                      <div class="tsx-field-row">
-                        <select
-                          class="tp-sel"
-                          id="trTargetLang"
-                          value={targetLang()}
-                          onChange={(e) => setTargetLang(e.currentTarget.value)}
-                        >
-                          <For each={LANG_TAGS}>{(tag) => <option value={tag}>{langLabel(tag)}</option>}</For>
-                        </select>
-                      </div>
+                    {t("translation.dialog.scope.doc")}
+                  </button>
+                  <button
+                    type="button"
+                    class="tr3-scope-tab"
+                    classList={{ selected: scope() === "folder" }}
+                    aria-pressed={scope() === "folder"}
+                    disabled={!folderPath()}
+                    onClick={() => setScope("folder")}
+                  >
+                    <svg class="ico ico-14" aria-hidden="true">
+                      <use href="#i-folder" />
+                    </svg>
+                    {t("translation.dialog.scope.folder")}
+                  </button>
+                </div>
+                <div class="tr3-source-card">
+                  <div class="tr3-source-copy">
+                    <div class="tr3-source-name">
+                      <svg class="ico ico-14" aria-hidden="true">
+                        <use href={scope() === "doc" ? "#i-file" : "#i-folder"} />
+                      </svg>
+                      <b>
+                        {sourceName() ||
+                          (scope() === "doc"
+                            ? t("translation.dialog.scope.fileEmpty")
+                            : t("translation.dialog.scope.pathEmpty"))}
+                      </b>
                     </div>
-                    <div class="tsx-field tsy-field">
-                      <label for="trPickDir">{t("translation.dialog.output")}</label>
-                      <div class="tr-save-opts">
-                        <button
-                          type="button"
-                          class="proto"
-                          aria-pressed={outputMode() === "same_dir"}
-                          onClick={() => setOutputMode("same_dir")}
-                        >
-                          <i />
-                          {t("translation.dialog.output.same")}
+                    <span>{sourceMeta()}</span>
+                  </div>
+                  <div class="tr3-source-path">
+                    <Show
+                      when={scope() === "folder" || docPath()}
+                      fallback={
+                        <button type="button" class="tr3-link" onClick={() => void pickDoc()}>
+                          {t("translation.dialog.pickFile")}
                         </button>
-                        <button
-                          type="button"
-                          class="proto"
-                          aria-pressed={outputMode() === "other_dir"}
-                          onClick={() => {
-                            setOutputMode("other_dir");
-                            if (!outputDir()) void pickDir();
-                          }}
-                        >
-                          <i />
-                          {t("translation.dialog.output.other")}
-                        </button>
-                        <button
-                          type="button"
-                          class="iconbtn"
-                          id="trPickDir"
-                          disabled={outputMode() !== "other_dir"}
-                          title={t("translation.dialog.selectDir")}
-                          aria-label={t("translation.dialog.selectDir")}
-                          onClick={() => void pickDir()}
-                        >
-                          <svg class="ico ico-16">
-                            <use href="#i-reload" />
-                          </svg>
-                        </button>
-                      </div>
-                      <div
-                        class="tr-save-hint"
-                        classList={{ warn: outputMode() === "other_dir" && (!outputDir() || dirError()) }}
+                      }
+                    >
+                      <span>{t("translation.dialog.location")}</span>
+                      <code title={scopePath()}>{scopePath() || t("translation.dialog.scope.pathEmpty")}</code>
+                    </Show>
+                  </div>
+                </div>
+              </section>
+
+              <section class="tr3-section">
+                <div class="tr3-section-head">
+                  <div class="tr3-section-title">
+                    <span class="tr3-section-index">02</span>
+                    <h3>{t("translation.dialog.section.settings")}</h3>
+                  </div>
+                </div>
+                <div class="tr3-settings-grid">
+                  <div class="tr3-field">
+                    <label for="trTargetLang">{t("translation.dialog.target")}</label>
+                    <div class="tr3-select-wrap">
+                      <select
+                        id="trTargetLang"
+                        value={targetLang()}
+                        onChange={(e) => setTargetLang(e.currentTarget.value)}
                       >
-                        {outputMode() === "other_dir"
-                          ? outputDir()
-                            ? t("translation.dialog.dirSelected", { path: outputDir()! })
-                            : t("translation.dialog.noDirPickHint")
-                          : t("translation.dialog.sameDirHint", {
-                              dir:
-                                baseName(scope() === "doc" ? currentDoc()?.meta.dir : folderPath()) ||
-                                t("side.crumb.folder"),
-                            })}
-                      </div>
+                        <For each={LANG_TAGS}>{(tag) => <option value={tag}>{langLabel(tag)}</option>}</For>
+                      </select>
+                      <svg class="ico tr3-select-chev" aria-hidden="true">
+                        <use href="#i-chev-d" />
+                      </svg>
+                    </div>
+                    <div class="tr3-field-note">{t("translation.dialog.autoSource")}</div>
+                  </div>
+                  <div class="tr3-field">
+                    <label for="trSuffixStyle">{t("translation.dialog.fileNaming")}</label>
+                    <div class="tr3-select-wrap">
+                      <select
+                        id="trSuffixStyle"
+                        value={suffixStyle()}
+                        onChange={(e) => setSuffixStyle(e.currentTarget.value === "name" ? "name" : "tag")}
+                      >
+                        <option value="tag">{t("translation.dialog.naming.tag")}</option>
+                        <option value="name">{t("translation.dialog.naming.name")}</option>
+                      </select>
+                      <svg class="ico tr3-select-chev" aria-hidden="true">
+                        <use href="#i-chev-d" />
+                      </svg>
+                    </div>
+                    <div class="tr3-field-note">
+                      <code>{namingHint()}</code>
                     </div>
                   </div>
-
-                  <div class="tsx-options">
-                    <label class="tsx-option">
-                      <input
-                        type="checkbox"
-                        checked={translateFrontmatter()}
-                        onChange={(e) => setTranslateFrontmatter(e.currentTarget.checked)}
-                      />
-                      <span>{t("translation.dialog.frontmatter")}</span>
-                    </label>
-                    <label class="tsx-option">
-                      <input
-                        type="checkbox"
-                        checked={openAfter()}
-                        onChange={(e) => setOpenAfter(e.currentTarget.checked)}
-                      />
-                      <span>{t("translation.dialog.openAfter")}</span>
-                    </label>
+                  <div class="tr3-field">
+                    <label for="trConflict">{t("translation.dialog.conflict")}</label>
+                    <div class="tr3-select-wrap">
+                      <select
+                        id="trConflict"
+                        value={conflictPolicy()}
+                        onChange={(e) =>
+                          setConflictPolicy(
+                            e.currentTarget.value === "ask" || e.currentTarget.value === "overwrite"
+                              ? (e.currentTarget.value as "ask" | "overwrite")
+                              : "number",
+                          )
+                        }
+                      >
+                        <option value="number">{t("translation.dialog.conflict.number")}</option>
+                        <option value="ask">{t("translation.dialog.conflict.ask")}</option>
+                        <option value="overwrite">{t("translation.dialog.conflict.overwrite")}</option>
+                      </select>
+                      <svg class="ico tr3-select-chev" aria-hidden="true">
+                        <use href="#i-chev-d" />
+                      </svg>
+                    </div>
+                    <div class="tr3-field-note">{conflictHint()}</div>
                   </div>
                 </div>
 
-                <aside class="tsy-provider">
-                  <div class="tsy-provider-top">
+                <div class="tr3-save-line">
+                  <span class="tr3-save-label">{t("translation.dialog.saveLocation")}</span>
+                  <div class="tr3-save-tabs" role="group" aria-label={t("translation.dialog.saveLocation")}>
+                    <button
+                      type="button"
+                      class="tr3-save-tab"
+                      classList={{ active: outputMode() === "same_dir" }}
+                      aria-pressed={outputMode() === "same_dir"}
+                      onClick={() => setOutputMode("same_dir")}
+                    >
+                      <span class="radio" aria-hidden="true" />
+                      {t("translation.dialog.output.same")}
+                    </button>
+                    <button
+                      type="button"
+                      class="tr3-save-tab"
+                      classList={{ active: outputMode() === "other_dir" }}
+                      aria-pressed={outputMode() === "other_dir"}
+                      onClick={() => {
+                        setOutputMode("other_dir");
+                        if (!outputDir()) void pickDir();
+                      }}
+                    >
+                      <span class="radio" aria-hidden="true" />
+                      {t("translation.dialog.output.other")}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    class="tr3-pick-dir"
+                    id="trPickDir"
+                    disabled={outputMode() !== "other_dir"}
+                    title={t("translation.dialog.selectDir")}
+                    aria-label={t("translation.dialog.selectDir")}
+                    onClick={() => void pickDir()}
+                  >
+                    <svg class="ico ico-14" aria-hidden="true">
+                      <use href="#i-reload" />
+                    </svg>
+                  </button>
+                  <code
+                    class="tr3-save-path"
+                    classList={{ warn: outputMode() === "other_dir" && (!outputDir() || dirError()) }}
+                    title={saveDir()}
+                  >
+                    {saveDir() || t("translation.dialog.noDirPickHint")}
+                  </code>
+                </div>
+
+                <div class="tr3-options">
+                  <label class="tr3-option">
+                    <input
+                      type="checkbox"
+                      checked={translateFrontmatter()}
+                      onChange={(e) => setTranslateFrontmatter(e.currentTarget.checked)}
+                    />
+                    <span class="tr3-switch" aria-hidden="true" />
+                    <span class="tr3-option-copy">
+                      <b>{t("translation.dialog.frontmatter")}</b>
+                      <small>{t("translation.dialog.frontmatterHint")}</small>
+                    </span>
+                  </label>
+                  <label class="tr3-option">
+                    <input
+                      type="checkbox"
+                      checked={openAfter()}
+                      onChange={(e) => setOpenAfter(e.currentTarget.checked)}
+                    />
+                    <span class="tr3-switch" aria-hidden="true" />
+                    <span class="tr3-option-copy">
+                      <b>{t("translation.dialog.openAfter")}</b>
+                      <small>{t("translation.dialog.openAfterHint")}</small>
+                    </span>
+                  </label>
+                </div>
+              </section>
+
+              <section class="tr3-section">
+                <div class="tr3-section-head">
+                  <div class="tr3-section-title">
+                    <span class="tr3-section-index">03</span>
+                    <h3>{t("translation.dialog.overview")}</h3>
+                  </div>
+                  <span class="tr3-section-hint">{t("translation.dialog.overviewSub")}</span>
+                </div>
+                <div class="tr3-route">
+                  <div class="tr3-route-node">
+                    <span class="tr3-route-kicker">{t("translation.dialog.route.source")}</span>
+                    <div class="tr3-route-value">
+                      <svg class="ico" aria-hidden="true">
+                        <use href={scope() === "doc" ? "#i-file" : "#i-folder"} />
+                      </svg>
+                      <b>{sourceName() || "—"}</b>
+                    </div>
+                    <span class="tr3-route-sub">{routeSourceSub()}</span>
+                  </div>
+                  <div class="tr3-route-arrow" aria-hidden="true">
+                    <svg class="ico">
+                      <use href="#i-arrow-right" />
+                    </svg>
+                  </div>
+                  <div class="tr3-route-node">
+                    <span class="tr3-route-kicker">{t("translation.dialog.route.target")}</span>
+                    <div class="tr3-route-value">
+                      <span class="tr3-lang-mark">{langMark()}</span>
+                      <b>{langName(targetLang())}</b>
+                    </div>
+                    <span class="tr3-route-sub">{t("translation.dialog.autoSource")}</span>
+                  </div>
+                  <div class="tr3-route-arrow" aria-hidden="true">
+                    <svg class="ico">
+                      <use href="#i-arrow-right" />
+                    </svg>
+                  </div>
+                  <div class="tr3-route-node">
+                    <span class="tr3-route-kicker">{t("translation.dialog.route.output")}</span>
+                    <div class="tr3-route-value">
+                      <svg class="ico" aria-hidden="true">
+                        <use href="#i-file" />
+                      </svg>
+                      <b class="mono">{outputPreviewName()}</b>
+                    </div>
+                    <span class="tr3-route-sub">
+                      {t("translation.dialog.outputHint", { path: outputPath() || "—" })}
+                    </span>
+                  </div>
+                </div>
+                <div class="tr3-overview-meta">
+                  <span id="trEstimate">
+                    <span>
+                      <svg class="ico" aria-hidden="true">
+                        <use href="#i-clock" />
+                      </svg>
+                      {estimateText()}
+                    </span>
+                    <span>
+                      <svg class="ico" aria-hidden="true">
+                        <use href="#i-list" />
+                      </svg>
+                      {t("translation.dialog.estimate.chunks", { count: estimateChunks() })}
+                    </span>
+                    <span>
+                      <svg class="ico" aria-hidden="true">
+                        <use href="#i-shield" />
+                      </svg>
+                      {t("translation.dialog.estimate.local")}
+                    </span>
+                  </span>
+                  <span class="spacer" style={{ flex: "1" }} />
+                  <div class="tr3-provider">
                     <span class={"tp-status " + (provider() ? "ok" : "bad")}>
                       <span class="d" />
                       {provider() ? providerKind() : t("translation.dialog.noProvider")}
                     </span>
-                    <button type="button" class="linkbtn" onClick={changeProvider}>
+                    <b>{provider()?.name ?? t("translation.dialog.noProvider")}</b>
+                    <span class="tr3-provider-meta">{providerMeta()}</span>
+                    <button type="button" class="tr3-link" onClick={changeProvider}>
                       {t("translation.dialog.change")}
                     </button>
-                  </div>
-                  <b>{provider()?.name ?? t("translation.dialog.noProvider")}</b>
-                  <span>{providerMeta()}</span>
-                </aside>
-              </div>
-
-              <div class="tsy-divider" />
-
-              <div class="tsy-bottom">
-                <header class="tsy-sec-h">
-                  <span class="tsy-sec-ic plain">
-                    <svg class="ico ico-16">
-                      <use href="#i-info" />
-                    </svg>
-                  </span>
-                  <div class="tsy-sec-t">
-                    <b>{t("translation.dialog.overview")}</b>
-                    <span>{t("translation.dialog.overviewSub")}</span>
-                  </div>
-                </header>
-
-                <div class="tsy-summary-grid">
-                  <div class="tsy-sum-col out">
-                    <span class="tsy-row-label">{t("translation.dialog.outputFile")}</span>
-                    <div class="tsx-output">
-                      <svg class="ico ico-14">
-                        <use href="#i-file" />
-                      </svg>
-                      <span>
-                        {previewParts().stem}
-                        {previewParts().label ? "." : ""}
-                        <Show when={previewParts().label}>
-                          <em>{previewParts().label}</em>
-                        </Show>
-                        {previewParts().label ? "." : ""}
-                        {previewParts().ext}
-                      </span>
-                    </div>
-                    <span class="tsx-row-hint">{t("translation.dialog.outputHint", { path: previewPath() })}</span>
-                  </div>
-                  <div class="tsy-sum-col est">
-                    <span class="tsy-row-label">{t("translation.dialog.estimate")}</span>
-                    <div class="tr-estimate-line">
-                      <span>
-                        <svg class="ico ico-12">
-                          <use href="#i-clock" />
-                        </svg>
-                        {t("translation.dialog.estimate.time")}
-                      </span>
-                      <span>
-                        <svg class="ico ico-12">
-                          <use href="#i-list" />
-                        </svg>
-                        {t("translation.dialog.estimate.chunks", { count: estimateChunks() })}
-                      </span>
-                      <span>
-                        <svg class="ico ico-12">
-                          <use href="#i-shield" />
-                        </svg>
-                        {t("translation.dialog.estimate.local")}
-                      </span>
-                    </div>
                   </div>
                 </div>
 
                 <Show when={scope() === "doc" && preview() && !preview()!.pathLengthOk}>
-                  <div class="tr-done-note bad">{t("translation.dialog.pathTooLong")}</div>
+                  <div class="tr3-warn bad">
+                    <svg class="ico" aria-hidden="true">
+                      <use href="#i-warn" />
+                    </svg>
+                    <span>{t("translation.dialog.pathTooLong")}</span>
+                  </div>
                 </Show>
                 <Show when={scope() === "folder" && scan()?.truncated}>
-                  <div class="tr-done-note warn">{t("translation.dialog.scanTruncated")}</div>
+                  <div class="tr3-warn">
+                    <svg class="ico" aria-hidden="true">
+                      <use href="#i-warn" />
+                    </svg>
+                    <span>{t("translation.dialog.scanTruncated")}</span>
+                  </div>
                 </Show>
                 <Show when={scope() === "folder" && (scan()?.oversizedCount ?? 0) > 0}>
-                  <div class="tr-done-note warn">
-                    {t("translation.dialog.scanOversized", { count: scan()!.oversizedCount })}
+                  <div class="tr3-warn">
+                    <svg class="ico" aria-hidden="true">
+                      <use href="#i-warn" />
+                    </svg>
+                    <span>{t("translation.dialog.scanOversized", { count: scan()!.oversizedCount })}</span>
                   </div>
                 </Show>
                 <Show when={scope() === "folder" && (scan()?.excludedCount ?? 0) > 0}>
-                  <div class="tr-done-note warn">
-                    {t("translation.dialog.scanExcluded", { count: scan()!.excludedCount })}
+                  <div class="tr3-warn">
+                    <svg class="ico" aria-hidden="true">
+                      <use href="#i-warn" />
+                    </svg>
+                    <span>{t("translation.dialog.scanExcluded", { count: scan()!.excludedCount })}</span>
                   </div>
                 </Show>
 
-                <div class="tsx-privacy">
-                  <svg class="ico ico-14">
+                <div class="tr3-privacy">
+                  <svg class="ico" aria-hidden="true">
                     <use href="#i-shield" />
                   </svg>
                   <span>{t("translation.dialog.privacy")}</span>
                 </div>
-              </div>
+              </section>
             </section>
 
-            <section class="tr-phase" id="trRunning" classList={{ on: phase() === "running" }}>
-              <div class="tsx-run-card">
-                <div class="tr-run-head">
-                  <div class="tsx-run-copy">
+            <section class="tr3-screen tr3-running" classList={{ on: phase() === "running" }} id="trRunning">
+              <div class="tr3-run-card">
+                <div class="tr3-run-head">
+                  <div class="tr3-run-orb">
+                    <svg class="ico" aria-hidden="true">
+                      <use href="#i-translate" />
+                    </svg>
+                  </div>
+                  <div class="tr3-run-copy">
+                    <span class="tr3-eyebrow">{t("translation.dialog.run.eyebrow")}</span>
                     <h3>{runningTitle()}</h3>
-                    <Show when={scope() === "folder" && folderPath()}>
-                      <p class="tr-run-path" title={folderPath()!}>
-                        {folderPath()}
-                      </p>
-                    </Show>
                     <p>{runningSub()}</p>
                   </div>
-                  <div class="tr-run-pct">{percent()}%</div>
+                  <div class="tr3-run-pct">{percent()}%</div>
                 </div>
-                <div class="tr-run-bar">
+                <div class="tr3-run-track">
                   <i style={{ width: `${percent()}%` }} />
                 </div>
-                <div class="tr-run-meta">
+                <div class="tr3-run-meta">
                   <span>
-                    {t("translation.dialog.run.chunks", {
-                      done: chunkMeta()?.done ?? 0,
-                      total: chunkMeta()?.total ?? 0,
-                    })}
+                    <small>{t("translation.dialog.elapsed")}</small>
+                    <b>{fmtElapsed(progress()?.elapsedMs ?? 0)}</b>
                   </span>
                   <span>
-                    {t("translation.dialog.run.fileElapsed", {
-                      time: fmtElapsed(progress()?.fileElapsedMs ?? 0),
-                    })}
+                    <small>{t("translation.dialog.completed")}</small>
+                    <b>
+                      {runDoneCount()} / {runTotalCount()}
+                    </b>
                   </span>
-                  <span>{t("translation.dialog.run.state")}</span>
-                  <span class="sp" />
-                  <span class="tp-action-note">{t("translation.dialog.run.note")}</span>
+                  <span>{runStatusText()}</span>
                 </div>
               </div>
-              <Show when={scope() === "folder"}>
-                <div class="tr-file-list">
-                  <div class="tr-fl-head">
-                    <span />
-                    <span>{t("translation.dialog.fileCol")}</span>
-                    <b>{t("translation.dialog.words")}</b>
-                    <b>{t("translation.dialog.elapsed")}</b>
+
+              <div class="tr3-current-card">
+                <span class="tr3-current-kicker">
+                  {scope() === "folder"
+                    ? t("translation.dialog.currentFileLabel")
+                    : t("translation.dialog.currentChunk")}
+                </span>
+                <span class="tr3-current-index">{String(currentIndex()).padStart(2, "0")}</span>
+                <div class="tr3-current-copy">
+                  <b>
+                    {scope() === "doc"
+                      ? (currentRow()?.name ?? t("translation.dialog.preparing"))
+                      : currentName() || t("translation.dialog.preparing")}
+                  </b>
+                  <span>{currentNote() || t("translation.dialog.run.eyebrow")}</span>
+                </div>
+                <span class="tr3-current-state">
+                  <span class="dot" />
+                  <span>{t("translation.dialog.state.generating")}</span>
+                </span>
+              </div>
+
+              <div class="tr3-activity-card">
+                <div class="tr3-activity-head">
+                  <div>
+                    <b>{activityTitle()}</b>
+                    <span>{activitySub()}</span>
                   </div>
-                  <For each={results()}>
-                    {(r) => (
-                      <>
-                        <div class={"tr-file-row " + (r.status === "running" ? "active" : r.status)}>
-                          <span class="st">
-                            {r.status === "done"
-                              ? "✓"
-                              : r.status === "failed"
-                                ? "✕"
-                                : r.status === "skipped"
-                                  ? "−"
-                                  : "●"}
-                          </span>
-                          <span class="fn" title={r.sourcePath}>
-                            {r.fileName}
-                          </span>
-                          <span class="fw">{r.words ? fmtWords(r.words) : "—"}</span>
-                          <span class="ft">{r.elapsedMs ? fmtElapsed(r.elapsedMs) : "—"}</span>
-                        </div>
-                        <Show when={r.status === "failed" && !!r.reason}>
-                          <div class="tr-reason-row">
-                            <svg class="ico ico-12">
-                              <use href="#i-warn" />
-                            </svg>
-                            <Show when={r.errorCode}>
-                              <span class="tr-reason-code">{r.errorCode}</span>
-                            </Show>
-                            <span class="tr-reason-text" title={r.reason ?? ""}>
-                              {errText(r.errorCode)}
-                              {r.reason ? ` · ${r.reason}` : ""}
-                            </span>
-                          </div>
-                        </Show>
-                      </>
+                  <span>{activityNote()}</span>
+                </div>
+                <div class="tr3-chunk-list">
+                  <div class="tr3-list-head">
+                    <span />
+                    <span>{t("translation.dialog.index")}</span>
+                    <span>
+                      {scope() === "folder" ? t("translation.dialog.fileCol") : t("translation.dialog.chunk")}
+                    </span>
+                    <b>{t("translation.dialog.elapsed")}</b>
+                    <em>{t("translation.dialog.status")}</em>
+                  </div>
+                  <For each={visibleRunRows()}>
+                    {(row) => (
+                      <div
+                        class="tr3-chunk-row"
+                        classList={{
+                          done: row.status === "done",
+                          active: row.status === "running",
+                          failed: row.status === "failed",
+                          skipped: row.status === "skipped",
+                        }}
+                      >
+                        <span class="tr3-chunk-status">{rowMark(row)}</span>
+                        <span class="tr3-chunk-num">{String(row.index + 1).padStart(2, "0")}</span>
+                        <span class="tr3-chunk-main">
+                          <b title={row.name}>{row.name}</b>
+                          <Show when={row.note}>
+                            <small>{row.note}</small>
+                          </Show>
+                        </span>
+                        <span class="tr3-chunk-time">{row.elapsedMs ? fmtElapsed(row.elapsedMs) : "—"}</span>
+                        <span class="tr3-chunk-state">{rowStateText(row.status)}</span>
+                      </div>
                     )}
                   </For>
                 </div>
-              </Show>
+              </div>
             </section>
 
-            <section class="tr-phase" id="trFailed" classList={{ on: phase() === "failed" }}>
-              <div class="tsx-done-card">
-                <div class="tr-done-head">
-                  <div class="tr-done-ic bad">
-                    <svg class="ico ico-18">
-                      <use href="#i-warn" />
+            <section
+              class="tr3-screen tr3-done"
+              classList={{
+                on: phase() === "done" || phase() === "cancelled" || phase() === "failed",
+                bad: phase() === "failed",
+                warn: phase() === "cancelled",
+              }}
+              id="trDone"
+            >
+              <div class="tr3-done-hero">
+                <div class="tr3-done-icon">
+                  <svg class="ico" aria-hidden="true">
+                    <use
+                      href={phase() === "failed" ? "#i-warn-tri" : phase() === "cancelled" ? "#i-stop" : "#i-check"}
+                    />
+                  </svg>
+                </div>
+                <div class="tr3-done-copy">
+                  <span class="tr3-eyebrow">
+                    {phase() === "failed"
+                      ? t("translation.dialog.eyebrow.failed")
+                      : phase() === "cancelled"
+                        ? t("translation.dialog.eyebrow.cancelled")
+                        : t("translation.dialog.eyebrow.done")}
+                  </span>
+                  <h3>{doneTitleText()}</h3>
+                  <p>{phase() === "failed" ? errText(error()?.code) : doneSub()}</p>
+                </div>
+                <Show when={doneOutputPath()}>
+                  <button type="button" class="tr3-ghost" onClick={() => void copyOutputPath()}>
+                    <svg class="ico ico-12" aria-hidden="true">
+                      <use href="#i-copy" />
+                    </svg>
+                    {t("translation.dialog.copyPath")}
+                  </button>
+                </Show>
+              </div>
+
+              <div class="tr3-done-card">
+                <div class="tr3-done-card-head">
+                  <span>{t("translation.dialog.outputFile")}</span>
+                  <Show when={doneOutputPath()}>
+                    <button type="button" class="tr3-link" onClick={() => void revealInFolder(doneOutputPath(), s)}>
+                      {t("translation.dialog.reveal")}
+                    </button>
+                  </Show>
+                </div>
+                <div class="tr3-done-file">
+                  <div class="tr3-file-icon">
+                    <svg class="ico ico-18" aria-hidden="true">
+                      <use href="#i-file" />
                     </svg>
                   </div>
-                  <div class="tsx-done-copy">
-                    <h3>
-                      {t("translation.dialog.failedTitle")} · {error()?.code ?? "unknown"}
-                    </h3>
-                    <p>{errText(error()?.code)}</p>
+                  <div class="tr3-done-file-copy">
+                    <b title={doneOutputName()}>{doneOutputName() || "—"}</b>
+                    <code title={doneOutputPath()}>{doneOutputPath() || "—"}</code>
                   </div>
                 </div>
-                <Show when={error()?.detail}>
-                  {(detail) => (
-                    <div class="tr-reason-box">
-                      <b>{t("translation.dialog.reasonLabel")}</b>
-                      <span>{detail()}</span>
-                    </div>
-                  )}
-                </Show>
-                <div class="tr-done-note">
-                  {t("translation.dialog.failedDetail", { code: error()?.code ?? "unknown" })}
+                <div class="tr3-done-metrics">
+                  <span>
+                    {t("translation.dialog.stat.ok")} <b>{summary()?.ok ?? okCount()}</b>
+                  </span>
+                  <i />
+                  <span>
+                    {t("translation.dialog.stat.fail")} <b>{summary()?.fail ?? failedCount()}</b>
+                  </span>
+                  <i />
+                  <span>
+                    {t("translation.dialog.stat.skip")} <b>{summary()?.skip ?? skippedCount()}</b>
+                  </span>
+                  <i />
+                  <span>
+                    {t("translation.dialog.stat.elapsed")} <b>{fmtElapsed(summary()?.elapsedMs ?? 0)}</b>
+                  </span>
                 </div>
-                <Show
-                  when={results().length > 0}
-                  fallback={<div class="tr-done-note">{t("translation.dialog.nothingSaved")}</div>}
-                >
-                  <div class="tr-done-note ok">{t("translation.dialog.savedFiles", { count: results().length })}</div>
-                  <div class="tr-result-list">
-                    <div class="tr-fl-head res">
+              </div>
+
+              <Show when={phase() === "failed"}>
+                <div class="tr3-error-box">
+                  <b>{t("translation.dialog.reasonLabel")}</b>
+                  <span>{errText(error()?.code)}</span>
+                  <Show when={error()?.detail}>
+                    <code>{error()!.detail}</code>
+                  </Show>
+                  <span>{t("translation.dialog.failedDetail", { code: error()?.code ?? "unknown" })}</span>
+                </div>
+              </Show>
+
+              <Show
+                when={
+                  results().length > 0 &&
+                  (phase() === "failed" ||
+                    phase() === "cancelled" ||
+                    (phase() === "done" && scope() === "folder" && (failedCount() > 0 || skippedCount() > 0)))
+                }
+              >
+                <div class="tr3-activity-card tr3-result-card">
+                  <div class="tr3-activity-head">
+                    <div>
+                      <b>{t("translation.dialog.resultFiles")}</b>
+                      <span>{t("translation.dialog.resultFilesSub")}</span>
+                    </div>
+                  </div>
+                  <div class="tr3-chunk-list">
+                    <div class="tr3-list-head">
                       <span />
+                      <span>{t("translation.dialog.index")}</span>
                       <span>{t("translation.dialog.fileCol")}</span>
-                      <b>{t("translation.dialog.words")}</b>
                       <b>{t("translation.dialog.elapsed")}</b>
-                      <b>{t("translation.dialog.status")}</b>
+                      <em>{t("translation.dialog.status")}</em>
                     </div>
                     <For each={results()}>
                       {(r) => (
-                        <div class={"tr-result-row " + resultClass(r.status)}>
-                          <span class="st">{r.status === "done" ? "✓" : r.status === "failed" ? "✕" : "−"}</span>
-                          <span class="fn">{r.fileName}</span>
-                          <span class="fw">{r.words ? fmtWords(r.words) : "—"}</span>
-                          <span class="ft">{r.elapsedMs ? fmtElapsed(r.elapsedMs) : "—"}</span>
-                          <span class="st-tag">{t("translation.dialog.status.saved")}</span>
+                        <div
+                          class="tr3-chunk-row"
+                          classList={{
+                            done: r.status === "done",
+                            failed: r.status === "failed",
+                            skipped: r.status === "skipped",
+                          }}
+                        >
+                          <span class="tr3-chunk-status">
+                            {r.status === "done" ? "✓" : r.status === "failed" ? "×" : "−"}
+                          </span>
+                          <span class="tr3-chunk-num">{String((r.index ?? 0) + 1).padStart(2, "0")}</span>
+                          <span class="tr3-chunk-main">
+                            <b title={r.sourcePath}>{r.fileName}</b>
+                            <Show when={r.status === "failed" && r.reason}>
+                              <small title={r.reason ?? ""}>{r.reason}</small>
+                            </Show>
+                          </span>
+                          <span class="tr3-chunk-time">{r.elapsedMs ? fmtElapsed(r.elapsedMs) : "—"}</span>
+                          <span class="tr3-chunk-state">{rowStateText(r.status)}</span>
                         </div>
                       )}
                     </For>
                   </div>
-                </Show>
-              </div>
-            </section>
+                </div>
+              </Show>
 
-            <section class="tr-phase" id="trDone" classList={{ on: phase() === "done" || phase() === "cancelled" }}>
-              <div class="tsx-done-card">
-                <div class="tr-done-head">
-                  <div class="tr-done-ic">
-                    <svg class="ico ico-18">
+              <Show when={phase() === "done"}>
+                <div class="tr3-done-checks">
+                  <span>
+                    <svg class="ico" aria-hidden="true">
                       <use href="#i-check" />
                     </svg>
-                  </div>
-                  <div class="tsx-done-copy">
-                    <h3>
-                      {phase() === "cancelled"
-                        ? t("translation.dialog.cancelledTitle")
-                        : scope() === "folder"
-                          ? t("translation.dialog.folderDoneTitle")
-                          : t("translation.dialog.doneTitle")}
-                    </h3>
-                    <p>{doneSub()}</p>
-                  </div>
+                    {t("translation.dialog.check.structure")}
+                  </span>
+                  <span>
+                    <svg class="ico" aria-hidden="true">
+                      <use href="#i-check" />
+                    </svg>
+                    {t("translation.dialog.check.links")}
+                  </span>
+                  <span>
+                    <svg class="ico" aria-hidden="true">
+                      <use href="#i-shield" />
+                    </svg>
+                    {t("translation.dialog.check.original")}
+                  </span>
                 </div>
-                <div class="tr-done-stats">
-                  <div class="ok">
-                    <b>{summary()?.ok ?? okCount()}</b>
-                    <span>{t("translation.dialog.stat.ok")}</span>
-                  </div>
-                  <div class="fail" classList={{ zero: (summary()?.fail ?? failedCount()) === 0 }}>
-                    <b>{summary()?.fail ?? failedCount()}</b>
-                    <span>{t("translation.dialog.stat.fail")}</span>
-                  </div>
-                  <div class="skip" classList={{ zero: (summary()?.skip ?? skippedCount()) === 0 }}>
-                    <b>{summary()?.skip ?? skippedCount()}</b>
-                    <span>{t("translation.dialog.stat.skip")}</span>
-                  </div>
-                  <div>
-                    <b>{fmtElapsed(summary()?.elapsedMs ?? 0)}</b>
-                    <span>{t("translation.dialog.stat.elapsed")}</span>
-                  </div>
+              </Show>
+
+              <Show when={phase() === "done" && (failedCount() > 0 || skippedCount() > 0)}>
+                <div class="tr3-field-note">
+                  {t("translation.dialog.doneSummary", {
+                    ok: summary()?.ok ?? okCount(),
+                    skip: summary()?.skip ?? skippedCount(),
+                    fail: summary()?.fail ?? failedCount(),
+                  })}
                 </div>
-                <div class="tr-result-list">
-                  <div class="tr-fl-head res">
-                    <span />
-                    <span>{t("translation.dialog.fileCol")}</span>
-                    <b>{t("translation.dialog.words")}</b>
-                    <b>{t("translation.dialog.elapsed")}</b>
-                    <b>{t("translation.dialog.status")}</b>
-                  </div>
-                  <For each={results()}>
-                    {(r) => (
-                      <>
-                        <div
-                          class={"tr-result-row " + resultClass(r.status)}
-                          title={
-                            r.reason ?? (r.status === "skipped" ? t("translation.dialog.reason.exists") : undefined)
-                          }
-                        >
-                          <span class="st">{r.status === "done" ? "✓" : r.status === "failed" ? "✕" : "−"}</span>
-                          <span class="fn" title={r.sourcePath}>
-                            {r.outputPath ? `${r.fileName} → ${baseName(r.outputPath)}` : r.fileName}
-                          </span>
-                          <span class="fw">{r.words ? fmtWords(r.words) : "—"}</span>
-                          <span class="ft">{r.elapsedMs ? fmtElapsed(r.elapsedMs) : "—"}</span>
-                          <span class="st-tag">
-                            {r.status === "done"
-                              ? t("translation.dialog.status.saved")
-                              : r.status === "failed"
-                                ? t("translation.dialog.status.failed")
-                                : t("translation.dialog.status.skippedShort")}
-                          </span>
-                        </div>
-                        <Show when={r.status === "failed" && !!r.reason}>
-                          <div class="tr-reason-row">
-                            <svg class="ico ico-12">
-                              <use href="#i-warn" />
-                            </svg>
-                            <Show when={r.errorCode}>
-                              <span class="tr-reason-code">{r.errorCode}</span>
-                            </Show>
-                            <span class="tr-reason-text" title={r.reason ?? ""}>
-                              {errText(r.errorCode)}
-                              {r.reason ? ` · ${r.reason}` : ""}
-                            </span>
-                          </div>
-                        </Show>
-                      </>
-                    )}
-                  </For>
-                </div>
-                <div class="tr-done-note">
-                  <Show
-                    when={phase() === "cancelled"}
-                    fallback={
-                      <span class="summary">
-                        {t("translation.dialog.doneSummary", {
-                          ok: summary()?.ok ?? okCount(),
-                          skip: summary()?.skip ?? skippedCount(),
-                          fail: summary()?.fail ?? failedCount(),
-                        })}
-                      </span>
-                    }
-                  >
-                    <span class="warn">{t("translation.dialog.cancelledSummary")}</span>
-                  </Show>
-                </div>
-              </div>
+              </Show>
+              <Show when={phase() === "cancelled"}>
+                <div class="tr3-field-note">{t("translation.dialog.cancelledSummary")}</div>
+              </Show>
             </section>
           </div>
 
-          <footer class="tr-foot">
-            <span class="hint">{footHint()}</span>
+          <footer class="tr3-foot">
+            <span class="tr3-foot-hint">
+              <svg class="ico ico-14" aria-hidden="true">
+                <use href={phase() === "failed" ? "#i-warn" : phase() === "cancelled" ? "#i-stop" : "#i-shield"} />
+              </svg>
+              <span>{footHint()}</span>
+            </span>
             <span class="sp" />
             <Show when={phase() === "setup"}>
-              <button type="button" class="btn" onClick={() => ui.setTranslateOpen(false)}>
+              <button type="button" class="tr3-btn" onClick={() => ui.setTranslateOpen(false)}>
                 {t("common.action.cancel")}
               </button>
               <button
                 type="button"
-                class="btn primary"
+                class="tr3-btn primary"
                 disabled={
                   starting() ||
                   !provider() ||
+                  (scope() === "doc" && !docPath()) ||
                   (scope() === "folder" && !folderPath()) ||
                   (outputMode() === "other_dir" && (!outputDir() || dirError())) ||
                   (scope() === "doc" && preview() != null && !preview()!.pathLengthOk)
                 }
                 onClick={() => void start()}
               >
-                <svg class="ico ico-14">
-                  <use href="#i-play" />
-                </svg>
                 {starting() ? t("translation.dialog.preparing") : t("translation.dialog.start")}
+                <svg class="ico ico-14" aria-hidden="true">
+                  <use href="#i-arrow-right" />
+                </svg>
               </button>
             </Show>
             <Show when={phase() === "running"}>
-              <button type="button" class="btn danger" onClick={() => void confirmCancel()}>
-                <svg class="ico ico-14">
+              <button type="button" class="tr3-btn danger" onClick={() => void confirmCancel()}>
+                <svg class="ico ico-14" aria-hidden="true">
                   <use href="#i-stop" />
                 </svg>
                 {t("translation.dialog.cancel")}
@@ -1252,31 +1725,27 @@ export default function TranslateDialog() {
             </Show>
             <Show when={phase() === "done" || phase() === "cancelled"}>
               <Show when={phase() === "done" && failedCount() > 0}>
-                <button type="button" class="btn" onClick={() => void retryFailed()}>
-                  <svg class="ico ico-14">
+                <button type="button" class="tr3-btn" onClick={() => void retryFailed()}>
+                  <svg class="ico ico-14" aria-hidden="true">
                     <use href="#i-reload" />
                   </svg>
                   {t("translation.dialog.retryFailed", { count: failedCount() })}
                 </button>
               </Show>
-              <button type="button" class="btn" onClick={() => ui.setTranslateOpen(false)}>
+              <button type="button" class="tr3-btn" onClick={() => ui.setTranslateOpen(false)}>
                 {t("translation.dialog.finish")}
               </button>
-              <Show when={phase() === "done" && scope() === "folder"}>
-                <button type="button" class="btn primary" onClick={() => void openFolder()}>
-                  <svg class="ico ico-14">
-                    <use href="#i-folder" />
+              <Show when={scope() === "folder" && doneOutputPath()}>
+                <button type="button" class="tr3-btn primary" onClick={() => void openFolder()}>
+                  <svg class="ico ico-14" aria-hidden="true">
+                    <use href="#i-folder-open" />
                   </svg>
                   {t("translation.dialog.openFolder")}
                 </button>
               </Show>
-              <Show
-                when={
-                  phase() === "done" && scope() === "doc" && (openedDocPath() || results().some((r) => r.outputPath))
-                }
-              >
-                <button type="button" class="btn primary" onClick={() => void openDoc()}>
-                  <svg class="ico ico-14">
+              <Show when={scope() === "doc" && (openedDocPath() || results().some((r) => r.outputPath))}>
+                <button type="button" class="tr3-btn primary" onClick={() => void openDoc()}>
+                  <svg class="ico ico-14" aria-hidden="true">
                     <use href="#i-open-file" />
                   </svg>
                   {t("translation.dialog.openDoc")}
@@ -1284,20 +1753,20 @@ export default function TranslateDialog() {
               </Show>
             </Show>
             <Show when={phase() === "failed"}>
-              <button type="button" class="btn" onClick={changeProvider}>
+              <button type="button" class="tr3-btn" onClick={changeProvider}>
                 {t("translation.dialog.back")}
               </button>
               <button
                 type="button"
-                class="btn"
+                class="tr3-btn"
                 onClick={() => {
                   setPhase("setup");
-                  if (lastRequest) void start();
+                  void start();
                 }}
               >
                 {t("translation.dialog.retry")}
               </button>
-              <button type="button" class="btn primary" onClick={() => ui.setTranslateOpen(false)}>
+              <button type="button" class="tr3-btn primary" onClick={() => ui.setTranslateOpen(false)}>
                 {t("translation.dialog.close")}
               </button>
             </Show>
