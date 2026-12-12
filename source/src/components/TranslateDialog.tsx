@@ -4,15 +4,17 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { pickPaths, revealInFolder } from "../lib/actions";
 import { type MessageKey, t } from "../lib/i18n";
 import { rootOf } from "../lib/libtree";
+import { sameDir } from "../lib/paths";
 import { useStore } from "../lib/store";
 import { translationApi } from "../lib/translation/api";
-import { LANG_TAGS, langLabel, langName } from "../lib/translation/langs";
+import { LANG_TAGS, langLabel, langName, langNative, stripLangSuffix } from "../lib/translation/langs";
 import type {
   CancelledEvent,
   ErrorEvent,
   ErrorInfo,
   FileResult,
   FolderScan,
+  FolderScanExcluded,
   NamingPreview,
   ProgressEvent,
   StartRequest,
@@ -20,6 +22,9 @@ import type {
   TranslationSummary,
 } from "../lib/translation/types";
 import * as ui from "../lib/ui";
+
+/** 排除清单默认展开的条数；其余只报数量，避免大目录把对话框撑爆。 */
+const EXCLUDED_SHOWN_MAX = 8;
 
 type Phase = "setup" | "running" | "done" | "cancelled" | "failed";
 type RunRowStatus = FileResult["status"] | "queued";
@@ -41,6 +46,14 @@ function dirName(path: string | null | undefined): string {
   if (!path) return "";
   const i = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
   return i > 0 ? path.slice(0, i) : path;
+}
+
+type SuffixStyle = "tag" | "name" | "none";
+
+/** 「无」只在另存到其它文件夹时成立；同原文件加载时自动回落到语言标签。 */
+function normalizeSuffixStyle(style: string | null | undefined, mode: "same_dir" | "other_dir"): SuffixStyle {
+  if (style === "none" && mode === "other_dir") return "none";
+  return style === "name" ? "name" : "tag";
 }
 
 function fmtWords(n: number): string {
@@ -73,7 +86,7 @@ export default function TranslateDialog() {
   const [outputDir, setOutputDir] = createSignal<string | null>(null);
   const [translateFrontmatter, setTranslateFrontmatter] = createSignal(false);
   const [openAfter, setOpenAfter] = createSignal(true);
-  const [suffixStyle, setSuffixStyle] = createSignal<"tag" | "name">("tag");
+  const [suffixStyle, setSuffixStyle] = createSignal<SuffixStyle>("tag");
   const [conflictPolicy, setConflictPolicy] = createSignal<"number" | "ask" | "overwrite">("number");
   const [preview, setPreview] = createSignal<NamingPreview | null>(null);
   const [scan, setScan] = createSignal<FolderScan | null>(null);
@@ -84,6 +97,8 @@ export default function TranslateDialog() {
   /** 最近一个分片事件的单文件进度；文件夹总进度改用文件完成数，避免多文件交错时回跳。 */
   const [chunkProgress, setChunkProgress] = createSignal<{ done: number; total: number } | null>(null);
   const [results, setResults] = createSignal<FileResult[]>([]);
+  /** 单文档分块计划：chunk index → 首段文字预览。 */
+  const [chunkPreviews, setChunkPreviews] = createSignal<Record<number, string>>({});
   // 文件事件乱序到达时按源 index 插入；Map 避免每个事件都全表扫描。
   const resultIndex = new Map<string, number>();
   function replaceResults(list: FileResult[]) {
@@ -97,6 +112,8 @@ export default function TranslateDialog() {
   let completedJobId: string | null = null;
   let previewSeq = 0;
   let scanSeq = 0;
+  /** 计划事件可能早于 start 的返回值到达；记下 job 以便迟到的响应核对。 */
+  let planJobId: string | null = null;
 
   const currentDoc = createMemo(() => s.current());
   const pickedMeta = createMemo(() => {
@@ -135,6 +152,57 @@ export default function TranslateDialog() {
     return (dir ? rootOf(dir, rs)?.raw : undefined) ?? rs[0] ?? null;
   });
   const scopePath = createMemo(() => (scope() === "doc" ? docPath() : (folderPath() ?? "")));
+  /** 源文件所在目录：单文档取文档目录，文件夹取库根。用于判断「同原文件」是否会落回原文。 */
+  const scopeSourceDir = createMemo(() => (scope() === "doc" ? docDir() : (folderPath() ?? "")));
+  /** 「同原文件」命名只在另存到其它文件夹时出现；具体目录是否是源目录交给 pickDir/启动前拦截。 */
+  const noneAllowed = createMemo(() => outputMode() === "other_dir");
+  /** 请求/预览/保存一律用这个值，避免界面还没回落时把 none 送到后端。 */
+  const effectiveSuffixStyle = createMemo<SuffixStyle>(() =>
+    suffixStyle() === "none" && !noneAllowed() ? "tag" : suffixStyle(),
+  );
+  createEffect(() => {
+    if (outputMode() === "same_dir" && suffixStyle() === "none") setSuffixStyle("tag");
+  });
+  /** 另存目录恰好是源目录时「同原文件」无法安全落盘：清掉本次目录，让用户重选。 */
+  createEffect(() => {
+    if (outputMode() !== "other_dir" || suffixStyle() !== "none") return;
+    const base = scopeSourceDir();
+    const out = outputDir();
+    if (base && out && sameDir(base, out)) setOutputDir(null);
+  });
+  const excludedItems = createMemo(() => scan()?.excludedFiles ?? []);
+  const excludedShown = createMemo(() => excludedItems().slice(0, EXCLUDED_SHOWN_MAX));
+  const excludedHasDir = createMemo(() => excludedItems().some((e) => e.kind === "dir"));
+  const excludedTitle = createMemo(() =>
+    t(excludedHasDir() ? "translation.dialog.excludedTitleMixed" : "translation.dialog.excludedTitle", {
+      count: excludedItems().length,
+    }),
+  );
+  /** 扫描完成且一个候选都不剩：底部与提示区都要明确说“没得翻”，不能只显示排除数。 */
+  const noFolderFiles = createMemo(() => scope() === "folder" && scan() != null && (scan()?.fileCount ?? 0) === 0);
+  function excludedReasonText(e: FolderScanExcluded): string {
+    const dir = e.kind === "dir";
+    switch (e.reason) {
+      case "hidden":
+        return t(dir ? "translation.dialog.excludedReason.hiddenDir" : "translation.dialog.excludedReason.hiddenFile");
+      case "temp":
+        return t(dir ? "translation.dialog.excludedReason.tempDir" : "translation.dialog.excludedReason.tempFile");
+      case "symlink":
+        return t("translation.dialog.excludedReason.symlink");
+      case "target_lang":
+        return t("translation.dialog.excludedReason.targetLang", { lang: langName(targetLang()) });
+      case "oversized":
+        return t("translation.dialog.excludedReason.oversized");
+      case "output_dir":
+        return t("translation.dialog.excludedReason.outputDir");
+      case "unreadable":
+        return t(
+          dir ? "translation.dialog.excludedReason.unreadableDir" : "translation.dialog.excludedReason.unreadable",
+        );
+      default:
+        return e.reason;
+    }
+  }
   const running = createMemo(() => phase() === "running");
   const percent = createMemo(() => {
     // 文件夹模式按“已完成文件 / 总文件”给总进度；多文件并行时分片进度会来回跳。
@@ -173,9 +241,23 @@ export default function TranslateDialog() {
     const first = results().find((r) => r.outputPath)?.outputPath;
     return first ? dirName(first) : (folderPath() ?? "");
   });
+  const sampleName = createMemo(() => docMeta()?.fileName || baseName(docPath()) || "guide.md");
+  const sampleExt = createMemo(() => sampleName().split(".").pop() || "md");
+  const sampleStem = createMemo(() => {
+    const stem = sampleName().replace(/\.[^.]+$/, "");
+    // 「无」保持原文件名，不做语言后缀剥离；其它风格仍按“替换最后一层语言后缀”处理。
+    return suffixStyle() === "none" ? stem : stripLangSuffix(stem);
+  });
   const previewParts = createMemo(() => {
+    if (suffixStyle() === "none") {
+      const name = scope() === "doc" ? (preview()?.resolvedName ?? sampleName()) : (scan()?.folderName ?? "—");
+      const dot = name.lastIndexOf(".");
+      return dot > 0
+        ? { stem: name.slice(0, dot), label: "", ext: name.slice(dot + 1) }
+        : { stem: name, label: "", ext: "" };
+    }
     const name = scope() === "doc" ? (preview()?.resolvedName ?? "guide.en.md") : (scan()?.folderName ?? "—");
-    const label = suffixStyle() === "name" ? langName(targetLang()) : targetLang();
+    const label = suffixStyle() === "name" ? langNative(targetLang()) : targetLang();
     const marker = `.${label}.`;
     const i = name.lastIndexOf(marker);
     if (i >= 0) return { stem: name.slice(0, i), label, ext: name.slice(i + marker.length) };
@@ -255,8 +337,9 @@ export default function TranslateDialog() {
       });
     }
     const out = results().find((r) => r.outputPath)?.outputPath;
+    const parts = previewParts();
     return t("translation.dialog.doneSubDoc", {
-      name: out ? baseName(out) : `${previewParts().stem}.${previewParts().label}.${previewParts().ext}`,
+      name: out ? baseName(out) : `${parts.stem}${parts.label ? `.${parts.label}` : ""}.${parts.ext}`,
       dir,
     });
   });
@@ -285,13 +368,17 @@ export default function TranslateDialog() {
       case "failed":
         return t("translation.dialog.foot.failed");
       default:
+        if (noFolderFiles()) return t("translation.dialog.foot.noFiles");
         return outputMode() === "other_dir" && !outputDir()
           ? t("translation.dialog.needDirFirst")
           : t("translation.dialog.foot.setup");
     }
   });
 
-  const suffixLabel = createMemo(() => (suffixStyle() === "name" ? langName(targetLang()) : targetLang()));
+  const suffixLabel = createMemo(() => {
+    if (suffixStyle() === "none") return "";
+    return suffixStyle() === "name" ? langNative(targetLang()) : targetLang();
+  });
   const sourceName = createMemo(() =>
     scope() === "doc"
       ? (docMeta()?.fileName ?? baseName(docPath()))
@@ -313,14 +400,14 @@ export default function TranslateDialog() {
     }
     return docPath() ? t("translation.dialog.sourceMetaPicked") : "";
   });
-  const sampleName = createMemo(() => docMeta()?.fileName || baseName(docPath()) || "guide.md");
-  const sampleStem = createMemo(() => sampleName().replace(/\.[^.]+$/, ""));
-  const sampleExt = createMemo(() => sampleName().split(".").pop() || "md");
-  const namingHint = createMemo(() =>
-    scope() === "doc"
-      ? `${sampleStem()}.${suffixLabel()}.${sampleExt()}`
-      : t("translation.dialog.folderNamingHint", { label: suffixLabel() }),
-  );
+  const namingHint = createMemo(() => {
+    if (scope() === "doc") {
+      return suffixStyle() === "none" ? sampleName() : `${sampleStem()}.${suffixLabel()}.${sampleExt()}`;
+    }
+    return suffixStyle() === "none"
+      ? t("translation.dialog.folderNamingHintNone")
+      : t("translation.dialog.folderNamingHint", { label: suffixLabel() });
+  });
   const conflictHint = createMemo(() => t(`translation.dialog.conflictHint.${conflictPolicy()}` as MessageKey));
   const saveDir = createMemo(() =>
     outputMode() === "other_dir" ? (outputDir() ?? "") : scope() === "doc" ? docDir() : (folderPath() ?? ""),
@@ -373,26 +460,18 @@ export default function TranslateDialog() {
     }
     const total = Math.max(1, chunkMeta()?.total ?? estimateChunks());
     const done = chunkMeta()?.done ?? 0;
+    const previews = chunkPreviews();
     return Array.from({ length: total }, (_, i) => ({
       key: `chunk-${i}`,
       index: i,
       name: t("translation.dialog.chunkN", { n: i + 1 }),
-      note: "",
+      note: previews[i] ?? "",
       status: i < done ? "done" : phase() === "running" && i === done ? "running" : "queued",
       elapsedMs: 0,
     }));
   });
   const currentRow = createMemo(
     () => runRows().find((r) => r.status === "running") ?? runRows().find((r) => r.status === "queued") ?? null,
-  );
-  const currentIndex = createMemo(() => (currentRow()?.index ?? 0) + 1);
-  const currentNote = createMemo(() =>
-    scope() === "folder"
-      ? (currentRow()?.note ?? "")
-      : t("translation.dialog.chunkProgress", {
-          done: chunkMeta()?.done ?? 0,
-          total: chunkMeta()?.total ?? 0,
-        }),
   );
   const activityTitle = createMemo(() =>
     scope() === "folder" ? t("translation.dialog.activity.files") : t("translation.dialog.activity.chunks"),
@@ -513,6 +592,8 @@ export default function TranslateDialog() {
     setError(null);
     setProgress(null);
     setChunkProgress(null);
+    setChunkPreviews({});
+    planJobId = null;
     setOpenedDocPath(null);
     setJobId(null);
     setPreview(null);
@@ -529,7 +610,12 @@ export default function TranslateDialog() {
     setOutputDir(s.settings().translation.outputDir);
     setTranslateFrontmatter(s.settings().translation.translateFrontmatter);
     setOpenAfter(s.settings().translation.openAfterSave);
-    setSuffixStyle(s.settings().translation.suffixStyle === "name" ? "name" : "tag");
+    setSuffixStyle(
+      normalizeSuffixStyle(
+        s.settings().translation.suffixStyle,
+        s.settings().translation.outputMode === "other_dir" ? "other_dir" : "same_dir",
+      ),
+    );
     setConflictPolicy(
       s.settings().translation.conflictPolicy === "ask" || s.settings().translation.conflictPolicy === "overwrite"
         ? (s.settings().translation.conflictPolicy as "ask" | "overwrite")
@@ -546,7 +632,12 @@ export default function TranslateDialog() {
       setOutputDir(cfg.settings.translation.outputDir);
       setTranslateFrontmatter(cfg.settings.translation.translateFrontmatter);
       setOpenAfter(cfg.settings.translation.openAfterSave);
-      setSuffixStyle(cfg.settings.translation.suffixStyle === "name" ? "name" : "tag");
+      setSuffixStyle(
+        normalizeSuffixStyle(
+          cfg.settings.translation.suffixStyle,
+          cfg.settings.translation.outputMode === "other_dir" ? "other_dir" : "same_dir",
+        ),
+      );
       setConflictPolicy(
         cfg.settings.translation.conflictPolicy === "ask" || cfg.settings.translation.conflictPolicy === "overwrite"
           ? (cfg.settings.translation.conflictPolicy as "ask" | "overwrite")
@@ -567,7 +658,7 @@ export default function TranslateDialog() {
       const pv = await translationApi.pickOutput({
         docPath: path,
         targetLang: targetLang(),
-        suffixStyle: suffixStyle(),
+        suffixStyle: effectiveSuffixStyle(),
         outputMode: outputMode(),
         outputDir: outputMode() === "other_dir" ? outputDir() : null,
         preserveStructure: defaults().preserveStructure,
@@ -588,7 +679,7 @@ export default function TranslateDialog() {
         folderPath: path,
         includeSubdirs: true,
         targetLang: targetLang(),
-        suffixStyle: suffixStyle(),
+        suffixStyle: effectiveSuffixStyle(),
         outputMode: outputMode(),
         outputDir: outputMode() === "other_dir" ? outputDir() : null,
         preserveStructure: defaults().preserveStructure,
@@ -635,6 +726,22 @@ export default function TranslateDialog() {
         } else if (p.phase === "preparing") {
           setChunkProgress(null);
         }
+      }),
+      translationApi.onChunkPlan((p) => {
+        // 文件夹模式运行列表展示的是文件，不需要分块预览；完成/取消后迟到的计划也不回填。
+        if (scope() !== "doc") return;
+        if (phase() !== "setup" && phase() !== "running") return;
+        const current = jobId();
+        if (current !== null && p.jobId !== current) return;
+        planJobId = p.jobId;
+        const next: Record<number, string> = {};
+        for (const c of p.chunks) next[c.index] = c.preview;
+        setChunkPreviews(next);
+        // 计划事件带全量分块数：不等第一块完成，列表立刻按完整块数铺开；
+        // 若进度事件已先到，保留已完成的 done，避免把进度打回 0。
+        setChunkProgress((prev) =>
+          p.chunks.length > 0 && (!prev || prev.total !== p.chunks.length) ? { done: 0, total: p.chunks.length } : prev,
+        );
       }),
       translationApi.onFile((p) => {
         if (p.jobId !== jobId()) return;
@@ -712,6 +819,11 @@ export default function TranslateDialog() {
     if (!check.ok) {
       setDirError(true);
       s.toast(t("translation.dialog.dirInvalid"));
+      return;
+    }
+    const base = scopeSourceDir();
+    if (suffixStyle() === "none" && base && sameDir(path, base)) {
+      s.toast(t("translation.dialog.outputDirSameAsSource"));
       return;
     }
     setDirError(false);
@@ -873,7 +985,7 @@ export default function TranslateDialog() {
         folderPath: folderPath(),
         providerId: p.profileKey,
         targetLang: targetLang(),
-        suffixStyle: suffixStyle(),
+        suffixStyle: effectiveSuffixStyle(),
         options: {
           translateFrontmatter: translateFrontmatter(),
           addTranslatedMetadata: d.addTranslatedMetadata,
@@ -890,6 +1002,10 @@ export default function TranslateDialog() {
           overwriteConfirmed: pre.overwrite,
         },
       };
+      setJobId(null);
+      setChunkPreviews({});
+      planJobId = null;
+      setChunkProgress(null);
       const { jobId: id } = await translationApi.start(req);
       setJobId(id);
       setResults([]);
@@ -897,7 +1013,11 @@ export default function TranslateDialog() {
       setSummary(null);
       setError(null);
       setProgress(null);
-      setChunkProgress(null);
+      if (planJobId && planJobId !== id) {
+        planJobId = null;
+        setChunkPreviews({});
+        setChunkProgress(null);
+      }
       setPhase("running");
       s.saveSettings({
         translation: {
@@ -905,7 +1025,7 @@ export default function TranslateDialog() {
           targetLang: targetLang(),
           outputMode: outputMode(),
           outputDir: outputDir(),
-          suffixStyle: suffixStyle(),
+          suffixStyle: effectiveSuffixStyle(),
           conflictPolicy: conflictPolicy(),
         },
       });
@@ -933,6 +1053,10 @@ export default function TranslateDialog() {
     const id = completedJobId ?? jobId();
     if (!id) return;
     try {
+      setJobId(null);
+      setChunkPreviews({});
+      planJobId = null;
+      setChunkProgress(null);
       const { jobId: next } = await translationApi.retryFailed(id);
       setJobId(next);
       setResults([]);
@@ -940,7 +1064,11 @@ export default function TranslateDialog() {
       setSummary(null);
       setError(null);
       setProgress(null);
-      setChunkProgress(null);
+      if (planJobId && planJobId !== next) {
+        planJobId = null;
+        setChunkPreviews({});
+        setChunkProgress(null);
+      }
       setPhase("running");
     } catch (e) {
       s.toast(ui.fmtErr(e));
@@ -1163,10 +1291,30 @@ export default function TranslateDialog() {
                       <select
                         id="trSuffixStyle"
                         value={suffixStyle()}
-                        onChange={(e) => setSuffixStyle(e.currentTarget.value === "name" ? "name" : "tag")}
+                        onChange={(e) => {
+                          const v = e.currentTarget.value;
+                          if (v === "none") {
+                            if (!noneAllowed()) {
+                              setSuffixStyle("tag");
+                              return;
+                            }
+                            setSuffixStyle("none");
+                            const base = scopeSourceDir();
+                            const out = outputDir();
+                            if (base && out && sameDir(base, out)) {
+                              setOutputDir(null);
+                              void pickDir();
+                            }
+                            return;
+                          }
+                          setSuffixStyle(v === "name" ? "name" : "tag");
+                        }}
                       >
                         <option value="tag">{t("translation.dialog.naming.tag")}</option>
                         <option value="name">{t("translation.dialog.naming.name")}</option>
+                        <option value="none" disabled={!noneAllowed()}>
+                          {t("translation.dialog.naming.none")}
+                        </option>
                       </select>
                       <svg class="ico tr3-select-chev" aria-hidden="true">
                         <use href="#i-chev-d" />
@@ -1210,7 +1358,10 @@ export default function TranslateDialog() {
                       class="tr3-save-tab"
                       classList={{ active: outputMode() === "same_dir" }}
                       aria-pressed={outputMode() === "same_dir"}
-                      onClick={() => setOutputMode("same_dir")}
+                      onClick={() => {
+                        setOutputMode("same_dir");
+                        if (suffixStyle() === "none") setSuffixStyle("tag");
+                      }}
                     >
                       <span class="radio" aria-hidden="true" />
                       {t("translation.dialog.output.same")}
@@ -1380,20 +1531,36 @@ export default function TranslateDialog() {
                     <span>{t("translation.dialog.scanTruncated")}</span>
                   </div>
                 </Show>
-                <Show when={scope() === "folder" && (scan()?.oversizedCount ?? 0) > 0}>
-                  <div class="tr3-warn">
-                    <svg class="ico" aria-hidden="true">
-                      <use href="#i-warn" />
-                    </svg>
-                    <span>{t("translation.dialog.scanOversized", { count: scan()!.oversizedCount })}</span>
-                  </div>
-                </Show>
-                <Show when={scope() === "folder" && (scan()?.excludedCount ?? 0) > 0}>
-                  <div class="tr3-warn">
-                    <svg class="ico" aria-hidden="true">
-                      <use href="#i-warn" />
-                    </svg>
-                    <span>{t("translation.dialog.scanExcluded", { count: scan()!.excludedCount })}</span>
+                <Show when={scope() === "folder" && excludedItems().length > 0}>
+                  <div class="tr3-excluded">
+                    <div class="tr3-excluded-head">
+                      <svg class="ico" aria-hidden="true">
+                        <use href="#i-warn" />
+                      </svg>
+                      <div>
+                        <b>{excludedTitle()}</b>
+                        <span classList={{ bad: noFolderFiles() }}>
+                          {noFolderFiles()
+                            ? t("translation.dialog.excludedNone")
+                            : t("translation.dialog.excludedRemaining", { count: scan()?.fileCount ?? 0 })}
+                        </span>
+                      </div>
+                    </div>
+                    <ul class="tr3-excluded-list">
+                      <For each={excludedShown()}>
+                        {(e) => (
+                          <li>
+                            <code title={e.path}>{e.relativePath}</code>
+                            <span>{excludedReasonText(e)}</span>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                    <Show when={excludedItems().length > EXCLUDED_SHOWN_MAX}>
+                      <span class="tr3-excluded-more">
+                        {t("translation.dialog.excludedMore", { count: excludedItems().length - EXCLUDED_SHOWN_MAX })}
+                      </span>
+                    </Show>
                   </div>
                 </Show>
 
@@ -1437,27 +1604,6 @@ export default function TranslateDialog() {
                   </span>
                   <span>{runStatusText()}</span>
                 </div>
-              </div>
-
-              <div class="tr3-current-card">
-                <span class="tr3-current-kicker">
-                  {scope() === "folder"
-                    ? t("translation.dialog.currentFileLabel")
-                    : t("translation.dialog.currentChunk")}
-                </span>
-                <span class="tr3-current-index">{String(currentIndex()).padStart(2, "0")}</span>
-                <div class="tr3-current-copy">
-                  <b>
-                    {scope() === "doc"
-                      ? (currentRow()?.name ?? t("translation.dialog.preparing"))
-                      : currentName() || t("translation.dialog.preparing")}
-                  </b>
-                  <span>{currentNote() || t("translation.dialog.run.eyebrow")}</span>
-                </div>
-                <span class="tr3-current-state">
-                  <span class="dot" />
-                  <span>{t("translation.dialog.state.generating")}</span>
-                </span>
               </div>
 
               <div class="tr3-activity-card">
@@ -1705,7 +1851,8 @@ export default function TranslateDialog() {
                   (scope() === "doc" && !docPath()) ||
                   (scope() === "folder" && !folderPath()) ||
                   (outputMode() === "other_dir" && (!outputDir() || dirError())) ||
-                  (scope() === "doc" && preview() != null && !preview()!.pathLengthOk)
+                  (scope() === "doc" && preview() != null && !preview()!.pathLengthOk) ||
+                  noFolderFiles()
                 }
                 onClick={() => void start()}
               >

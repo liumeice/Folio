@@ -341,7 +341,7 @@ function sanitizeSettings(raw: unknown): Settings | null {
     translation: {
       defaultProviderId: typeof trRaw.defaultProviderId === "string" ? trRaw.defaultProviderId : TR.defaultProviderId,
       targetLang: typeof trRaw.targetLang === "string" ? trRaw.targetLang : TR.targetLang,
-      suffixStyle: en(trRaw.suffixStyle, ["tag", "name"] as const, TR.suffixStyle),
+      suffixStyle: en(trRaw.suffixStyle, ["tag", "name", "none"] as const, TR.suffixStyle),
       conflictPolicy: en(trRaw.conflictPolicy, ["number", "ask", "overwrite"] as const, TR.conflictPolicy),
       translateFrontmatter:
         typeof trRaw.translateFrontmatter === "boolean" ? trRaw.translateFrontmatter : TR.translateFrontmatter,

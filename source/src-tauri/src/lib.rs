@@ -1258,7 +1258,9 @@ async fn delete_scratch(app: AppHandle, state: State<'_, AppState>, path: String
 }
 
 /* ── 资源管理器「用 Folio 打开」文件夹（2026-12-04，v2.1）──────────────
- * HKCU 用户级、免管理员；每次启动按 current_exe 覆盖写（便携版/安装版最后运行者生效）。
+ * HKCU 用户级、免管理员；仅打包产物在启动时按 current_exe 覆盖写（便携版/安装版最后运行者生效）。
+ * dev 产物（cargo build / tauri dev）内嵌的是 devUrl，dev server 未运行时从资源管理器启动只会
+ * 落到 ERR_CONNECTION_REFUSED；而这个用户级入口会长期留存，所以 dev 不写，避免把安装版登记的项顶掉。
  * reg.exe 用系统目录并带 CREATE_NO_WINDOW；失败只记录值名 + 退出码，不记完整路径。 */
 #[cfg(windows)]
 fn reg_exe() -> std::path::PathBuf {
@@ -1434,7 +1436,13 @@ pub fn run() {
             }
             #[cfg(windows)]
             if let Ok(exe) = std::env::current_exe() {
-                register_explorer_verb(&exe);
+                // 只有打包产物才登记资源管理器入口：dev 产物（cargo build / tauri dev）内置的是
+                // devUrl，从资源管理器直接启动时没有本地前端服务，只会落到 ERR_CONNECTION_REFUSED；
+                // 而该 HKCU 项每次启动按 current_exe 覆盖，dev 一跑就会把安装版登记的入口顶掉。
+                // tauri build --debug 带 custom-protocol，is_dev() 为 false，仍会登记。
+                if !tauri::is_dev() {
+                    register_explorer_verb(&exe);
+                }
             }
             Ok(())
         });

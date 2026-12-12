@@ -150,6 +150,19 @@ export interface ProgressEvent {
   fileTotal?: number;
 }
 
+export interface ChunkPreviewInfo {
+  index: number;
+  preview: string;
+}
+
+/** 单文件分块计划：运行列表据此显示每块开头文字。 */
+export interface ChunkPlanEvent {
+  jobId: string;
+  fileIndex: number;
+  fileName: string;
+  chunks: ChunkPreviewInfo[];
+}
+
 export interface FileEvent extends FileResult {
   jobId: string;
   index: number;
@@ -190,12 +203,24 @@ export interface FolderScanFile {
   conflict: boolean;
 }
 
+/** 扫描时被排除的条目：名字 + 可翻译的原因，供对话框逐条展示。 */
+export interface FolderScanExcluded {
+  path: string;
+  /** 相对扫描根目录的路径，优先展示这个，避免长路径截断后看不出是哪个文件。 */
+  relativePath: string;
+  /** file / dir / symlink */
+  kind: string;
+  /** hidden / temp / symlink / target_lang / oversized / output_dir / unreadable */
+  reason: string;
+}
+
 export interface FolderScan {
   folderName: string;
   fileCount: number;
   totalWords: number;
   totalBytes: number;
   excludedCount: number;
+  excludedFiles: FolderScanExcluded[];
   oversizedCount: number;
   conflictCount: number;
   files: FolderScanFile[];

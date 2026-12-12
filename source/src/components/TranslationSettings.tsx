@@ -1,13 +1,13 @@
 /* 设置 > 翻译（方案 v0.3 §7.2/§7.3；界面严格对齐原型 2.2）。
  * 草稿态：打开时从后端载入，确定时一次性提交 settings + providers + 变更的密钥；
  * 取消/遮罩/Esc 丢弃草稿并重载。 */
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { DEFAULT_SETTINGS } from "../lib/defaults";
 import { type MessageKey, t } from "../lib/i18n";
 import { useStore } from "../lib/store";
 import { translationApi } from "../lib/translation/api";
-import { LANG_TAGS, langLabel } from "../lib/translation/langs";
+import { LANG_TAGS, langLabel, langNative } from "../lib/translation/langs";
 import { translationPanel } from "../lib/translation/panelBridge";
 import type {
   ApiStyle,
@@ -243,6 +243,13 @@ export default function TranslationSettings() {
   function patchDraft(patch: Partial<TranslationDefaults>) {
     setDraft((d) => ({ ...d, ...patch }));
   }
+
+  // 「同原文件」命名只在另存到其它文件夹时成立；默认保存位置仍是同目录时回落到语言标签。
+  createEffect(() => {
+    if (draft().suffixStyle === "none" && draft().outputMode === "same_dir") {
+      patchDraft({ suffixStyle: "tag" });
+    }
+  });
 
   function putProfile(profile: ProviderProfile) {
     setProviders((list) => {
@@ -651,8 +658,8 @@ export default function TranslationSettings() {
   });
 
   const previewName = createMemo(() => {
-    const label =
-      draft().suffixStyle === "name" ? langLabel(draft().targetLang).replace(/\s*\([^)]*\)$/, "") : draft().targetLang;
+    if (draft().suffixStyle === "none") return { stem: "guide", label: "", ext: "md" };
+    const label = draft().suffixStyle === "name" ? langNative(draft().targetLang) : draft().targetLang;
     return {
       stem: "guide",
       label,
@@ -1082,7 +1089,7 @@ export default function TranslationSettings() {
                     title={preset!.consoleUrl}
                     onClick={() => void openConsole(preset!.consoleUrl!)}
                   >
-                    {preset!.consoleUrl}
+                    {t("settings.translation.officialLink")}
                   </button>
                 </Show>
               </div>
@@ -1623,10 +1630,19 @@ export default function TranslationSettings() {
                 <select
                   class="tp-sel"
                   value={draft().suffixStyle}
-                  onChange={(e) => patchDraft({ suffixStyle: e.currentTarget.value as "tag" | "name" })}
+                  onChange={(e) => {
+                    const v = e.currentTarget.value;
+                    patchDraft({
+                      suffixStyle:
+                        v === "none" && draft().outputMode === "same_dir" ? "tag" : (v as "tag" | "name" | "none"),
+                    });
+                  }}
                 >
                   <option value="tag">{t("settings.translation.suffix.tag")}</option>
                   <option value="name">{t("settings.translation.suffix.name")}</option>
+                  <option value="none" disabled={draft().outputMode === "same_dir"}>
+                    {t("settings.translation.suffix.none")}
+                  </option>
                 </select>
                 <select
                   class="tp-sel"
@@ -1648,7 +1664,8 @@ export default function TranslationSettings() {
                 </svg>
               </span>
               <span class="pname">
-                {previewName().stem}.<em>{previewName().label}</em>.{previewName().ext}
+                {previewName().stem}
+                {previewName().label ? <em>.{previewName().label}</em> : null}.{previewName().ext}
               </span>
             </div>
             <div class="tp-help">{t("settings.translation.previewHelp")}</div>

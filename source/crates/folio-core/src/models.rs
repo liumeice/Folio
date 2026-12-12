@@ -263,7 +263,7 @@ pub struct Settings {
     pub width: i64, // 行宽 px
     pub lh: f64,    // 行高倍率
     pub library_root: Option<String>,
-    /// 扫描硬上限（FR-1.3：默认 2000，超出截断并明示；None=默认）
+    /// 扫描硬上限（FR-1.3：默认 50000，超出截断并明示；None=默认）
     pub scan_limit: Option<usize>,
     /// 左侧面板宽度 px（拖分隔条得到；None=用 CSS 默认 266）
     pub side_width: Option<i64>,

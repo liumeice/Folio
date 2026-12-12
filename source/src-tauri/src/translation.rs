@@ -27,6 +27,8 @@ const SERVICE: &str = "com.folio.translation";
 const MAX_FILES: usize = 20_000;
 /// 单个 Markdown 文件上限；批量不再限制总大小。
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// 运行列表里每个分块展示的首段文字长度（约 25 个字，便于认出是哪一段）。
+const CHUNK_PREVIEW_CHARS: usize = 25;
 /// 单个分片失败后的自动重试次数；超过后才把错误交给用户。
 const MAX_CHUNK_RETRIES: usize = 3;
 
@@ -74,6 +76,19 @@ pub struct FolderScanFile {
     pub conflict: bool,
 }
 
+/// 扫描排除项：逐条给 UI 展示“哪个文件、为什么被排除”。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderScanExcluded {
+    pub path: String,
+    /// 相对扫描根目录的展示路径（嵌套文件可区分同名文件）。
+    pub relative_path: String,
+    /// file / dir / symlink
+    pub kind: String,
+    /// hidden / temp / symlink / target_lang / oversized / output_dir / unreadable
+    pub reason: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderScan {
@@ -82,6 +97,7 @@ pub struct FolderScan {
     pub total_words: i64,
     pub total_bytes: u64,
     pub excluded_count: usize,
+    pub excluded_files: Vec<FolderScanExcluded>,
     /// 因单文件超过 10 MiB 被跳过的 Markdown 数；与普通 excluded（隐藏/临时等）分开上报。
     pub oversized_count: usize,
     pub conflict_count: usize,
@@ -151,6 +167,24 @@ pub struct ProgressEvent {
     /// v1.1：当前文件内已完成分片数/分片总数。
     pub file_done: usize,
     pub file_total: usize,
+}
+
+/// 计划完成后发给前端的单个分块摘要：index + 首段文字预览。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkPreviewInfo {
+    pub index: usize,
+    pub preview: String,
+}
+
+/// 单文件分块计划事件；文档模式据此把“分块 1”补成可辨识的正文开头。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkPlanEvent {
+    pub job_id: String,
+    pub file_index: usize,
+    pub file_name: String,
+    pub chunks: Vec<ChunkPreviewInfo>,
 }
 
 #[derive(Clone, Serialize)]
@@ -703,11 +737,41 @@ fn path_under(file: &Path, dir: &Path) -> bool {
     !d.is_empty() && f.len() > d.len() && f.starts_with(d) && f.as_bytes().get(d.len()) == Some(&b'/')
 }
 
+/// 扫描线程内部的排除记录；序列化前再补上相对根目录的展示路径。
+struct RawExcluded {
+    path: PathBuf,
+    kind: &'static str,
+    reason: &'static str,
+}
+
+fn push_excluded(out: &mut Vec<RawExcluded>, path: &Path, kind: &'static str, reason: &'static str) {
+    out.push(RawExcluded { path: path.to_path_buf(), kind, reason });
+}
+
+fn is_md_path(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+        Some("md") | Some("markdown")
+    )
+}
+
+fn relative_display(root: &Path, path: &Path) -> String {
+    if path == root {
+        return path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string_lossy().to_string());
+    }
+    path.strip_prefix(root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.to_string_lossy().to_string())
+}
+
 fn walk_md(
     root: &Path,
     include_subdirs: bool,
     out: &mut Vec<PathBuf>,
-    excluded: &mut usize,
+    excluded: &mut Vec<RawExcluded>,
     oversized: &mut usize,
     truncated: &mut bool,
 ) {
@@ -716,7 +780,7 @@ fn walk_md(
         return;
     }
     let Ok(rd) = std::fs::read_dir(root) else {
-        *excluded += 1;
+        push_excluded(excluded, root, "dir", "unreadable");
         return;
     };
     for entry in rd.flatten() {
@@ -726,31 +790,37 @@ fn walk_md(
         }
         let Ok(meta) = entry.metadata() else { continue };
         let name = entry.file_name().to_string_lossy().to_string();
-        if meta.file_type().is_symlink() {
-            *excluded += 1;
-            continue;
-        }
-        if is_hidden_name(&name, &meta) || is_temp_name(&name) {
-            *excluded += 1;
-            continue;
-        }
         let path = entry.path();
+        if meta.file_type().is_symlink() {
+            push_excluded(excluded, &path, "symlink", "symlink");
+            continue;
+        }
+        let hidden = is_hidden_name(&name, &meta);
+        let temp = is_temp_name(&name);
+        if hidden || temp {
+            // 只有目录或 Markdown 才可能进入翻译范围；隐藏的 .gitignore 等不算“被排除的文件”。
+            if meta.is_dir() || (meta.is_file() && is_md_path(&path)) {
+                push_excluded(
+                    excluded,
+                    &path,
+                    if meta.is_dir() { "dir" } else { "file" },
+                    if hidden { "hidden" } else { "temp" },
+                );
+            }
+            continue;
+        }
         if meta.is_dir() {
             if include_subdirs {
                 walk_md(&path, true, out, excluded, oversized, truncated);
             }
             continue;
         }
-        if !meta.is_file() {
-            continue;
-        }
-        let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-        if ext != "md" && ext != "markdown" {
+        if !meta.is_file() || !is_md_path(&path) {
             continue;
         }
         if meta.len() > MAX_FILE_BYTES {
             *oversized += 1;
-            *excluded += 1;
+            push_excluded(excluded, &path, "file", "oversized");
             continue;
         }
         out.push(path);
@@ -767,7 +837,7 @@ fn scan_folder_impl(
     preserve_structure: bool,
 ) -> std::result::Result<FolderScan, TranslationError> {
     let mut files = Vec::new();
-    let mut excluded = 0usize;
+    let mut excluded: Vec<RawExcluded> = Vec::new();
     let mut oversized = 0usize;
     let mut truncated = false;
     walk_md(folder, include_subdirs, &mut files, &mut excluded, &mut oversized, &mut truncated);
@@ -779,7 +849,7 @@ fn scan_folder_impl(
     let mut accepted = Vec::new();
     for path in files {
         if naming::has_lang_suffix(&path, target_lang) {
-            excluded += 1;
+            push_excluded(&mut excluded, &path, "file", "target_lang");
             continue;
         }
         if let Some(dir) = output_dir {
@@ -789,12 +859,12 @@ fn scan_folder_impl(
                 .trim_end_matches(['\\', '/'])
                 .eq_ignore_ascii_case(folder.to_string_lossy().trim_end_matches(['\\', '/']));
             if !same && path_under(&path, dir) {
-                excluded += 1;
+                push_excluded(&mut excluded, &path, "file", "output_dir");
                 continue;
             }
         }
         let Ok(src) = folio_fs::read_md(&path) else {
-            excluded += 1;
+            push_excluded(&mut excluded, &path, "file", "unreadable");
             continue;
         };
         let words = markdown::stats(&src).0;
@@ -823,6 +893,16 @@ fn scan_folder_impl(
         });
         accepted.push(path);
     }
+    let excluded_files: Vec<FolderScanExcluded> = excluded
+        .into_iter()
+        .map(|e| FolderScanExcluded {
+            path: e.path.to_string_lossy().to_string(),
+            relative_path: relative_display(folder, &e.path),
+            kind: e.kind.to_string(),
+            reason: e.reason.to_string(),
+        })
+        .collect();
+    let excluded_count = excluded_files.len();
     let mut warnings = Vec::new();
     if truncated {
         warnings.push("scan_truncated".into());
@@ -835,7 +915,8 @@ fn scan_folder_impl(
         file_count: accepted.len(),
         total_words,
         total_bytes,
-        excluded_count: excluded,
+        excluded_count,
+        excluded_files,
         oversized_count: oversized,
         conflict_count: conflicts,
         files: out_files,
@@ -1637,6 +1718,38 @@ enum OneFile {
     Skipped,
 }
 
+/// 折叠空白后取开头 `limit` 个字符；超出时补省略号。CJK 按字符计数。
+fn preview_text(text: &str, limit: usize) -> String {
+    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let preview: String = chars.by_ref().take(limit).collect();
+    if chars.next().is_some() {
+        format!("{}…", preview.trim_end())
+    } else {
+        preview
+    }
+}
+
+/// 分块首段可翻译文字（占位符、代码、URL 等 Fixed 片段不会进入 text_total）。
+fn chunk_preview(chunk: &TranslateChunk, limit: usize) -> String {
+    let mut text = String::new();
+    for seg in &chunk.segments {
+        let part = seg.text_total();
+        if part.trim().is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&part);
+        // 已经够截取就停，避免把整块拼接一遍；块本身最多 chunk_chars 字，成本可控。
+        if text.chars().count() >= limit * 2 {
+            break;
+        }
+    }
+    preview_text(&text, limit)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn translate_one(
     app: &AppHandle,
@@ -1752,6 +1865,18 @@ async fn translate_one(
     let job_id = spec.job_id.clone();
     let file_name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let file_index = prepared.index;
+    // 单文档：计划完成、开跑之前先把每块开头文字发给前端，运行列表不必等第一块完成才有内容。
+    // 文件夹模式的运行列表展示文件而非分块，不产生这份事件，避免大批量时无谓的 IPC 开销。
+    if spec.scope == "doc" {
+        let chunk_previews: Vec<ChunkPreviewInfo> = chunks
+            .iter()
+            .map(|chunk| ChunkPreviewInfo { index: chunk.index, preview: chunk_preview(chunk, CHUNK_PREVIEW_CHARS) })
+            .collect();
+        let _ = app.emit(
+            "translation://chunks",
+            ChunkPlanEvent { job_id: job_id.clone(), file_index, file_name: file_name.clone(), chunks: chunk_previews },
+        );
+    }
     let results: Vec<(usize, std::result::Result<TranslatedChunk, TranslationError>)> =
         futures_util::stream::iter(chunks.into_iter().map(|chunk| {
             let chunk_index = chunk.index;
@@ -2050,6 +2175,37 @@ mod tests {
     }
 
     #[test]
+    fn chunk_preview_takes_head_text_without_placeholders() {
+        assert_eq!(preview_text("  你好   世界\n\n下一段", 6), "你好 世界…");
+        assert_eq!(preview_text("短文本", 12), "短文本");
+        assert_eq!(preview_text("", 12), "");
+
+        let chunk = TranslateChunk {
+            job_id: "j".into(),
+            index: 0,
+            total: 1,
+            source_lang: None,
+            target_lang: "en".into(),
+            segments: vec![tr::Segment {
+                id: "s1".into(),
+                kind: tr::SegmentKind::Paragraph,
+                range: 0..0,
+                pieces: vec![
+                    tr::Piece::Fixed { text: "https://example.com".into(), range: 0..0 },
+                    tr::Piece::Text { text: "你好世界".into(), range: 0..0 },
+                ],
+                text_len: 4,
+            }],
+            context_before: None,
+            glossary: vec![],
+            options: TranslateOptions::default(),
+            document_title: None,
+            section: None,
+        };
+        assert_eq!(chunk_preview(&chunk, 6), "你好世界");
+    }
+
+    #[test]
     fn scan_skips_symlinks_and_temp() {
         // 纯逻辑名字判定
         assert!(is_temp_name("~$a.md"));
@@ -2070,6 +2226,58 @@ mod tests {
         let scan = scan_folder_impl(&root, true, "en", "tag", OutputMode::SameDir, None, true).unwrap();
         assert_eq!(scan.file_count, 3);
         assert!(scan.files.iter().any(|f| f.file_name == "leaf.md"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folder_scan_explains_target_language_exclusion() {
+        let unique =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("folio-scan-target-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("install.zh-CN.md"), "# 中文\n\n正文\n").unwrap();
+        std::fs::write(root.join("install.zh-CN.en.md"), "# English\n\nBody\n").unwrap();
+
+        let scan = scan_folder_impl(&root, true, "zh-CN", "tag", OutputMode::SameDir, None, true).unwrap();
+        assert_eq!(scan.file_count, 1, "英文文件应保留为可翻译候选");
+        assert_eq!(scan.excluded_count, 1);
+        assert_eq!(scan.excluded_files.len(), 1);
+        let ex = &scan.excluded_files[0];
+        assert_eq!(ex.relative_path, "install.zh-CN.md");
+        assert_eq!(ex.kind, "file");
+        assert_eq!(ex.reason, "target_lang");
+        assert_eq!(scan.files[0].file_name, "install.zh-CN.en.md");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folder_scan_lists_hidden_temp_and_output_dir_entries() {
+        let unique =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("folio-scan-details-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(root.join(".private")).unwrap();
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        std::fs::write(root.join("ok.md"), "# OK\n").unwrap();
+        std::fs::write(root.join(".hidden.md"), "# Hidden\n").unwrap();
+        std::fs::write(root.join("~$draft.md"), "# Temp\n").unwrap();
+        std::fs::write(root.join(".private").join("inside.md"), "# Inside\n").unwrap();
+        std::fs::write(root.join("out").join("old.md"), "# Old\n").unwrap();
+
+        let out_dir = root.join("out");
+        let scan = scan_folder_impl(&root, true, "en", "tag", OutputMode::OtherDir, Some(&out_dir), true).unwrap();
+        assert_eq!(scan.file_count, 1);
+        assert_eq!(scan.excluded_count, 4);
+        let got: Vec<(&str, &str, &str)> = scan
+            .excluded_files
+            .iter()
+            .map(|e| (e.relative_path.as_str(), e.reason.as_str(), e.kind.as_str()))
+            .collect();
+        assert!(got.contains(&(".hidden.md", "hidden", "file")), "隐藏文件要显示原因: {got:?}");
+        assert!(got.contains(&("~$draft.md", "temp", "file")), "临时文件要显示原因: {got:?}");
+        assert!(got.contains(&(".private", "hidden", "dir")), "隐藏目录要显示原因: {got:?}");
+        assert!(got.contains(&("out/old.md", "output_dir", "file")), "输出目录内文件要显示原因: {got:?}");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 

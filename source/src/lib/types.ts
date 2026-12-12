@@ -97,7 +97,7 @@ export interface Position {
 export interface TranslationSettings {
   defaultProviderId: string | null;
   targetLang: string;
-  suffixStyle: "tag" | "name";
+  suffixStyle: "tag" | "name" | "none";
   conflictPolicy: "number" | "ask" | "overwrite";
   translateFrontmatter: boolean;
   addTranslatedMetadata: boolean;

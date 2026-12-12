@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SCAN_LIMIT: usize = 2000;
+const SCAN_LIMIT: usize = 50_000;
 // 全库搜索按「文件」返回概览（每个文件一条），候选上限要能覆盖常见库规模；
 // 前端 library 范围自己限 500 个文件，真正的逐行结果在选中文件后单独查。
 const SEARCH_DOC_CANDIDATES: i64 = 1000;
@@ -393,7 +393,7 @@ pub fn scan(db: &Arc<Db>, root: &str) -> Result<ScanReport> {
     if !rootp.is_dir() {
         return Err(folio_core::CoreError::NotFound(root.to_string()));
     }
-    // FR-1.3：上限可配（settings.scanLimit），默认 2000；超出截断并**如实上报**（PERF-01：
+    // FR-1.3：上限可配（settings.scanLimit），默认 50000；超出截断并**如实上报**（PERF-01：
     // 旧实现 found 被 max 截停，skipped=found−scanned 恒为 0，"超出上限"提示是句空话）
     let limit = db.settings()?.scan_limit.unwrap_or(SCAN_LIMIT);
     // P0 两阶段（2026-12-04）：遍历/快照/读正文全部在 DB 写事务之外完成；

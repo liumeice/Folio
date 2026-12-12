@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, normalizeSettings } from "../defaults";
 import type { Settings } from "../types";
 import type {
   CancelledEvent,
+  ChunkPlanEvent,
   DoneEvent,
   ErrorEvent,
   FileEvent,
@@ -290,6 +291,7 @@ async function scanFolder(args: {
     totalWords: 5400,
     totalBytes: 24000,
     excludedCount: 0,
+    excludedFiles: [],
     oversizedCount: 0,
     conflictCount: 0,
     files: files.map((f, i) => ({
@@ -397,6 +399,7 @@ export const translationApi = {
   glossaryImport,
   glossaryExport,
   onProgress: (cb: (p: ProgressEvent) => void) => subscribe("translation://progress", cb),
+  onChunkPlan: (cb: (p: ChunkPlanEvent) => void) => subscribe("translation://chunks", cb),
   onFile: (cb: (p: FileEvent) => void) => subscribe("translation://file", cb),
   onDone: (cb: (p: DoneEvent) => void) => subscribe("translation://done", cb),
   onError: (cb: (p: ErrorEvent) => void) => subscribe("translation://error", cb),

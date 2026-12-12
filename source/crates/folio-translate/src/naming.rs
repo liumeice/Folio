@@ -72,6 +72,7 @@ pub fn is_supported_lang(tag: &str) -> bool {
 pub fn lang_label(tag: &str, style: &str) -> String {
     let info = lang_info(tag);
     match style {
+        "none" => String::new(),
         "name" => info.map(|l| l.native.to_string()).unwrap_or_else(|| tag.to_string()),
         _ => info.map(|l| l.tag.to_string()).unwrap_or_else(|| tag.to_string()),
     }
@@ -143,6 +144,25 @@ pub fn path_too_long(path: &Path) -> bool {
     path.as_os_str().to_string_lossy().encode_utf16().count() > 260
 }
 
+/// 去掉主干末尾已有的语言后缀（标签或本地语言名），只去一层。
+/// 例：`install.zh-CN` → `install`；`install.简体中文` → `install`。
+fn strip_lang_suffix(stem: &str) -> &str {
+    let lower = stem.to_ascii_lowercase();
+    for lang in &LANGS {
+        for label in [lang.tag, lang.native] {
+            let needle = format!(".{label}");
+            let needle_lower = needle.to_ascii_lowercase();
+            if lower.len() > needle_lower.len() && lower.ends_with(&needle_lower) {
+                let cut = stem.len() - needle.len();
+                if stem.is_char_boundary(cut) {
+                    return &stem[..cut];
+                }
+            }
+        }
+    }
+    stem
+}
+
 /// 计算基准输出路径（不含冲突编号）。
 pub fn output_path(
     source: &Path,
@@ -168,8 +188,17 @@ pub fn output_path(
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| TranslationError::new("INVALID_CONFIG", "source has no file stem"))?;
-    let label = lang_label(target_lang, suffix_style);
-    let file_name = format!("{}.{}.{}", safe_stem(stem), sanitize_component(&label), ext);
+    // 「无」= 输出文件名与原文完全一致（不改语言后缀、不截断原名）；只允许另存到不同目录。
+    let file_name = if suffix_style == "none" {
+        source
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| TranslationError::new("INVALID_CONFIG", "source has no file name"))?
+            .to_string()
+    } else {
+        let label = lang_label(target_lang, suffix_style);
+        format!("{}.{}.{}", safe_stem(strip_lang_suffix(stem)), sanitize_component(&label), ext)
+    };
 
     let dir = match mode {
         OutputMode::SameDir => source.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -190,6 +219,11 @@ pub fn output_path(
         }
     };
     let path = dir.join(file_name);
+    // 「无」不能落回源文件本身：同目录（或把输出目录选成源目录）时必须由 UI 改回语言标签；
+    // 这里再兜一层，避免任何调用方绕过前端把原文覆盖掉。
+    if suffix_style == "none" && same_path(&path, source) {
+        return Err(TranslationError::new("INVALID_CONFIG", "suffix style 'none' would overwrite the source file"));
+    }
     if path_too_long(&path) {
         return Err(TranslationError::new(
             "OUTPUT_PATH_TOO_LONG",
@@ -261,7 +295,13 @@ pub fn resolve_conflict(
 
 /// 输出文件是否等于源文件（命名规则理论上不会，但仍兜底）。
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    // 统一分隔符、去 \\?\ 前缀与尾部分隔符，避免同一路径因写法不同而漏判。
+    let norm = |p: &Path| {
+        let raw = p.to_string_lossy();
+        let s = raw.strip_prefix(r"\\?\").unwrap_or(raw.as_ref());
+        s.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
 #[cfg(test)]
@@ -272,6 +312,61 @@ mod tests {
     fn default_name_is_stem_tag_ext() {
         let p = output_path(Path::new("D:/docs/guide.md"), "en", "tag", OutputMode::SameDir, None, true, None).unwrap();
         assert_eq!(p, PathBuf::from("D:/docs/guide.en.md"));
+    }
+
+    #[test]
+    fn replaces_existing_language_suffix() {
+        let name = |src: &str, lang: &str, style: &str| {
+            output_path(Path::new(src), lang, style, OutputMode::SameDir, None, true, None)
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        };
+        assert_eq!(name("D:/docs/install.zh-CN.md", "en", "tag"), "install.en.md");
+        assert_eq!(name("D:/docs/install.zh-cn.md", "ja", "tag"), "install.ja.md");
+        assert_eq!(name("D:/docs/install.简体中文.md", "ja", "name"), "install.日本語.md");
+        assert_eq!(name("D:/docs/install.zh-CN.en.md", "ja", "tag"), "install.zh-CN.ja.md");
+        assert_eq!(name("D:/docs/install.md", "en", "tag"), "install.en.md");
+        // 没有点分隔的语言标记、或整个主干就是语言名时，不当作后缀。
+        assert_eq!(name("D:/docs/what-is-en.md", "ja", "tag"), "what-is-en.ja.md");
+        assert_eq!(name("D:/docs/en.md", "ja", "tag"), "en.ja.md");
+    }
+
+    #[test]
+    fn none_style_keeps_original_file_name() {
+        let p = output_path(
+            Path::new("D:/docs/install.zh-CN.en.md"),
+            "ja",
+            "none",
+            OutputMode::OtherDir,
+            Some(Path::new("E:/out")),
+            true,
+            Some(Path::new("D:/docs")),
+        )
+        .unwrap();
+        assert_eq!(p, PathBuf::from("E:/out/install.zh-CN.en.md"));
+    }
+
+    #[test]
+    fn none_style_refuses_to_overwrite_source() {
+        // 同目录：文件名一模一样，等于覆盖原文，必须拒绝。
+        let err = output_path(Path::new("D:/docs/guide.md"), "en", "none", OutputMode::SameDir, None, true, None)
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_CONFIG");
+        // 其它目录但选成了源目录，同样拒绝。
+        let err = output_path(
+            Path::new("D:/docs/guide.md"),
+            "en",
+            "none",
+            OutputMode::OtherDir,
+            Some(Path::new("D:/docs")),
+            true,
+            Some(Path::new("D:/docs")),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "INVALID_CONFIG");
     }
 
     #[test]
@@ -340,6 +435,12 @@ mod tests {
         assert_eq!(action, ConflictAction::Overwrite);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_path_normalizes_separators_prefix_and_case() {
+        assert!(same_path(Path::new(r"\\?\D:\Docs\guide.md"), Path::new("d:/docs/guide.md")));
+        assert!(!same_path(Path::new("D:/docs/guide.md"), Path::new("D:/docs/other.md")));
     }
 
     #[test]

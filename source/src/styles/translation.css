@@ -474,14 +474,6 @@
   .tr3-run-track>i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,var(--accent-dim),var(--accent));transition:width .2s}
   .tr3-run-meta{display:flex;align-items:center;gap:18px;margin-top:9px;font-size:9.5px;color:var(--text-3);white-space:nowrap}
   .tr3-run-meta span{display:flex;align-items:baseline;gap:5px}.tr3-run-meta b{font-size:10.5px;color:var(--text-2)}
-  .tr3-current-card{display:flex;align-items:center;gap:10px;min-height:55px;padding:9px 13px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:11px;background:var(--accent-bg);box-shadow:inset 3px 0 0 color-mix(in srgb,var(--accent) 55%,transparent)}
-  .tr3-current-kicker{font-size:9px;font-weight:750;letter-spacing:.08em;color:var(--accent);white-space:nowrap}
-  .tr3-current-index{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--bg-raise);border:1px solid var(--line);color:var(--accent);font-family:var(--font-mono);font-size:10px;font-weight:700}
-  .tr3-current-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
-  .tr3-current-copy b{font-size:11.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tr3-current-copy span{font-size:10px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tr3-current-state{display:flex;align-items:center;gap:6px;height:25px;padding:0 9px;border-radius:999px;background:var(--bg-raise);border:1px solid var(--line);color:var(--accent);font-size:10px;font-weight:600;white-space:nowrap}
-  .tr3-current-state .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:tr3Pulse 1.1s infinite}
   .tr3-activity-card{min-height:0;flex:1;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg-raise)}
   .tr3-activity-head{flex:none;min-height:42px;padding:8px 12px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);background:var(--bg-edit)}
   .tr3-activity-head>div{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1}
@@ -499,12 +491,12 @@
   .tr3-chunk-num{font-family:var(--font-mono);font-size:9.5px;text-align:center;color:var(--text-3)}
   .tr3-chunk-main{min-width:0;display:flex;align-items:baseline;gap:8px}
   .tr3-chunk-main b{font-size:11.25px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tr3-chunk-main small{font-size:9.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tr3-chunk-main small{min-width:0;font-size:9.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tr3-chunk-time{font-family:var(--font-mono);font-size:9.25px;text-align:right;color:var(--text-3)}
   .tr3-chunk-state{text-align:right;font-size:9.75px;font-weight:600;color:var(--text-3);white-space:nowrap}
   .tr3-chunk-row.done .tr3-chunk-state{color:var(--tr3-ok)}.tr3-chunk-row.active .tr3-chunk-state{color:var(--accent)}
   .tr3-done{justify-content:center;gap:14px;padding:4px 0}
-  .tr3-done-hero{display:flex;align-items:center;gap:14px;padding:18px;border:1px solid color-mix(in srgb,var(--tr3-ok) 30%,var(--line));border-radius:14px;background:linear-gradient(135deg,var(--tr3-ok-soft),var(--bg-raise))}
+  .tr3-done-hero{display:flex;align-items:center;gap:14px;padding:18px;border-radius:14px;background:linear-gradient(135deg,var(--tr3-ok-soft),var(--bg-raise))}
   .tr3-done-icon{width:43px;height:43px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--accent-ink);background:var(--tr3-ok);box-shadow:0 0 0 7px var(--tr3-ok-soft)}
   .tr3-done-icon .ico{width:21px;height:21px;stroke-width:2.2}
   .tr3-done-copy{min-width:0;flex:1}
@@ -514,18 +506,18 @@
   .tr3-done-copy code{font-family:var(--font-mono);font-size:10.5px;color:var(--text-2)}
   .tr3-ghost{padding:5px 9px;height:28px;border-radius:7px;display:flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--bg-raise);color:var(--text-2);font-size:10px;font-weight:600;white-space:nowrap}
   .tr3-ghost:hover{background:var(--bg-hover);color:var(--text)}
-  .tr3-done-card{padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bg-raise)}
+  .tr3-done-card{padding:14px 16px}
   .tr3-done-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:20px}
   .tr3-done-card-head>span{font-size:11.5px;font-weight:650}
-  .tr3-done-file{display:flex;align-items:center;gap:11px;min-height:58px;margin-top:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-edit)}
-  .tr3-done-file .tr3-file-icon{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;background:var(--bg-raise);border:1px solid var(--line);color:var(--accent);flex:none}
+  .tr3-done-file{display:flex;align-items:center;gap:11px;min-height:0;margin-top:8px}
+  .tr3-done-file .tr3-file-icon{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;color:var(--accent);flex:none}
   .tr3-done-file-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
   .tr3-done-file-copy b{font-family:var(--font-mono);font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tr3-done-file-copy code{font-family:var(--font-mono);font-size:9.75px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tr3-done-metrics{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:11px;font-size:10px;color:var(--text-3)}
   .tr3-done-metrics span{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap}.tr3-done-metrics b{font-size:11px;font-weight:650;color:var(--text-2)}
   .tr3-done-metrics i{width:1px;height:11px;background:var(--line-hi)}
-  .tr3-done-checks{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 22px;min-height:34px;padding:7px 10px;border-radius:9px;background:var(--bg-edit);font-size:10px;color:var(--text-3)}
+  .tr3-done-checks{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 22px;min-height:34px;font-size:10px;color:var(--text-3)}
   .tr3-done-checks span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.tr3-done-checks .ico{width:12px;height:12px;color:var(--tr3-ok)}
   .tr3-foot{flex:none;min-height:64px;padding:11px 24px;display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);background:var(--bg-edit)}
   .tr3-foot .sp{flex:1}
@@ -583,6 +575,19 @@
   .tr3-warn{display:flex;align-items:flex-start;gap:7px;margin-top:7px;padding:0;border:0;background:none;color:var(--warn);font-size:10px;line-height:1.45}
   .tr3-warn.bad{background:none;color:var(--danger)}
   .tr3-warn .ico{width:12px;height:12px;flex:none;margin-top:1px}
+  /* 排除清单：不只报数量，逐条给出文件名 + 原因，避免用户猜“到底排除了谁”。 */
+  .tr3-excluded{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding:9px 11px;border:1px solid color-mix(in srgb,var(--warn) 24%,var(--line));border-radius:9px;background:color-mix(in srgb,var(--warn) 6%,transparent);font-size:10px;line-height:1.45}
+  .tr3-excluded-head{display:flex;align-items:flex-start;gap:7px;color:var(--warn)}
+  .tr3-excluded-head .ico{width:12px;height:12px;flex:none;margin-top:1px}
+  .tr3-excluded-head>div{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .tr3-excluded-head b{font-size:10.5px;font-weight:650}
+  .tr3-excluded-head span{color:var(--text-3);font-size:10px}
+  .tr3-excluded-head span.bad{color:var(--danger)}
+  .tr3-excluded-list{display:flex;flex-direction:column;gap:3px;margin:0;padding:0 0 0 19px;list-style:none;max-height:118px;overflow:auto}
+  .tr3-excluded-list li{display:flex;align-items:baseline;gap:8px;min-width:0}
+  .tr3-excluded-list code{font-family:var(--font-mono);font-size:9.75px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none;max-width:46%}
+  .tr3-excluded-list span{color:var(--text-3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tr3-excluded-more{color:var(--text-3);font-size:9.75px;padding-left:19px}
   .tr3-error-box{display:flex;flex-direction:column;gap:4px;margin-top:10px;padding:9px 11px;border:1px solid color-mix(in srgb,var(--danger) 28%,var(--line));border-radius:9px;background:var(--danger-bg);font-size:10.5px;line-height:1.5;color:var(--danger)}
   .tr3-error-box b{font-size:10px;font-weight:650}
   .tr3-error-box code{font-family:var(--font-mono);font-size:9.75px;color:var(--text-2);word-break:break-all}
