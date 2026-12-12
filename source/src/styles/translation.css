@@ -353,6 +353,8 @@
   .tr3-head-copy p{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tr3-state{height:27px;padding:0 10px;border-radius:999px;display:flex;align-items:center;gap:6px;background:var(--bg-edit);border:1px solid var(--line);color:var(--text-3);font-size:10.5px;font-weight:600;white-space:nowrap}
   .tr3-state .dot{width:6px;height:6px;border-radius:50%;background:var(--tr3-ok);box-shadow:0 0 0 3px var(--tr3-ok-soft)}
+  /* setup 但条件不齐（未选源文件/未配接口/缺译文目录等）：灰点，别用「就绪」绿 */
+  .tr3-win[data-phase="setup"] .tr3-state.idle .dot{background:var(--text-3);box-shadow:0 0 0 3px color-mix(in srgb,var(--text-3) 14%,transparent)}
   .tr3-win[data-phase="running"] .tr3-state{color:var(--accent);background:var(--accent-bg);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
   .tr3-win[data-phase="running"] .tr3-state .dot{background:var(--accent);box-shadow:0 0 0 3px var(--accent-bg);animation:tr3Pulse 1.4s ease-in-out infinite}
   .tr3-win[data-phase="done"] .tr3-state{color:var(--tr3-ok);background:var(--tr3-ok-soft);border-color:color-mix(in srgb,var(--tr3-ok) 28%,var(--line))}

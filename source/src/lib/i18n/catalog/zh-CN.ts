@@ -1254,6 +1254,7 @@ export const zhCN = {
   "translation.dialog.run.eyebrow": "逐块翻译",
   "translation.dialog.completed": "已完成",
   "translation.dialog.state.setup": "准备就绪",
+  "translation.dialog.state.notReady": "未就绪",
   "translation.dialog.state.running": "正在处理",
   "translation.dialog.state.done": "已保存",
   "translation.dialog.state.cancelled": "已取消",

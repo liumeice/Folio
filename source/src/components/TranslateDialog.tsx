@@ -544,6 +544,16 @@ export default function TranslateDialog() {
     if (phase() === "failed") return t("translation.dialog.failedTitle");
     return scope() === "folder" ? t("translation.dialog.folderDoneTitle") : t("translation.dialog.doneTitle");
   });
+  /** 「准备就绪」与启动按钮同一个可用性口径：缺源文件、接口、译文目录，或路径超长、
+   *  文件夹里没有可翻文件，都不算就绪（此前 setup 阶段无条件显示绿点「准备就绪」）。 */
+  const setupReady = createMemo(() => {
+    if (!provider()) return false;
+    if (scope() === "doc" ? !docPath() : !folderPath()) return false;
+    if (outputMode() === "other_dir" && (!outputDir() || dirError())) return false;
+    const p = preview();
+    if (scope() === "doc" && p != null && !p.pathLengthOk) return false;
+    return !noFolderFiles();
+  });
   const headStateText = createMemo(() => {
     switch (phase()) {
       case "running":
@@ -555,7 +565,7 @@ export default function TranslateDialog() {
       case "failed":
         return t("translation.dialog.state.failed");
       default:
-        return t("translation.dialog.state.setup");
+        return setupReady() ? t("translation.dialog.state.setup") : t("translation.dialog.state.notReady");
     }
   });
   const headerIcon = createMemo(() => {
@@ -1134,7 +1144,7 @@ export default function TranslateDialog() {
               <h2>{headerTitle()}</h2>
               <p>{headSub()}</p>
             </div>
-            <span class="tr3-state">
+            <span class="tr3-state" classList={{ idle: phase() === "setup" && !setupReady() }}>
               <span class="dot" />
               <span>{headStateText()}</span>
             </span>

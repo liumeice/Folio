@@ -1273,6 +1273,7 @@ export const enUS: Record<MessageKey, string> = {
   "translation.dialog.run.eyebrow": "CHUNK BY CHUNK",
   "translation.dialog.completed": "Completed",
   "translation.dialog.state.setup": "Ready",
+  "translation.dialog.state.notReady": "Not ready",
   "translation.dialog.state.running": "Processing",
   "translation.dialog.state.done": "Saved",
   "translation.dialog.state.cancelled": "Cancelled",

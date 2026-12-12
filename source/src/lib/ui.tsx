@@ -144,6 +144,25 @@ export function requestOutlineScroll(sec: number) {
  * 放 ui 层而不是组件里：切到大纲再切回来不该把用户展开的东西吐掉，但也不属于产品状态。 */
 export const [libExpand, setLibExpand] = createSignal<Map<string, boolean>>(new Map());
 
+/* 文档库树的软展开集合（2026-12-12 缺陷修复）：当前文档的祖先链会自动展开；
+ * 与目录树的显式 overrides 分开记，切到别的文档后**不自动收起**。
+ * 否则旧分支在点击文件后的同一次更新里整段塌掉，树高瞬间缩短，滚动位置被夹到顶部
+ * （与大纲 olSoftOpen「滚过不自动收起」同口径；用户显式收起仍由 libExpand 优先）。
+ * 键是归一后的绝对目录路径，跨文档/跨面板切换都有效；树里不存在的键自然无副作用。 */
+export const [libSoftOpen, setLibSoftOpen] = createSignal<Set<string>>(new Set());
+
+export function softOpenLibrary(keys: Iterable<string>) {
+  setLibSoftOpen((s) => {
+    let next: Set<string> | null = null;
+    for (const k of keys) {
+      if (s.has(k)) continue;
+      if (!next) next = new Set(s);
+      next.add(k);
+    }
+    return next ?? s;
+  });
+}
+
 /* 大纲树的展开状态（2026-11-18，方案《Folio 大纲折叠实现方案》）。与目录树同款三段优先级：
  * olExpand   = 用户显式点过的（含「全部展开 / 全部收起」整批写入），优先级最高；
  * olSoftOpen = 阅读/跳转过程中软展开过的祖先链（不写 overrides，滚过不自动收起）；

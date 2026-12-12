@@ -102,7 +102,21 @@ export function LibraryPanel() {
   });
   const pinnedList = createMemo(() => filtered().filter((d) => d.pinned));
   /** 正在读的文档所在目录链：默认展开，否则收起后当前文档在树里隐身 */
-  const reveal = createMemo(() => revealKeys(s.current()?.meta.dir, s.roots()));
+  const revealNow = createMemo(() => revealKeys(s.current()?.meta.dir, s.roots()));
+  /** 软展开（ui.libSoftOpen）与当前链的并集：曾经 reveal 过的目录切走后不塌，
+   *  否则旧分支收起会抽走树高、把滚动位置夹回顶部（与大纲 olSoftOpen 同口径）。 */
+  const reveal = createMemo(() => {
+    const chain = revealNow();
+    const soft = ui.libSoftOpen();
+    if (!chain.size) return soft;
+    const out = new Set(soft);
+    for (const k of chain) out.add(k);
+    return out;
+  });
+  createEffect(() => {
+    const chain = revealNow();
+    if (chain.size) ui.softOpenLibrary(chain);
+  });
   /** 树本身（"全部展开/全部收起"与行序列共用）；筛选词非空时不画树 */
   const tree = createMemo(() =>
     buildLibTree(
