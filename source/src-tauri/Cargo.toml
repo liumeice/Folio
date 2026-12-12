@@ -46,7 +46,7 @@ futures-util = "0.3"
 # 版本必须与 tauri 依赖树一致（Cargo.lock：webview2-com 0.39.1 / windows-core 0.62.2）
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows-core = "0.62"
+windows-core = "0.101"
 
 [target."cfg(not(any(target_os = \"android\", target_os = \"ios\")))".dependencies]
 tauri-plugin-single-instance = "2"
