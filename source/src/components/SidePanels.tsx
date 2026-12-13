@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { confirmBox, pickAndOpen, pickFolderAndScan, renameFile, renameFolder } from "../lib/actions";
 import { api } from "../lib/api";
 import {
@@ -117,6 +117,43 @@ export function LibraryPanel() {
     const chain = revealNow();
     if (chain.size) ui.softOpenLibrary(chain);
   });
+  /* 点击树内文件只切换文档，树本身不该滚动（2026-12-13 二次反馈：v1.1.4 仍偶发跳顶）。
+   * 软展开已消除「旧分支塌陷、树高缩短」这个根因；这里再按点击瞬间的 scrollTop 显式锚定，
+   * 兜住行列表整批重建时 WebView2 滚动锚定/触摸板惯性把位置夹走的时序问题。
+   * 用户在等待打开期间自己滚轮/拖滚动条/按键滚动则不回填（不跟用户抢滚动）。 */
+  let bodyEl: HTMLDivElement | undefined;
+  let openSeq = 0;
+  onCleanup(() => {
+    bodyEl = undefined;
+  });
+  function openFromTree(d: DocMeta) {
+    const seq = ++openSeq;
+    const el = bodyEl;
+    const top = el?.scrollTop ?? 0;
+    if (!el || top <= 0) {
+      void s.openMeta(d);
+      return;
+    }
+    let userMoved = false;
+    const mark = () => {
+      userMoved = true;
+    };
+    el.addEventListener("wheel", mark, { passive: true, once: true });
+    el.addEventListener("touchmove", mark, { passive: true, once: true });
+    el.addEventListener("pointerdown", mark, { once: true });
+    el.addEventListener("keydown", mark, { once: true });
+    void s.openMeta(d).then(() => {
+      // 行列表重建后的布局/滚动锚定要到下一帧才稳定，rAF 里回填不会让用户看到中间态
+      requestAnimationFrame(() => {
+        el.removeEventListener("wheel", mark);
+        el.removeEventListener("touchmove", mark);
+        el.removeEventListener("pointerdown", mark);
+        el.removeEventListener("keydown", mark);
+        if (seq !== openSeq || userMoved || !bodyEl) return;
+        if (bodyEl.scrollTop !== top) bodyEl.scrollTop = top;
+      });
+    });
+  }
   /** 树本身（"全部展开/全部收起"与行序列共用）；筛选词非空时不画树 */
   const tree = createMemo(() =>
     buildLibTree(
@@ -308,7 +345,7 @@ export function LibraryPanel() {
           </Show>
         </div>
       </div>
-      <div class="side-body">
+      <div class="side-body" ref={(el) => (bodyEl = el)}>
         <Show when={filtered().length === 0}>
           <div class="ol-empty">
             {kw() ? (
@@ -331,7 +368,7 @@ export function LibraryPanel() {
             {t("side.library.pinned")}
             <span class="sp" />
           </div>
-          <For each={pinnedList()}>{(d) => <LibItem d={d} showPath={!!kw()} />}</For>
+          <For each={pinnedList()}>{(d) => <LibItem d={d} showPath={!!kw()} onOpen={openFromTree} />}</For>
         </Show>
         <For each={rows()}>
           {(row) =>
@@ -342,7 +379,7 @@ export function LibraryPanel() {
                 onToggle={() => toggleDir(row.node.key, isDirOpen(row.node, dirState(), reveal()))}
               />
             ) : (
-              <LibItem d={row.doc} depth={row.depth} showPath={!!kw()} />
+              <LibItem d={row.doc} depth={row.depth} showPath={!!kw()} onOpen={openFromTree} />
             )
           }
         </For>
@@ -416,12 +453,17 @@ function RenameBox(props: { kind: "file" | "dir"; initial: string; onSubmit: (na
   );
 }
 
-function LibItem(props: { d: DocMeta; depth?: number; showPath?: boolean }) {
+function LibItem(props: { d: DocMeta; depth?: number; showPath?: boolean; onOpen?: (d: DocMeta) => void }) {
   const s = useStore();
   const on = () => s.current()?.meta.id === props.d.id;
   const editing = () => {
     const r = ui.renaming();
     return !!r && r.kind === "file" && r.path === props.d.path;
+  };
+  /* 点行/回车走同一入口：文档库面板传入 openFromTree（锚定树滚动），最近打开等复用默认打开 */
+  const open = () => {
+    if (props.onOpen) props.onOpen(props.d);
+    else void s.openMeta(props.d);
   };
   return (
     <div
@@ -431,7 +473,7 @@ function LibItem(props: { d: DocMeta; depth?: number; showPath?: boolean }) {
       title={props.d.path}
       style={{ "padding-left": 6 + (props.depth ?? 0) * 13 + "px" }}
       onClick={() => {
-        if (!editing()) void s.openMeta(props.d);
+        if (!editing()) open();
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -448,7 +490,7 @@ function LibItem(props: { d: DocMeta; depth?: number; showPath?: boolean }) {
         }
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          void s.openMeta(props.d);
+          open();
         }
       }}
     >

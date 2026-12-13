@@ -8,6 +8,7 @@ import { sameDir } from "../lib/paths";
 import { useStore } from "../lib/store";
 import { translationApi } from "../lib/translation/api";
 import { LANG_TAGS, langLabel, langName, langNative, stripLangSuffix } from "../lib/translation/langs";
+import { runWindow } from "../lib/translation/runwindow";
 import type {
   CancelledEvent,
   ErrorEvent,
@@ -25,6 +26,10 @@ import * as ui from "../lib/ui";
 
 /** 排除清单默认展开的条数；其余只报数量，避免大目录把对话框撑爆。 */
 const EXCLUDED_SHOWN_MAX = 8;
+/** 运行列表行距：.tr3-chunk-row 44px + 相邻行 1px 间距（见 translation.css）。 */
+const RUN_ROW_PITCH = 45;
+/** 虚拟列表上下各多渲染几行，快速滚动时不白屏。 */
+const RUN_OVERSCAN = 6;
 
 type Phase = "setup" | "running" | "done" | "cancelled" | "failed";
 type RunRowStatus = FileResult["status"] | "queued";
@@ -482,12 +487,67 @@ export default function TranslateDialog() {
   const activityNote = createMemo(() =>
     scope() === "folder" ? t("translation.dialog.activity.filesNote") : t("translation.dialog.activity.chunksNote"),
   );
+  /* 运行列表虚拟化（2026-12-13 缺陷修复：文件夹翻译进行中只显示 200 个文件）。
+   * 之前用「当前文件附近 200 行」的硬窗口，超出部分在清单里根本不存在；
+   * 现在完整列表只参与滚动条高度，DOM 只渲染视口附近的行（行高固定 44+1px）。
+   * 表头 sticky 在滚动内容顶部，计算可见行时先扣掉表头高度。 */
+  const [runView, setRunView] = createSignal({ top: 0, height: 0, header: 28 });
+  let runListEl: HTMLDivElement | undefined;
+  let runHeadEl: HTMLDivElement | undefined;
+  /** 运行中是否跟随当前文件；用户手动滚离当前行后置 false，滚回当前行再恢复。 */
+  let runFollow = true;
   const visibleRunRows = createMemo(() => {
     const rows = runRows();
-    if (rows.length <= 200) return rows;
-    const center = Math.min(rows.length - 1, Math.max(0, currentRow()?.index ?? 0));
-    const start = Math.max(0, Math.min(rows.length - 200, center - 100));
-    return rows.slice(start, start + 200);
+    const view = runView();
+    const header = view.header || 28;
+    const height = view.height > 0 ? view.height : 420;
+    const win = runWindow(rows.length, view.top, height, header, RUN_ROW_PITCH, RUN_OVERSCAN);
+    return { ...win, rows: rows.slice(win.first, win.last) };
+  });
+  function measureRunList() {
+    const el = runListEl;
+    if (!el) return;
+    setRunView({ top: el.scrollTop, height: el.clientHeight, header: runHeadEl?.offsetHeight || 28 });
+  }
+  function onRunListScroll() {
+    const el = runListEl;
+    if (!el) return;
+    const header = runHeadEl?.offsetHeight || 28;
+    setRunView({ top: el.scrollTop, height: el.clientHeight, header });
+    const row = currentRow();
+    if (!row) return;
+    const rowTop = header + row.index * RUN_ROW_PITCH;
+    // 当前文件在视口内 → 恢复跟随；滚离它 → 让用户自己看，别把滚动抢回去
+    runFollow = rowTop + RUN_ROW_PITCH > el.scrollTop + header && rowTop < el.scrollTop + el.clientHeight;
+  }
+  function followCurrentRow() {
+    const row = currentRow();
+    const el = runListEl;
+    if (!row || !el) return;
+    const header = runHeadEl?.offsetHeight || 28;
+    const viewH = el.clientHeight;
+    if (viewH <= 0) return;
+    const target = Math.max(0, header + row.index * RUN_ROW_PITCH - Math.max(0, (viewH - header - RUN_ROW_PITCH) / 2));
+    const y = Math.min(Math.max(0, el.scrollHeight - viewH), target);
+    if (Math.abs(el.scrollTop - y) > 2) {
+      el.scrollTop = y;
+      setRunView({ top: y, height: viewH, header });
+    }
+  }
+  /* 新一次运行：重新跟随当前文件，并等一帧量列表尺寸（此时运行屏刚显示） */
+  createEffect(() => {
+    if (phase() !== "running") return;
+    runFollow = true;
+    requestAnimationFrame(() => {
+      measureRunList();
+      if (runFollow) followCurrentRow();
+    });
+  });
+  /* 当前文件推进时保持可见；用户手动滚离当前行后不再抢滚动 */
+  createEffect(() => {
+    const row = currentRow();
+    if (!row || phase() !== "running" || !runFollow) return;
+    followCurrentRow();
   });
   function headerTitle(): string {
     if (phase() === "setup") return t("translation.dialog.title");
@@ -723,6 +783,16 @@ export default function TranslateDialog() {
     ui.registerTranslateCloser(() => requestClose());
   });
   onCleanup(() => ui.registerTranslateCloser(undefined));
+
+  /* 对话框尺寸/列表可视高度变化（窗口缩放、语言切换、运行屏显隐）后重算虚拟窗口。
+   * jsdom 等没有 ResizeObserver 的环境静默跳过；运行开始时另有一次 rAF 量尺。 */
+  onMount(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => measureRunList());
+    if (runListEl) ro.observe(runListEl);
+    if (runHeadEl) ro.observe(runHeadEl);
+    onCleanup(() => ro.disconnect());
+  });
 
   onMount(() => {
     const subs: Promise<() => void>[] = [
@@ -1624,8 +1694,8 @@ export default function TranslateDialog() {
                   </div>
                   <span>{activityNote()}</span>
                 </div>
-                <div class="tr3-chunk-list">
-                  <div class="tr3-list-head">
+                <div class="tr3-chunk-list" ref={(el) => (runListEl = el)} onScroll={onRunListScroll}>
+                  <div class="tr3-list-head" ref={(el) => (runHeadEl = el)}>
                     <span />
                     <span>{t("translation.dialog.index")}</span>
                     <span>
@@ -1634,7 +1704,10 @@ export default function TranslateDialog() {
                     <b>{t("translation.dialog.elapsed")}</b>
                     <em>{t("translation.dialog.status")}</em>
                   </div>
-                  <For each={visibleRunRows()}>
+                  <Show when={visibleRunRows().padTop > 0}>
+                    <div style={{ height: `${visibleRunRows().padTop}px` }} aria-hidden="true" />
+                  </Show>
+                  <For each={visibleRunRows().rows}>
                     {(row) => (
                       <div
                         class="tr3-chunk-row"
@@ -1658,6 +1731,9 @@ export default function TranslateDialog() {
                       </div>
                     )}
                   </For>
+                  <Show when={visibleRunRows().padBottom > 0}>
+                    <div style={{ height: `${visibleRunRows().padBottom}px` }} aria-hidden="true" />
+                  </Show>
                 </div>
               </div>
             </section>

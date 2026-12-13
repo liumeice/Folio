@@ -42,3 +42,55 @@ test("有文档且条件齐备时显示准备就绪", async ({ page }) => {
   await expect(state).toHaveText("准备就绪");
   await expect(state).not.toHaveClass(/idle/);
 });
+
+/* 回归（2026-12-13）：文件夹翻译进行中，清单此前只保留当前文件附近 200 行，
+ * 超过 200 个文件时用户看不到完整列表。现在完整列表参与滚动条高度，DOM 只渲染视口附近。 */
+test("文件夹翻译进行中：清单可浏览全部 260 个文件", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("folio-browser-mock:settings", JSON.stringify({ language: "zh-CN" }));
+    localStorage.setItem("folio-browser-mock:roots", JSON.stringify(["demo"]));
+    // 浏览器 mock 大目录钩子（Tauri 走真实扫描）
+    localStorage.setItem("folio-browser-mock:translation-big", "260");
+    localStorage.setItem(
+      "folio-browser-mock",
+      JSON.stringify([
+        { id: 9001, path: "demo/welcome.md", fileName: "welcome.md", src: "# Welcome\n\nbody\n", mtime: 1797000000 },
+      ]),
+    );
+    localStorage.setItem(
+      "folio:sessionTabs",
+      JSON.stringify({ paths: ["demo/welcome.md"], active: "demo/welcome.md" }),
+    );
+    localStorage.removeItem("folio:tabsEmpty");
+  });
+  await page.reload();
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  await openTranslate(page);
+
+  await page.locator(".tr3-scope-tab", { hasText: "文件夹" }).click();
+  await expect(page.locator(".tr3-source-copy")).toContainText("260 个文件");
+  await page.locator(".tr3-btn.primary", { hasText: "开始翻译" }).click();
+  // 云端供应商首次发送确认
+  const confirm = page.getByRole("button", { name: "确认并开始" });
+  await expect(confirm).toBeVisible();
+  await confirm.click();
+  await expect(page.locator("#trRunning")).toHaveClass(/on/);
+  await expect(page.locator(".tr3-run-meta")).toContainText("260");
+
+  const list = page.locator("#trRunning .tr3-chunk-list");
+  const initial = await list.evaluate((el) => ({
+    h: el.scrollHeight,
+    rows: el.querySelectorAll(".tr3-chunk-row").length,
+  }));
+  // 滚动条覆盖完整 260 行，而不是 200 行窗口
+  expect(initial.h).toBeGreaterThan(260 * 44);
+  // 虚拟列表：DOM 只保留视口附近的行
+  expect(initial.rows).toBeLessThan(60);
+
+  // 用户滚到底部：最后一行可达，且不再被“跟随当前文件”抢回去
+  await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(page.locator("#trRunning .tr3-chunk-row", { hasText: "f-259.md" })).toBeVisible();
+});

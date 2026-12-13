@@ -116,12 +116,31 @@ interface MockJob {
 }
 let mockJob: MockJob | null = null;
 
+/** 浏览器 E2E/演示钩子：`folio-browser-mock:translation-big=<n>` 时模拟 n 个文件的目录翻译。
+ *  只影响浏览器 mock（Tauri 走真实扫描），用于验证大清单的虚拟滚动。 */
+function mockFolderFileCount(): number {
+  try {
+    if (typeof localStorage === "undefined") return 0;
+    const n = Number(localStorage.getItem("folio-browser-mock:translation-big") ?? 0);
+    return Number.isFinite(n) && n > 0 ? Math.min(20000, Math.floor(n)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function mockFiles(req: StartRequest): { sourcePath: string; fileName: string }[] {
   if (req.scope === "doc") {
     const p = req.docPath ?? "D:/notes/guide.md";
     return [{ sourcePath: p, fileName: p.split(/[\\/]/).pop() ?? "guide.md" }];
   }
   const root = (req.folderPath ?? "D:/notes").replace(/[\\/]+$/, "");
+  const big = mockFolderFileCount();
+  if (big > 0) {
+    return Array.from({ length: big }, (_, i) => {
+      const name = `f-${String(i).padStart(3, "0")}.md`;
+      return { sourcePath: `${root}/${name}`, fileName: name };
+    });
+  }
   return ["guide.md", "chapter-1.md", "chapter-2.md"].map((name) => ({
     sourcePath: `${root}/${name}`,
     fileName: name,
