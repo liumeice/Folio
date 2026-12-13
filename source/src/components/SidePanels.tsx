@@ -208,6 +208,51 @@ export function LibraryPanel() {
     const r = curRoot();
     return r ? libDocs().filter((d) => rootOf(d.dir, [r]) !== null).length : 0;
   });
+  /** 把树滚回指定位置（内容变短时由浏览器夹到新的最大值） */
+  function restoreLibScroll(root: string | null, top: number) {
+    requestAnimationFrame(() => {
+      if (!bodyEl || curRoot() !== root) return;
+      bodyEl.scrollTop = Math.min(top, Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight));
+    });
+  }
+  /* 所有树行重建（docs/roots/current/软展开变化）后，回到用户最后一次主动滚动的位置。
+   * 用户正在滚动（wheel/触摸/拖滚动条/键盘）时不干预；行重建本身、扫描夹取、
+   * 翻译登记后的 refreshDocs 都不会覆盖这个位置。 */
+  createEffect(() => {
+    s.docs();
+    s.roots();
+    s.current();
+    ui.libSoftOpen();
+    requestAnimationFrame(() => {
+      if (!bodyEl || ui.libScrollUserActive()) return;
+      const root = curRoot();
+      const top = ui.libScrollFor(root);
+      if (top == null) return;
+      const max = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
+      const y = Math.min(top, max);
+      if (Math.abs(bodyEl.scrollTop - y) > 1) bodyEl.scrollTop = y;
+    });
+  });
+  /* 同库重新打开/重扫：scanBusy 退场时再回填一次（覆盖原生选择框期间被夹走的情况）；
+   * 面板重挂载时该 effect 也会跑一次，恢复切侧栏前的位置。 */
+  createEffect(() => {
+    if (ui.scanBusy()) return;
+    const root = curRoot();
+    const top = ui.libScrollFor(root);
+    if (top != null) restoreLibScroll(root, top);
+  });
+  /* 「打开文件夹」选择框结束后的显式回填：取消选择也会走到这里，
+   * 不依赖期间是否发生 refreshDocs（选择框抢焦点本身可能把树滚回顶部）。 */
+  createEffect(() => {
+    const n = ui.libScrollRestoreReq();
+    if (!n) return;
+    requestAnimationFrame(() => {
+      if (!bodyEl) return;
+      const root = curRoot();
+      const top = ui.takeLibScrollRestore(root);
+      if (top != null) restoreLibScroll(root, top);
+    });
+  });
   async function closeLibrary() {
     const r = curRoot();
     if (!r) {
@@ -345,7 +390,21 @@ export function LibraryPanel() {
           </Show>
         </div>
       </div>
-      <div class="side-body" ref={(el) => (bodyEl = el)}>
+      <div
+        class="side-body"
+        ref={(el) => (bodyEl = el)}
+        onScroll={(e) => {
+          // 只有用户主动滚动产生的 scroll 才更新“用户位置”；
+          // 行重建/夹取造成的 scroll 不覆盖，否则会记住被夹到的 0。
+          if (!ui.libScrollUserActive()) return;
+          ui.rememberLibScroll(curRoot(), e.currentTarget.scrollTop);
+          ui.extendLibScrollUserWindow(); // 连续滚动/惯性期间续窗（不清选择框前快照）
+        }}
+        onWheel={() => ui.markLibScrollUserInput()}
+        onTouchMove={() => ui.markLibScrollUserInput()}
+        onPointerDown={() => ui.markLibScrollUserInput()}
+        onKeyDown={() => ui.markLibScrollUserInput()}
+      >
         <Show when={filtered().length === 0}>
           <div class="ol-empty">
             {kw() ? (

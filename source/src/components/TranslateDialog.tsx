@@ -90,7 +90,6 @@ export default function TranslateDialog() {
   const [outputMode, setOutputMode] = createSignal<"same_dir" | "other_dir">("same_dir");
   const [outputDir, setOutputDir] = createSignal<string | null>(null);
   const [translateFrontmatter, setTranslateFrontmatter] = createSignal(false);
-  const [openAfter, setOpenAfter] = createSignal(true);
   const [suffixStyle, setSuffixStyle] = createSignal<SuffixStyle>("tag");
   const [conflictPolicy, setConflictPolicy] = createSignal<"number" | "ask" | "overwrite">("number");
   const [preview, setPreview] = createSignal<NamingPreview | null>(null);
@@ -679,7 +678,6 @@ export default function TranslateDialog() {
     setOutputMode(s.settings().translation.outputMode === "other_dir" ? "other_dir" : "same_dir");
     setOutputDir(s.settings().translation.outputDir);
     setTranslateFrontmatter(s.settings().translation.translateFrontmatter);
-    setOpenAfter(s.settings().translation.openAfterSave);
     setSuffixStyle(
       normalizeSuffixStyle(
         s.settings().translation.suffixStyle,
@@ -701,7 +699,6 @@ export default function TranslateDialog() {
       setOutputMode(cfg.settings.translation.outputMode === "other_dir" ? "other_dir" : "same_dir");
       setOutputDir(cfg.settings.translation.outputDir);
       setTranslateFrontmatter(cfg.settings.translation.translateFrontmatter);
-      setOpenAfter(cfg.settings.translation.openAfterSave);
       setSuffixStyle(
         normalizeSuffixStyle(
           cfg.settings.translation.suffixStyle,
@@ -864,9 +861,8 @@ export default function TranslateDialog() {
         setPhase("done");
         setJobId(null);
         s.refreshDocs().catch(() => undefined);
-        if (p.openedDocPath && openAfter()) {
-          void s.openPath(p.openedDocPath).catch(() => undefined);
-        }
+        // 2026-12-13 需求方定夺：不再自动打开译文页签。完成页保留「打开新文档」按钮，
+        // 由用户决定何时查看结果；对话框也不会在完成瞬间被页签切换打断。
       }),
       translationApi.onError((p) => {
         if (p.jobId !== jobId()) return;
@@ -876,6 +872,8 @@ export default function TranslateDialog() {
         completedJobId = p.jobId;
         setPhase("failed");
         setJobId(null);
+        // 失败前已落盘的译文同样已在后端登记，刷新左栏即可见
+        s.refreshDocs().catch(() => undefined);
       }),
       translationApi.onCancelled((p) => {
         if (p.jobId !== jobId()) return;
@@ -885,6 +883,8 @@ export default function TranslateDialog() {
         completedJobId = p.jobId;
         setPhase("cancelled");
         setJobId(null);
+        // 取消前已完成的译文保留并已登记，刷新左栏即可见
+        s.refreshDocs().catch(() => undefined);
       }),
     ];
     onCleanup(() => {
@@ -1069,7 +1069,8 @@ export default function TranslateDialog() {
         options: {
           translateFrontmatter: translateFrontmatter(),
           addTranslatedMetadata: d.addTranslatedMetadata,
-          openAfterSave: openAfter(),
+          // 自动打开新文档已移除（2026-12-13）；字段保留用于协议兼容
+          openAfterSave: false,
           chunkChars: d.chunkChars,
           concurrency: d.concurrency,
           glossaryText: d.glossaryText,
@@ -1493,18 +1494,6 @@ export default function TranslateDialog() {
                     <span class="tr3-option-copy">
                       <b>{t("translation.dialog.frontmatter")}</b>
                       <small>{t("translation.dialog.frontmatterHint")}</small>
-                    </span>
-                  </label>
-                  <label class="tr3-option">
-                    <input
-                      type="checkbox"
-                      checked={openAfter()}
-                      onChange={(e) => setOpenAfter(e.currentTarget.checked)}
-                    />
-                    <span class="tr3-switch" aria-hidden="true" />
-                    <span class="tr3-option-copy">
-                      <b>{t("translation.dialog.openAfter")}</b>
-                      <small>{t("translation.dialog.openAfterHint")}</small>
                     </span>
                   </label>
                 </div>
@@ -1976,7 +1965,7 @@ export default function TranslateDialog() {
                   {t("translation.dialog.openFolder")}
                 </button>
               </Show>
-              <Show when={scope() === "doc" && (openedDocPath() || results().some((r) => r.outputPath))}>
+              <Show when={scope() === "doc" && (openedDocPath() !== null || results().some((r) => r.outputPath))}>
                 <button type="button" class="tr3-btn primary" onClick={() => void openDoc()}>
                   <svg class="ico ico-14" aria-hidden="true">
                     <use href="#i-open-file" />

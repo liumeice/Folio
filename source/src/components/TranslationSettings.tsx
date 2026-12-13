@@ -1713,20 +1713,6 @@ export default function TranslationSettings() {
                   onClick={() => patchDraft({ preserveStructure: !draft().preserveStructure })}
                 />
               </div>
-              <div class="tp-switch-row">
-                <div class="si">
-                  <b>{t("settings.translation.openAfterSave")}</b>
-                  <span>{t("settings.translation.switch.open")}</span>
-                </div>
-                <button
-                  type="button"
-                  class="tp-switch"
-                  role="switch"
-                  aria-checked={draft().openAfterSave}
-                  aria-label={t("settings.translation.openAfterSave")}
-                  onClick={() => patchDraft({ openAfterSave: !draft().openAfterSave })}
-                />
-              </div>
             </div>
           </div>
         </div>

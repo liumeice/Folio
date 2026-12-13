@@ -1240,11 +1240,11 @@ pub async fn translation_start(
         options,
         retry_cache: None,
     };
-    launch(app, manager, spec.clone());
+    launch(app, manager, spec.clone(), db.clone());
     Ok(serde_json::json!({ "jobId": job_id }))
 }
 
-fn launch(app: AppHandle, manager: Arc<TranslationManager>, spec: JobSpec) {
+fn launch(app: AppHandle, manager: Arc<TranslationManager>, spec: JobSpec, db: Arc<Db>) {
     let cancel = Arc::new(AtomicBool::new(false));
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     if !manager.begin(&spec.job_id, cancel.clone(), cancel_tx) {
@@ -1252,7 +1252,7 @@ fn launch(app: AppHandle, manager: Arc<TranslationManager>, spec: JobSpec) {
     }
     let job_id = spec.job_id.clone();
     tauri::async_runtime::spawn(async move {
-        run_job(app, manager.clone(), spec, cancel, cancel_rx).await;
+        run_job(app, manager.clone(), spec, cancel, cancel_rx, db).await;
         manager.finish(&job_id);
     });
 }
@@ -1281,7 +1281,8 @@ pub async fn translation_retry_failed(
     spec.files = failed.iter().map(PathBuf::from).collect();
     let new_id = next_job_id();
     spec.job_id = new_id.clone();
-    launch(app, manager, spec);
+    let db = state.db();
+    launch(app, manager, spec, db);
     Ok(serde_json::json!({ "jobId": new_id }))
 }
 
@@ -1432,6 +1433,7 @@ async fn run_job(
     spec: JobSpec,
     cancel: Arc<AtomicBool>,
     cancel_rx: tokio::sync::watch::Receiver<bool>,
+    db: Arc<Db>,
 ) {
     let started = Instant::now();
     let job_id = spec.job_id.clone();
@@ -1513,6 +1515,7 @@ async fn run_job(
     let file_lanes = lanes.clamp(1, 4);
     let outcomes: Vec<(usize, Option<FileResult>)> = futures_util::stream::iter(prepared.into_iter().map(|pf| {
         let app = app.clone();
+        let db = db.clone();
         let spec = spec.clone();
         let provider = provider.clone();
         let ctx = ctx.clone();
@@ -1569,6 +1572,7 @@ async fn run_job(
 
             let outcome = translate_one(
                 &app,
+                db,
                 spec.as_ref(),
                 provider.as_ref(),
                 ctx.as_ref(),
@@ -1750,9 +1754,18 @@ fn chunk_preview(chunk: &TranslateChunk, limit: usize) -> String {
     preview_text(&text, limit)
 }
 
+/// 译文写盘后登记为文档：输出位于已登记库根之下时自动成为库成员，
+/// 左栏「打开的文件夹」在完成后的 refreshDocs 中即可看到新译文（不必手动重扫）。
+fn register_output_doc(db: &Db, path: &Path, content: &str) {
+    if let Ok(in_library) = db.library_membership(path) {
+        let _ = db.upsert_document(path, content, in_library);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn translate_one(
     app: &AppHandle,
+    db: Arc<Db>,
     spec: &JobSpec,
     provider: &dyn TranslationProvider,
     ctx: &ProviderContext,
@@ -1983,13 +1996,18 @@ async fn translate_one(
         output = add_metadata(&output, &file_name, &spec.target_lang);
     }
 
+    let db_for_write = db.clone();
     let target_for_write = target.clone();
     let output_for_write = output.clone();
-    let write_result =
-        tauri::async_runtime::spawn_blocking(move || folio_fs::write_text(&target_for_write, &output_for_write))
-            .await
-            .map_err(|e| TranslationError::retryable("WRITE_FAILED", format!("write join: {e}")))
-            .and_then(|r| r.map_err(|e| TranslationError::retryable("WRITE_FAILED", e.to_string())));
+    let write_result = tauri::async_runtime::spawn_blocking(move || -> folio_core::Result<()> {
+        folio_fs::write_text(&target_for_write, &output_for_write)?;
+        // 写盘成功即登记：库内译文刷新左栏即可见，不依赖用户手动重扫
+        register_output_doc(&db_for_write, &target_for_write, &output_for_write);
+        Ok(())
+    })
+    .await
+    .map_err(|e| TranslationError::retryable("WRITE_FAILED", format!("write join: {e}")))
+    .and_then(|r| r.map_err(|e| TranslationError::retryable("WRITE_FAILED", e.to_string())));
     if let Err(e) = write_result {
         cache_successes(cache, &cache_path, &translated, FailurePhase::Write);
         return Err(e);
@@ -2161,6 +2179,32 @@ mod tests {
         let out2 = add_metadata("---\ntitle: x\n---\n\n正文\n", "guide.md", "en");
         assert!(out2.contains("lang: en"));
         assert_eq!(out2.matches("lang: en").count(), 1);
+    }
+
+    #[test]
+    fn translated_output_registers_in_library() {
+        let unique =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("folio-tr-register-{}-{unique}", std::process::id()));
+        let lib = dir.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let inside = lib.join("guide.en.md");
+        let outside = dir.join("loose.en.md");
+        std::fs::write(&inside, "# Guide\n\nHello\n").unwrap();
+        std::fs::write(&outside, "# Loose\n\nBody\n").unwrap();
+        let db = Db::open(&dir.join("probe.db")).unwrap();
+        db.add_root(&lib.to_string_lossy()).unwrap();
+
+        register_output_doc(&db, &inside, "# Guide\n\nHello\n");
+        register_output_doc(&db, &outside, "# Loose\n\nBody\n");
+
+        let docs = db.list_docs().unwrap();
+        let in_lib = docs.iter().find(|d| d.file_name == "guide.en.md").expect("库内译文应登记");
+        assert!(in_lib.in_library, "库根内的译文应自动成为库成员");
+        let loose = docs.iter().find(|d| d.file_name == "loose.en.md").expect("库外译文也应登记");
+        assert!(!loose.in_library, "库根外的译文只登记、不进库");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

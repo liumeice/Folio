@@ -163,6 +163,68 @@ export function softOpenLibrary(keys: Iterable<string>) {
   });
 }
 
+/* 文档库树的滚动位置（2026-12-13 反馈：切侧栏/重新打开文件夹后树跳回顶部）。
+ * 按库根记录：切回文件夹面板时恢复；换了库根（新树）则作废旧位置。
+ * 用普通变量而不是信号——只在面板挂载/同库重扫完成时读一次，滚动路径上不触发渲染。 */
+let libScroll: { root: string | null; top: number } = { root: null, top: 0 };
+/** 用户主动滚动的时间窗（wheel/触摸/拖滚动条/键盘）。只有窗内的 scroll 才更新位置，
+ *  避免树行重建时引擎把 scrollTop 夹到 0 又被当成“用户滚到了顶部”。 */
+let libScrollUserUntil = 0;
+/** 「打开文件夹」原生选择框打开前的快照：对话框抢/还焦点可能让 WebView 把树滚回顶部，
+ *  期间产生的 scroll 不能覆盖它；用户自己滚动则作废（以新位置为准）。 */
+let libScrollHold: { root: string | null; top: number } | null = null;
+/** 选择框/同库重扫结束后的一次性回填请求（取消对话框也要回填）。 */
+let libScrollRestore: { root: string | null; top: number } | null = null;
+const [libScrollRestoreReq, setLibScrollRestoreReq] = createSignal(0);
+
+export { libScrollRestoreReq };
+
+export function markLibScrollUserInput() {
+  libScrollUserUntil = Date.now() + 600;
+  libScrollHold = null; // 用户自己滚了：以新位置为准
+  libScrollRestore = null; // 同时作废尚未消费的一次性回填
+}
+
+/** 只是延长“用户正在滚动”的窗口（连续 scroll/惯性），不动选择框前快照。 */
+export function extendLibScrollUserWindow() {
+  libScrollUserUntil = Date.now() + 600;
+}
+
+export function libScrollUserActive(): boolean {
+  return Date.now() < libScrollUserUntil;
+}
+
+export function rememberLibScroll(root: string | null, top: number) {
+  libScroll = { root, top };
+}
+
+export function holdLibScroll() {
+  libScrollHold = { root: libScroll.root, top: libScroll.top };
+}
+
+export function finishLibScrollHold() {
+  // 没有用户滚动时 libScroll 可能已被“夹到顶部”，优先用打开选择框前的快照。
+  // hold 保留到一次性回填被消费：晚到的 scroll 事件也不能再把它覆盖掉。
+  const h = libScrollHold ?? { root: libScroll.root, top: libScroll.top };
+  libScrollHold = h;
+  libScrollRestore = { ...h };
+  setLibScrollRestoreReq((n) => n + 1);
+}
+
+/** 取走一次性回填请求；根不一致（换了库）则丢弃。 */
+export function takeLibScrollRestore(root: string | null): number | null {
+  const r = libScrollRestore;
+  libScrollRestore = null;
+  libScrollHold = null;
+  return r && r.root === root ? r.top : null;
+}
+
+/** 该库根上次的滚动位置；选择框打开期间优先用快照。没有记录（或换了库根）返回 null。 */
+export function libScrollFor(root: string | null): number | null {
+  if (libScrollHold && libScrollHold.root === root) return libScrollHold.top;
+  return libScroll.root === root ? libScroll.top : null;
+}
+
 /* 大纲树的展开状态（2026-11-18，方案《Folio 大纲折叠实现方案》）。与目录树同款三段优先级：
  * olExpand   = 用户显式点过的（含「全部展开 / 全部收起」整批写入），优先级最高；
  * olSoftOpen = 阅读/跳转过程中软展开过的祖先链（不写 overrides，滚过不自动收起）；

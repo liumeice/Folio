@@ -496,6 +496,30 @@ async function apiPickFolder(): Promise<string | null> {
     const r = await open({ directory: true });
     return typeof r === "string" ? r : null;
   }
+  /* 浏览器 E2E 钩子：指定返回目录；reset-scroll=1 时模拟原生选择框抢焦点
+   * 把文档库树滚回顶部（验证选择框前后的滚动快照恢复，仅 mock 生效）。 */
+  try {
+    if (typeof localStorage !== "undefined") {
+      const pick = localStorage.getItem("folio-browser-mock:pick-folder");
+      if (pick) {
+        if (
+          localStorage.getItem("folio-browser-mock:pick-folder-reset-scroll") === "1" &&
+          typeof document !== "undefined"
+        ) {
+          const body = document.querySelector<HTMLElement>(".side-body");
+          if (body) {
+            // 模拟选择框抢焦点把树夹到顶部；等两帧确保 scroll 事件已落进 UI 层。
+            // 用户滚动的标记由测试在选择框打开前打出（真实场景是滚完才点按钮）。
+            body.scrollTop = 0;
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          }
+        }
+        return pick;
+      }
+    }
+  } catch {
+    /* localStorage 不可用：走默认路径 */
+  }
   return "browser://library";
 }
 

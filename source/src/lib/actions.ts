@@ -421,9 +421,15 @@ async function doOpenFolderByPath(s: Store, raw: string, opts: OpenFolderOpts): 
 }
 
 export async function pickFolderAndScan(s: Store) {
-  const ps = await pickPaths("dir");
-  if (!ps?.length) return;
-  await openFolderByPath(s, ps[0], { rescanSame: true });
+  // 原生选择框打开前先记住文档库树的滚动位置：选择框抢焦点/扫描都可能把树夹回顶部。
+  ui.holdLibScroll();
+  try {
+    const ps = await pickPaths("dir");
+    if (!ps?.length) return;
+    await openFolderByPath(s, ps[0], { rescanSame: true });
+  } finally {
+    ui.finishLibScrollHold(); // 取消选择也回填；换库根时由 takeLibScrollRestore 丢弃
+  }
 }
 
 export async function quitApp(s: Store) {

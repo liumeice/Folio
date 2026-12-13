@@ -188,3 +188,76 @@ test("文档库：打开文件期间树被夹回顶部，下一帧回到点击�
   await page.waitForTimeout(400);
   expect(await body.evaluate((el) => el.scrollTop)).toBe(before);
 });
+
+/* 回归（2026-12-13）：切到其他侧栏再回到「文件夹」，目录树滚动位置保留；
+ * 同库根刷新（根目录刷新钮 / 重新打开同一文件夹）也不得把树滚回顶部。 */
+async function seedLibraryScroll(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const docs: { id: number; path: string; fileName: string; src: string; mtime: number }[] = [];
+    let id = 100;
+    for (let i = 0; i < 40; i++) {
+      const name = `z-root-${String(i).padStart(2, "0")}.md`;
+      docs.push({
+        id: id++,
+        path: `demo/${name}`,
+        fileName: name,
+        src: `# ${name}\n\nbody\n`,
+        mtime: Date.now() / 1000,
+      });
+    }
+    localStorage.setItem("folio-browser-mock", JSON.stringify(docs));
+    localStorage.setItem("folio-browser-mock:roots", JSON.stringify(["demo"]));
+    localStorage.setItem(
+      "folio:sessionTabs",
+      JSON.stringify({ paths: ["demo/z-root-00.md"], active: "demo/z-root-00.md" }),
+    );
+    localStorage.removeItem("folio:tabsEmpty");
+  });
+  await page.reload();
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  await page.locator(".rail button").nth(1).click();
+  const body = page.locator(".side-body");
+  await expect(body.locator(".tf").first()).toBeVisible();
+  // 必须用真实滚轮（UI 层只在用户输入后的 scroll 才记住位置）
+  const box = await body.boundingBox();
+  if (!box) throw new Error("side body has no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 2000);
+  await page.waitForTimeout(300);
+  const top = await body.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  return { body, top };
+}
+
+test("文档库：切到其他侧栏再回来，目录树滚动位置保留", async ({ page }) => {
+  const { body, top } = await seedLibraryScroll(page);
+  await page.locator(".rail button").nth(2).click(); // 最近打开
+  await page.waitForTimeout(200);
+  await page.locator(".rail button").nth(1).click(); // 回到文件夹
+  await expect(body.locator(".tf").first()).toBeVisible();
+  await expect.poll(async () => body.evaluate((el) => el.scrollTop)).toBe(top);
+});
+
+test("文档库：同库根刷新后，目录树滚动位置保留", async ({ page }) => {
+  const { body, top } = await seedLibraryScroll(page);
+  await page.locator("#lib-rescan").click();
+  await expect.poll(async () => body.evaluate((el) => el.scrollTop)).toBe(top);
+});
+
+/* 回归（2026-12-13）：原生「打开文件夹」选择框抢/还焦点可能把树滚回顶部，
+ * 甚至用户取消选择也会发生。选择框打开前的快照必须能回填（含取消）。 */
+test("文档库：打开文件夹选择框把树夹回顶部后，关闭时恢复位置", async ({ page }) => {
+  const { body, top } = await seedLibraryScroll(page);
+  await page.evaluate(() => {
+    localStorage.setItem("folio-browser-mock:pick-folder", "demo");
+    localStorage.setItem("folio-browser-mock:pick-folder-reset-scroll", "1");
+  });
+  // 模拟“刚滚完就点打开文件夹”：用户滚动窗口仍在，选择框把树夹到 0 的
+  // scroll 事件会被误当成用户滚动；必须靠打开选择框前的快照回填。
+  await body.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 0 }));
+  });
+  await page.locator("#lib-root-chip").click();
+  await expect.poll(async () => body.evaluate((el) => el.scrollTop), { timeout: 8_000 }).toBe(top);
+});

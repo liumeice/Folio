@@ -5,6 +5,44 @@ async function openTranslate(page: import("@playwright/test").Page) {
   await expect(page.locator(".tr3-win")).toBeVisible();
 }
 
+/** 单文档翻译的种子数据：源文档 + mock 会产出的译文（让自动打开/按钮打开都能命中）。 */
+async function seedDocTranslation(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("folio-browser-mock:settings", JSON.stringify({ language: "zh-CN" }));
+    localStorage.setItem("folio-browser-mock:roots", JSON.stringify(["demo"]));
+    localStorage.setItem(
+      "folio-browser-mock",
+      JSON.stringify([
+        { id: 9101, path: "demo/welcome.md", fileName: "welcome.md", src: "# Welcome\n\nbody\n", mtime: 1797000000 },
+        {
+          id: 9102,
+          path: "demo/welcome.en.md",
+          fileName: "welcome.en.md",
+          src: "# Welcome\n\nbody\n",
+          mtime: 1797000001,
+        },
+      ]),
+    );
+    localStorage.setItem(
+      "folio:sessionTabs",
+      JSON.stringify({ paths: ["demo/welcome.md"], active: "demo/welcome.md" }),
+    );
+    localStorage.removeItem("folio:tabsEmpty");
+  });
+  await page.reload();
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  await openTranslate(page);
+}
+
+async function startDocTranslation(page: import("@playwright/test").Page) {
+  await page.locator(".tr3-btn.primary", { hasText: "开始翻译" }).click();
+  const confirm = page.getByRole("button", { name: "确认并开始" });
+  await expect(confirm).toBeVisible();
+  await confirm.click();
+  await expect(page.locator("#trDone")).toHaveClass(/on/, { timeout: 10_000 });
+}
+
 test("无文档时翻译对话框显示未就绪", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => {
@@ -93,4 +131,18 @@ test("文件夹翻译进行中：清单可浏览全部 260 个文件", async ({ 
     el.scrollTop = el.scrollHeight;
   });
   await expect(page.locator("#trRunning .tr3-chunk-row", { hasText: "f-259.md" })).toBeVisible();
+});
+
+/* 回归（2026-12-13 需求方定夺）：单文档翻译完成不再自动打开译文。
+ * 完成页保留「打开新文档」按钮，由用户手动打开；对话框不会被页签切换打断。 */
+test("单文档翻译：完成后不自动打开译文，按钮手动打开", async ({ page }) => {
+  await seedDocTranslation(page);
+  await startDocTranslation(page);
+  // 完成页出现时仍停留在源文档页签
+  await expect(page.locator(".tab.on")).toHaveText(/welcome\.md/);
+  const openBtn = page.locator(".tr3-foot .tr3-btn", { hasText: "打开新文档" });
+  await expect(openBtn).toBeVisible();
+  await openBtn.click();
+  await expect(page.locator(".tr3-win")).not.toBeVisible();
+  await expect(page.locator(".tab.on")).toContainText("welcome.en.md");
 });
