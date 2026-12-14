@@ -152,7 +152,8 @@ export interface Settings {
   translation: TranslationSettings;
 }
 
-export type SearchScope = "current" | "library";
+/** current=当前文档；folder=打开的文件夹（目录树库成员）；library=全部已登记文档 */
+export type SearchScope = "current" | "folder" | "library";
 
 export interface SearchQuery {
   text: string;

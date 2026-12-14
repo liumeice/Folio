@@ -21,8 +21,9 @@ export function openSettings(group?: string) {
 export const [searchOpen, setSearchOpen] = createSignal(false);
 /** 阅读窗「搜索文中」预填词：SearchPalette 打开时消费一次（空串=不预填） */
 export const [searchSeed, setSearchSeed] = createSignal("");
-// 默认范围与原型一致：当前文档（「全部已登记」= 库成员 + 仅在最近打开里的文件，右侧芯片显式切换）
-export const [searchScope, setSearchScope] = createSignal<"current" | "library">("current");
+// 默认范围与原型一致：当前文档。右侧三段显式切换：
+// 当前文档 / 打开的文件夹（目录树库成员） / 全部已登记（库成员 + 仅在最近打开里的文件）
+export const [searchScope, setSearchScope] = createSignal<"current" | "folder" | "library">("current");
 export const [keysOpen, setKeysOpen] = createSignal(false);
 export const [aboutOpen, setAboutOpen] = createSignal(false);
 export const [propsOpen, setPropsOpen] = createSignal(false);
@@ -167,31 +168,66 @@ export function softOpenLibrary(keys: Iterable<string>) {
  * 按库根记录：切回文件夹面板时恢复；换了库根（新树）则作废旧位置。
  * 用普通变量而不是信号——只在面板挂载/同库重扫完成时读一次，滚动路径上不触发渲染。 */
 let libScroll: { root: string | null; top: number } = { root: null, top: 0 };
-/** 用户主动滚动的时间窗（wheel/触摸/拖滚动条/键盘）。只有窗内的 scroll 才更新位置，
+/** 面板挂载时登记的滚动宿主：快照直接读真实 DOM，避免记忆值被此前的程序性滚动污染。 */
+let libScrollHost: { el: HTMLElement; root: () => string | null } | null = null;
+/** 用户输入后的记忆窗口（wheel/触摸/拖滚动条/键盘）。只有窗内的 scroll 才更新位置，
  *  避免树行重建时引擎把 scrollTop 夹到 0 又被当成“用户滚到了顶部”。 */
 let libScrollUserUntil = 0;
+/** 真正发生滚动的时间窗：点击/按键只打开上面那个窗口，不代表用户滚动过。
+ *  行重建的自动回填只避让“确实在滚动”，不避让“刚点了一下”。 */
+let libScrollScrollingUntil = 0;
 /** 「打开文件夹」原生选择框打开前的快照：对话框抢/还焦点可能让 WebView 把树滚回顶部，
  *  期间产生的 scroll 不能覆盖它；用户自己滚动则作废（以新位置为准）。 */
 let libScrollHold: { root: string | null; top: number } | null = null;
-/** 选择框/同库重扫结束后的一次性回填请求（取消对话框也要回填）。 */
+/** 选择框/重扫结束后的一次性回填请求（取消对话框也要回填）。 */
 let libScrollRestore: { root: string | null; top: number } | null = null;
+/** 回填后的短时护栏：焦点延迟归还 / 扫描后的布局重建可能在回填之后才把树夹到 0，
+ *  这段时间内任何非用户 scroll 都拉回快照位置（超出即失效，不长期占用滚动）。 */
+let libScrollGuard: { root: string | null; top: number; until: number } | null = null;
+const LIB_SCROLL_GUARD_MS = 2000;
+/** 单调时钟：桌面程序长期运行可能遇到系统时间跳变，不能再用 Date.now 判断时间窗。 */
+const scrollNow = () => performance.now();
 const [libScrollRestoreReq, setLibScrollRestoreReq] = createSignal(0);
 
 export { libScrollRestoreReq };
 
-export function markLibScrollUserInput() {
-  libScrollUserUntil = Date.now() + 600;
-  libScrollHold = null; // 用户自己滚了：以新位置为准
-  libScrollRestore = null; // 同时作废尚未消费的一次性回填
+/** 面板挂载/卸载时登记滚动元素与当前库根；快照直接以它为准。 */
+export function bindLibScrollHost(el: HTMLElement, root: () => string | null) {
+  libScrollHost = { el, root };
+}
+
+export function unbindLibScrollHost(el: HTMLElement) {
+  if (libScrollHost?.el === el) libScrollHost = null;
+}
+
+function snapshotLibScroll(): { root: string | null; top: number } {
+  if (libScrollHost) return { root: libScrollHost.root(), top: libScrollHost.el.scrollTop };
+  return { root: libScroll.root, top: libScroll.top };
+}
+
+/** 用户开始滚动（wheel/触摸/拖滚动条/键盘翻页）：旧快照、回填请求与护栏立即作废，
+ *  以用户的新位置为准。仅“点击行”不调用——点击造成的行重建不是用户滚动。 */
+export function markLibScrollUserScroll() {
+  libScrollUserUntil = scrollNow() + 600;
+  libScrollHold = null;
+  libScrollRestore = null;
+  libScrollGuard = null;
 }
 
 /** 只是延长“用户正在滚动”的窗口（连续 scroll/惯性），不动选择框前快照。 */
 export function extendLibScrollUserWindow() {
-  libScrollUserUntil = Date.now() + 600;
+  const until = scrollNow() + 600;
+  libScrollUserUntil = until;
+  libScrollScrollingUntil = until;
 }
 
 export function libScrollUserActive(): boolean {
-  return Date.now() < libScrollUserUntil;
+  return scrollNow() < libScrollUserUntil;
+}
+
+/** 用户最近确实滚动过（不是只点了一下）。 */
+export function libScrollScrolling(): boolean {
+  return scrollNow() < libScrollScrollingUntil;
 }
 
 export function rememberLibScroll(root: string | null, top: number) {
@@ -199,15 +235,20 @@ export function rememberLibScroll(root: string | null, top: number) {
 }
 
 export function holdLibScroll() {
-  libScrollHold = { root: libScroll.root, top: libScroll.top };
+  // 直接读真实 scrollTop：libScroll 可能已被上一次对话框的程序性滚动污染。
+  const h = snapshotLibScroll();
+  libScrollHold = h;
+  libScroll = { ...h }; // 快照同时成为最新记忆值
 }
 
 export function finishLibScrollHold() {
   // 没有用户滚动时 libScroll 可能已被“夹到顶部”，优先用打开选择框前的快照。
   // hold 保留到一次性回填被消费：晚到的 scroll 事件也不能再把它覆盖掉。
-  const h = libScrollHold ?? { root: libScroll.root, top: libScroll.top };
+  const h = libScrollHold ?? snapshotLibScroll();
   libScrollHold = h;
+  libScroll = { ...h };
   libScrollRestore = { ...h };
+  libScrollGuard = { ...h, until: scrollNow() + LIB_SCROLL_GUARD_MS };
   setLibScrollRestoreReq((n) => n + 1);
 }
 
@@ -216,12 +257,32 @@ export function takeLibScrollRestore(root: string | null): number | null {
   const r = libScrollRestore;
   libScrollRestore = null;
   libScrollHold = null;
-  return r && r.root === root ? r.top : null;
+  if (r && r.root === root) {
+    // 继续用短时护栏兜住“回填之后才到达”的焦点滚动/布局夹取。
+    libScrollGuard = { root, top: r.top, until: scrollNow() + LIB_SCROLL_GUARD_MS };
+    libScroll = { root, top: r.top };
+    return r.top;
+  }
+  libScrollGuard = null; // 换了库根：旧位置作废
+  return null;
 }
 
-/** 该库根上次的滚动位置；选择框打开期间优先用快照。没有记录（或换了库根）返回 null。 */
+/** 护栏中的目标位置；不同类型根或已过期返回 null。 */
+export function libScrollGuardFor(root: string | null): number | null {
+  if (libScrollHold && libScrollHold.root === root) return libScrollHold.top;
+  if (!libScrollGuard || libScrollGuard.root !== root) return null;
+  if (scrollNow() > libScrollGuard.until) {
+    libScrollGuard = null;
+    return null;
+  }
+  return libScrollGuard.top;
+}
+
+/** 该库根上次的滚动位置；选择框/回填护栏期间优先用快照。没有记录（或换了库根）返回 null。 */
 export function libScrollFor(root: string | null): number | null {
   if (libScrollHold && libScrollHold.root === root) return libScrollHold.top;
+  const guard = libScrollGuardFor(root);
+  if (guard != null) return guard;
   return libScroll.root === root ? libScroll.top : null;
 }
 

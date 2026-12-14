@@ -98,7 +98,7 @@ test("文档库：长会话打开多个分支后点下方文件，滚动位置�
     await page.keyboard.press("Control+f");
     const inp = page.locator("#search-input");
     await expect(inp).toBeVisible();
-    await page.locator(".pal-scope button").nth(1).click(); // 全部文档
+    await page.locator(".pal-scope button").nth(2).click(); // 全部文档
     await inp.fill(name);
     const hit = page.locator("#search-results .hit").first();
     await expect(hit).toBeVisible();
@@ -189,6 +189,62 @@ test("文档库：打开文件期间树被夹回顶部，下一帧回到点击�
   expect(await body.evaluate((el) => el.scrollTop)).toBe(before);
 });
 
+/* 回归（2026-12-14 全面排查）：展开/收起文件夹同样会整批重建行列表，
+ * WebView2 夹取 scrollTop 的时序问题与点文件一致——点击瞬间的位置必须锚定。 */
+test("文档库：展开/收起文件夹期间树被夹回顶部，下一帧回到点击位置", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const docs: { id: number; path: string; fileName: string; src: string; mtime: number }[] = [];
+    let id = 100;
+    for (const dir of ["a", "b", "c"]) {
+      for (let i = 0; i < 30; i++) {
+        const name = `f-${dir}-${String(i).padStart(2, "0")}.md`;
+        docs.push({
+          id: id++,
+          path: `demo/${dir}/${name}`,
+          fileName: name,
+          src: `# ${name}\n\nbody\n`,
+          mtime: Date.now() / 1000,
+        });
+      }
+    }
+    localStorage.setItem("folio-browser-mock", JSON.stringify(docs));
+    localStorage.setItem("folio-browser-mock:roots", JSON.stringify(["demo"]));
+    localStorage.setItem(
+      "folio:sessionTabs",
+      JSON.stringify({ paths: ["demo/a/f-a-00.md"], active: "demo/a/f-a-00.md" }),
+    );
+    localStorage.removeItem("folio:tabsEmpty");
+  });
+  await page.reload();
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  await page.locator(".rail button").nth(1).click();
+  const body = page.locator(".side-body");
+  await expect(body.locator(".tf.dir").first()).toBeVisible();
+
+  // 当前文档在 a 下，a 已由 reveal 自动展开；再展开 b、c 让树足够高
+  for (const dir of ["b", "c"]) {
+    await body.locator(".tf.dir", { hasText: dir }).first().click();
+  }
+  await expect(body.locator(".tf").nth(60)).toBeVisible();
+  await body.evaluate((el) => {
+    el.scrollTop = 800;
+  });
+  const before = await body.evaluate((el) => el.scrollTop);
+  expect(before).toBeGreaterThan(0);
+
+  // 收起 b：同一任务里模拟引擎把滚动夹回顶部，下一帧应回到点击位置
+  await page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>(".side-body .tf.dir")];
+    const row = rows.find((el) => el.querySelector(".nm")?.textContent === "b");
+    row?.click();
+    const box = document.querySelector<HTMLElement>(".side-body");
+    if (box) box.scrollTop = 0;
+  });
+  await page.waitForTimeout(400);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(before);
+});
+
 /* 回归（2026-12-13）：切到其他侧栏再回到「文件夹」，目录树滚动位置保留；
  * 同库根刷新（根目录刷新钮 / 重新打开同一文件夹）也不得把树滚回顶部。 */
 async function seedLibraryScroll(page: import("@playwright/test").Page) {
@@ -242,6 +298,35 @@ test("文档库：切到其他侧栏再回来，目录树滚动位置保留", as
 test("文档库：同库根刷新后，目录树滚动位置保留", async ({ page }) => {
   const { body, top } = await seedLibraryScroll(page);
   await page.locator("#lib-rescan").click();
+  await expect.poll(async () => body.evaluate((el) => el.scrollTop)).toBe(top);
+});
+
+/* 回归（2026-12-14 再次反馈）：慢速原生选择框期间用户滚动窗口已过期，
+ * 选择框/焦点归还产生的程序性 scroll 不得污染“用户位置”；
+ * 回填后的短时护栏要兜住迟到的回滚，护栏过期后切面板仍恢复快照位置。 */
+test("文档库：慢速打开文件夹后，滚动记忆不被程序性 scroll 污染", async ({ page }) => {
+  const { body, top } = await seedLibraryScroll(page);
+  await page.evaluate(() => {
+    localStorage.setItem("folio-browser-mock:pick-folder", "demo");
+    localStorage.setItem("folio-browser-mock:pick-folder-reset-scroll", "1");
+    localStorage.setItem("folio-browser-mock:pick-folder-wait", "700");
+  });
+  await page.locator("#lib-root-chip").click();
+  await expect.poll(async () => body.evaluate((el) => el.scrollTop), { timeout: 8_000 }).toBe(top);
+
+  // 焦点延迟归还：回填之后再把树夹到 0，短时护栏应拉回
+  await page.waitForTimeout(800);
+  await body.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect.poll(async () => body.evaluate((el) => el.scrollTop)).toBe(top);
+
+  // 护栏过期后切走再切回：记忆值必须仍是快照位置（旧实现会被 0 污染）
+  await page.waitForTimeout(2_300);
+  await page.locator(".rail button").nth(2).click(); // 最近打开
+  await page.waitForTimeout(200);
+  await page.locator(".rail button").nth(1).click(); // 回到文件夹
+  await expect(body.locator(".tf").first()).toBeVisible();
   await expect.poll(async () => body.evaluate((el) => el.scrollTop)).toBe(top);
 });
 

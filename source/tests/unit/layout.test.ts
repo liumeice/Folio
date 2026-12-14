@@ -3,7 +3,23 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CENTER_MIN, clampSide, SIDE_DEFAULT, SIDE_MAX_STATIC, SIDE_MIN, sideMax } from "../../src/lib/layout.ts";
+import {
+  CENTER_MIN,
+  clampSide,
+  clampSrTree,
+  SIDE_DEFAULT,
+  SIDE_MAX_STATIC,
+  SIDE_MIN,
+  SR_LIST_MIN,
+  SR_PAL_MIN_H,
+  SR_PAL_MIN_W,
+  SR_TREE_DEFAULT,
+  SR_TREE_MAX_STATIC,
+  SR_TREE_MIN,
+  sideMax,
+  srPalBounds,
+  srTreeMax,
+} from "../../src/lib/layout.ts";
 
 test("缺省与非法值都落到合法区间", () => {
   assert.equal(clampSide(null, 1280), SIDE_DEFAULT);
@@ -33,6 +49,41 @@ test("拖动区间始终单调：下限 ≤ 任意夹紧值 ≤ 上限", () => {
       assert.ok(px >= SIDE_MIN && px <= sideMax(w), `${w}/${v} → ${px} 越界`);
     }
   }
+});
+
+test("搜索左树宽度：默认/越界/右栏最小宽度", () => {
+  assert.equal(clampSrTree(null, 760), SR_TREE_DEFAULT);
+  assert.equal(clampSrTree(undefined, 760), SR_TREE_DEFAULT);
+  assert.equal(clampSrTree(0, 760), SR_TREE_MIN, "负数/过小 → 下限");
+  assert.equal(clampSrTree(9999, 760), 760 - SR_LIST_MIN, "给右栏留出最小宽度");
+  assert.equal(clampSrTree(9999, 2000), SR_TREE_MAX_STATIC, "再宽也不超过静态上限");
+  assert.equal(clampSrTree(260.4, 760), 260, "四舍五入取整");
+});
+
+test("搜索左树宽度：拖动区间始终覆盖默认值且不挤掉结果栏", () => {
+  for (const body of [420, 600, 760, 860]) {
+    for (const v of [0, 139, 140, 210, 520, 560, 1200]) {
+      const px = clampSrTree(v, body);
+      assert.ok(px >= SR_TREE_MIN && px <= srTreeMax(body), `${body}/${v} → ${px} 越界`);
+      assert.ok(body - px >= Math.min(SR_LIST_MIN, body - SR_TREE_MIN), `${body}/${v} → 右栏被挤没`);
+    }
+    assert.ok(srTreeMax(body) >= SR_TREE_DEFAULT || body < SR_TREE_DEFAULT + SR_LIST_MIN);
+  }
+});
+
+test("搜索对话框尺寸边界：窗口越大上限越宽，窄窗口下限自动让位", () => {
+  const wide = srPalBounds(1280, 820);
+  assert.equal(wide.maxW, Math.min(1280 - 80, Math.floor(1280 * 0.92)));
+  assert.equal(wide.maxH, 820 - 136);
+  assert.equal(wide.minW, SR_PAL_MIN_W);
+  assert.equal(wide.minH, SR_PAL_MIN_H);
+
+  const small = srPalBounds(600, 400);
+  assert.ok(small.minW <= small.maxW && small.minH <= small.maxH, "窄窗口 min 不得大于 max");
+  assert.equal(small.maxH, Math.max(220, 400 - 136));
+
+  const tiny = srPalBounds(320, 240);
+  assert.ok(tiny.maxW >= 320 && tiny.minW <= tiny.maxW);
 });
 
 test("applySide：唯一生效路径写 --w-side 像素值", async () => {

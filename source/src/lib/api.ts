@@ -512,6 +512,9 @@ async function apiPickFolder(): Promise<string | null> {
             // 用户滚动的标记由测试在选择框打开前打出（真实场景是滚完才点按钮）。
             body.scrollTop = 0;
             await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            // 可选延迟：模拟原生选择框停留较久，用户滚动窗口在选择框期间过期。
+            const wait = Number(localStorage.getItem("folio-browser-mock:pick-folder-wait") || 0);
+            if (wait > 0) await new Promise<void>((r) => setTimeout(r, wait));
           }
         }
         return pick;
@@ -1116,11 +1119,13 @@ const mock = {
     const ql = q.text.trim().toLowerCase();
     if (!ql) return [];
     const limit = q.limit ?? 200;
-    // 全库概览：每个文件一条，count=该文件总次数（与 Rust search 的 Library 分支同口径）；
+    // 概览范围：每个文件一条，count=该文件总次数（与 Rust search 的 Folder/Library 分支同口径）；
+    // folder=只在库成员（目录树）里搜；library=全部已登记条目（含仅最近打开的文件）。
     // 选中文件的逐行结果由 SearchPalette 再发 Current 请求。
-    if (q.scope === "library") {
+    if (q.scope === "folder" || q.scope === "library") {
       const out: SearchHit[] = [];
-      for (const d of this.docs()) {
+      const pool = q.scope === "folder" ? this.docs().filter((d) => mockMembership(d)) : this.docs();
+      for (const d of pool) {
         if (out.length >= limit) break;
         const all = collectMockDocHits(d, ql, Number.POSITIVE_INFINITY);
         const first = all[0];

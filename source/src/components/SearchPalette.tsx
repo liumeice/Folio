@@ -1,9 +1,10 @@
 /* 命令面板（FR-6）：输入即搜（防抖 200ms，首字符立即）、文档→§ 分组、
  * 标题命中=分组头即结果行、Enter/F3 循环、跳转先退出编辑（v1 P0-3）。 */
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { api } from "../lib/api";
 import { locale, t, tp } from "../lib/i18n";
 import { formatNumber } from "../lib/i18n/format";
+import { clampSrTree, SR_TREE_DEFAULT, SR_TREE_MIN, STEP, srPalBounds, srTreeMax } from "../lib/layout";
 import { buildLibTree, type DirNode } from "../lib/libtree";
 import { escapeHtml, renderSnippet } from "../lib/md";
 import { useStore } from "../lib/store";
@@ -19,8 +20,15 @@ const [fileLoading, setFileLoading] = createSignal(false);
 const [libraryQuery, setLibraryQuery] = createSignal(""); // 左树概览对应的查询词
 const [selectedDoc, setSelectedDoc] = createSignal<number | null>(null); // 全库模式左树选中的文档
 const [sel, setSel] = createSignal(-1); // -1 = 不默认选中任何结果；首次 ↑/↓ 才落选
+const [treeWidth, setTreeWidth] = createSignal(SR_TREE_DEFAULT); // 搜索左树宽度：会话内保留，松手不落库
+// 对话框本体尺寸：null = 跟随 CSS 默认（单栏 760 / 双栏 860、高度自适应）
+const [palWidth, setPalWidth] = createSignal<number | null>(null);
+const [palHeight, setPalHeight] = createSignal<number | null>(null);
 // 空闲状态跟随范围（untrack：语言 effect 只跟 locale，不因切范围把结果状态刷回 idle）
-const idleStatus = () => t(untrack(ui.searchScope) === "library" ? "sr.scope.idleAll" : "sr.scope.idle");
+const idleStatus = () => {
+  const scope = untrack(ui.searchScope);
+  return t(scope === "folder" ? "sr.scope.idleFolder" : scope === "library" ? "sr.scope.idleAll" : "sr.scope.idle");
+};
 const [status, setStatus] = createSignal(idleStatus());
 let inputEl!: HTMLInputElement;
 let debTimer: number | undefined;
@@ -70,6 +78,22 @@ function pickSearchDoc(
 
 export default function SearchPalette() {
   const s = useStore();
+  let bodyEl: HTMLDivElement | undefined;
+  let palEl: HTMLDivElement | undefined;
+  let splitDetach: ((ev?: PointerEvent) => void) | null = null;
+  let palDetach: ((ev?: PointerEvent) => void) | null = null;
+  const [treeDragging, setTreeDragging] = createSignal(false);
+  const [palResizing, setPalResizing] = createSignal(false);
+  /** 按当前双栏宽度夹紧左树；拖动/键盘/窗口缩放共用 */
+  const clampTree = (px: number) => clampSrTree(px, bodyEl?.clientWidth ?? 0);
+  /** 对话框宽高夹紧到当前窗口可用区域 */
+  function clampPal(w: number, h: number) {
+    const b = srPalBounds(innerWidth, innerHeight);
+    return {
+      w: Math.round(Math.min(Math.max(w, b.minW), b.maxW)),
+      h: Math.round(Math.min(Math.max(h, b.minH), b.maxH)),
+    };
+  }
   // 全库双栏：左树只列本次查询有命中的文件；无关键词/无命中时保持空白（双栏框架仍在）
   const matchedDocs = createMemo(() => {
     const ids = new Set(hits().map((h) => h.docId));
@@ -82,11 +106,14 @@ export default function SearchPalette() {
     return m;
   });
   // 右侧只渲染左树选中文件的逐行命中；单文档范围直接用全部命中。
-  // 全库概览的 hits 只负责文件/计数，不能拿来当结果列表（大文件会把其余文件挤掉）。
+  // 概览范围（打开的文件夹 / 全部文档）的 hits 只负责文件/计数，
+  // 不能拿来当结果列表（大文件会把其余文件挤掉）。
   const visibleHits = createMemo(() => {
-    if (ui.searchScope() !== "library") return hits();
+    if (ui.searchScope() === "current") return hits();
     return fileHits();
   });
+  /** 「打开的文件夹」= 存在已登记库根；没有文件夹时该段禁用，不摆无作用的范围 */
+  const folderAvailable = () => s.roots().length > 0;
   // 结果序号=累计出现次数起点（与底部命中条 7 / 80 同一套计数）
   const hitSeqStarts = createMemo(() => {
     let seq = 1;
@@ -97,20 +124,20 @@ export default function SearchPalette() {
     });
   });
   createEffect(() => {
-    if (!ui.searchOpen() || ui.searchScope() !== "library") return;
+    if (!ui.searchOpen() || ui.searchScope() === "current") return;
     const rows = treeRows();
     const cur = selectedDoc();
     const inTree = cur != null && rows.some((r) => r.kind === "file" && r.doc.id === cur);
     if (!inTree) setSelectedDoc(pickSearchDoc(rows, hits(), s.current()?.meta.id ?? null, null));
   });
-  // 全库模式：左树概览只到文件级；选中文件后再按 Current 范围取该文件的完整逐行结果
+  // 概览范围：左树只到文件级；选中文件后再按 Current 范围取该文件的完整逐行结果
   createEffect(() => {
     const open = ui.searchOpen();
     const scope = ui.searchScope();
     const text = query().trim();
     const overview = libraryQuery();
     const id = selectedDoc();
-    if (!open || scope !== "library" || !text || text !== overview || id == null) {
+    if (!open || scope === "current" || !text || text !== overview || id == null) {
       fileSeq++; // 作废在途请求，避免旧文件结果晚到
       setFileHits([]);
       setFileLoading(false);
@@ -119,6 +146,39 @@ export default function SearchPalette() {
     loadFileHits(id, text);
   });
 
+  createEffect(() => {
+    const open = ui.searchOpen();
+    const hasRoots = folderAvailable();
+    if (!open || hasRoots) return;
+    // 文件夹被关闭/库根尚未建立：从「打开的文件夹」回退到当前文档
+    if (untrack(ui.searchScope) !== "folder") return;
+    queueMicrotask(() => setScope("current"));
+  });
+  // 打开对话框/切到双栏范围/拖动对话框宽度：按当前宽度重新夹紧左树
+  createEffect(() => {
+    palWidth(); // 对话框本体变宽变窄后，内部分栏也要重新夹紧
+    if (!ui.searchOpen() || ui.searchScope() === "current") return;
+    requestAnimationFrame(() => {
+      if (!ui.searchOpen() || ui.searchScope() === "current") return;
+      const w = clampTree(treeWidth());
+      if (w !== treeWidth()) setTreeWidth(w);
+    });
+  });
+  onMount(() => {
+    const onResize = () => {
+      // 窗口缩窄后对话框尺寸也要回到可用范围
+      if (palWidth() != null || palHeight() != null) {
+        const b = srPalBounds(innerWidth, innerHeight);
+        if (palWidth() != null) setPalWidth(Math.round(Math.min(Math.max(palWidth()!, b.minW), b.maxW)));
+        if (palHeight() != null) setPalHeight(Math.round(Math.min(Math.max(palHeight()!, b.minH), b.maxH)));
+      }
+      if (!ui.searchOpen() || ui.searchScope() === "current") return;
+      const w = clampTree(treeWidth());
+      if (w !== treeWidth()) setTreeWidth(w);
+    };
+    window.addEventListener("resize", onResize);
+    onCleanup(() => window.removeEventListener("resize", onResize));
+  });
   createEffect(() => {
     if (!ui.searchOpen()) return;
     // 从底部命中条返回（或命中条仍在时再次打开）→ 选中项对齐当前命中；否则不预选
@@ -156,7 +216,7 @@ export default function SearchPalette() {
       setHits([]);
       setSel(-1);
       setLibraryQuery("");
-      if (ui.searchScope() === "library") {
+      if (ui.searchScope() !== "current") {
         setSelectedDoc(pickSearchDoc(treeRows(), [], s.current()?.meta.id ?? null, selectedDoc()));
       }
       setStatus(idleStatus());
@@ -177,13 +237,13 @@ export default function SearchPalette() {
           text,
           scope,
           docId: scope === "current" ? (s.current()?.meta.id ?? 0) : null,
-          limit: scope === "library" ? LIB_FILE_LIMIT : SEARCH_HIT_LIMIT,
+          limit: scope === "current" ? SEARCH_HIT_LIMIT : LIB_FILE_LIMIT,
           src,
         });
         if (seq !== querySeq) return; // 旧请求：结果作废，不覆盖新查询
         setHits(r);
         setSel(-1);
-        if (scope === "library") {
+        if (scope !== "current") {
           setSelectedDoc(pickSearchDoc(treeRows(), r, s.current()?.meta.id ?? null, selectedDoc()));
           setLibraryQuery(text); // 文件级概览就绪 → 触发选中文件的逐行加载
         } else {
@@ -192,9 +252,10 @@ export default function SearchPalette() {
         }
         const total = r.reduce((a, h) => a + h.count, 0);
         // UI-11：状态文案不许说谎——当前文档是现算不是 FTS；达上限时明示截断
-        const engine = scope === "library" ? t("sr.scope.all") : t("sr.scope.current");
+        const engine =
+          scope === "folder" ? t("sr.scope.folder") : scope === "library" ? t("sr.scope.all") : t("sr.scope.current");
         const capped =
-          scope === "library"
+          scope !== "current"
             ? r.length >= LIB_FILE_LIMIT
               ? t("sr.status.cappedFiles", { limit: formatNumber(LIB_FILE_LIMIT) })
               : ""
@@ -232,7 +293,145 @@ export default function SearchPalette() {
       window.clearTimeout(debTimer);
     }
   });
-  onCleanup(() => window.clearTimeout(debTimer));
+  onCleanup(() => {
+    window.clearTimeout(debTimer);
+    splitDetach?.();
+    palDetach?.();
+  });
+
+  /** 拖动左树右缘：pointermove 合并到 rAF，松手/取消时移除全局监听 */
+  function onSplitDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const from = clampTree(treeWidth());
+    const max = srTreeMax(bodyEl?.clientWidth ?? 0);
+    let lastX = startX;
+    let raf = 0;
+    setTreeDragging(true);
+    document.body.classList.add("sr-col-resizing");
+    const move = (ev: PointerEvent) => {
+      lastX = ev.clientX;
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          setTreeWidth(Math.min(Math.max(from + (lastX - startX), SR_TREE_MIN), max));
+        });
+    };
+    const up = (ev?: PointerEvent) => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      lastX = ev?.clientX ?? lastX;
+      setTreeWidth(Math.min(Math.max(from + (lastX - startX), SR_TREE_MIN), max));
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      setTreeDragging(false);
+      document.body.classList.remove("sr-col-resizing");
+      splitDetach = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    splitDetach = up;
+  }
+  function onSplitKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? STEP * 4 : STEP;
+    let next: number | null = null;
+    if (e.key === "ArrowLeft") next = treeWidth() - step;
+    else if (e.key === "ArrowRight") next = treeWidth() + step;
+    else if (e.key === "Home") next = SR_TREE_DEFAULT;
+    if (next == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setTreeWidth(clampTree(next));
+  }
+
+  /** 右下角拖动：同时调宽高；松手/取消时移除全局监听 */
+  function onPalGripDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const rect = palEl?.getBoundingClientRect();
+    if (!rect) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const fromW = Math.round(rect.width);
+    const fromH = Math.round(rect.height);
+    const b = srPalBounds(innerWidth, innerHeight);
+    let lastX = startX;
+    let lastY = startY;
+    let raf = 0;
+    let moved = false;
+    const apply = () => {
+      // 只改真正拖到的维度：纯水平拖动不把自适应高度钉死，纯垂直拖动也不改宽度
+      const dx = lastX - startX;
+      const dy = lastY - startY;
+      if (dx !== 0) setPalWidth(Math.round(Math.min(Math.max(fromW + dx, b.minW), b.maxW)));
+      if (dy !== 0) setPalHeight(Math.round(Math.min(Math.max(fromH + dy, b.minH), b.maxH)));
+    };
+    setPalResizing(true);
+    document.body.classList.add("pal-resizing");
+    const move = (ev: PointerEvent) => {
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      moved = true;
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          apply();
+        });
+    };
+    const up = (ev?: PointerEvent) => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      if (ev) {
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+      }
+      if (moved) apply();
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      setPalResizing(false);
+      document.body.classList.remove("pal-resizing");
+      palDetach = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    palDetach = up;
+  }
+  function onPalGripKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? STEP * 4 : STEP;
+    let dw = 0;
+    let dh = 0;
+    if (e.key === "ArrowLeft") dw = -step;
+    else if (e.key === "ArrowRight") dw = step;
+    else if (e.key === "ArrowUp") dh = -step;
+    else if (e.key === "ArrowDown") dh = step;
+    else if (e.key === "Home") {
+      e.preventDefault();
+      e.stopPropagation();
+      resetPalSize();
+      return;
+    } else return;
+    e.preventDefault();
+    e.stopPropagation(); // 方向键归缩放把手，不能同时触发全局命中条/阅读快捷键
+    const rect = palEl?.getBoundingClientRect();
+    const curW = palWidth() ?? rect?.width ?? 760;
+    const curH = palHeight() ?? rect?.height ?? 400;
+    const { w, h } = clampPal(curW + dw, curH + dh);
+    if (dw !== 0) setPalWidth(w);
+    if (dh !== 0) setPalHeight(h);
+  }
+  function resetPalSize() {
+    setPalWidth(null);
+    setPalHeight(null);
+  }
 
   function closeSearch() {
     inputEl.blur(); // 关闭后把焦点还给阅读区，↑/↓ 才能切命中而不是继续操作隐藏的结果列表
@@ -298,8 +497,8 @@ export default function SearchPalette() {
   /** 命中条当前出现次数 → 覆盖该次数的结果行；找不到返回 false */
   function syncSelFromHit(scroll: boolean) {
     if (!ui.hitNavVisible()) return false;
-    // 全库模式：命中条只对当前打开的文档有意义；左树选了别的文件时不做跨文件错配
-    if (ui.searchScope() === "library" && selectedDoc() !== s.current()?.meta.id) return false;
+    // 概览范围：命中条只对当前打开的文档有意义；左树选了别的文件时不做跨文件错配
+    if (ui.searchScope() !== "current" && selectedDoc() !== s.current()?.meta.id) return false;
     const occ = ui.hitIdx() + 1;
     const idx = visibleHits().findIndex((h, i) => {
       const start = hitSeqStarts()[i];
@@ -328,8 +527,9 @@ export default function SearchPalette() {
   }
 
   // 范围切换：纯文字分段（与书签色筛选同口径），点当前段不重复检索
-  function setScope(next: "current" | "library") {
+  function setScope(next: "current" | "folder" | "library") {
     if (ui.searchScope() === next) return;
+    if (next === "folder" && !folderAvailable()) return;
     ui.setSearchScope(next);
     fileSeq++;
     setHits([]);
@@ -337,7 +537,7 @@ export default function SearchPalette() {
     setFileLoading(false);
     setLibraryQuery("");
     setSel(-1);
-    if (next === "library") {
+    if (next !== "current") {
       setSelectedDoc(pickSearchDoc(treeRows(), [], s.current()?.meta.id ?? null, selectedDoc()));
     } else {
       setSelectedDoc(null);
@@ -360,7 +560,15 @@ export default function SearchPalette() {
         closeSearch();
       }}
     >
-      <div class="pal" classList={{ lib: ui.searchScope() === "library" }}>
+      <div
+        class="pal"
+        classList={{ lib: ui.searchScope() !== "current", resized: palHeight() != null }}
+        ref={palEl}
+        style={{
+          width: palWidth() != null ? `${palWidth()}px` : undefined,
+          height: palHeight() != null ? `${palHeight()}px` : undefined,
+        }}
+      >
         <div class="pal-in">
           <svg class="ico">
             <use href="#i-search" />
@@ -370,7 +578,13 @@ export default function SearchPalette() {
             ref={inputEl}
             spellcheck="false"
             autocomplete="off"
-            placeholder={ui.searchScope() === "library" ? t("sr.placeholder.all") : t("sr.placeholder.current")}
+            placeholder={
+              ui.searchScope() === "folder"
+                ? t("sr.placeholder.folder")
+                : ui.searchScope() === "library"
+                  ? t("sr.placeholder.all")
+                  : t("sr.placeholder.current")
+            }
             value={query()}
             onInput={(e) => onInput(e.currentTarget.value)}
             onKeyDown={onKey}
@@ -384,6 +598,16 @@ export default function SearchPalette() {
               onClick={() => setScope("current")}
             >
               {t("sr.scope.current")}
+            </button>
+            <button
+              type="button"
+              disabled={!folderAvailable()}
+              classList={{ on: ui.searchScope() === "folder" }}
+              aria-pressed={ui.searchScope() === "folder"}
+              title={folderAvailable() ? t("sr.scope.folderTitle") : t("sr.scope.folderNoRoot")}
+              onClick={() => setScope("folder")}
+            >
+              {t("sr.scope.folder")}
             </button>
             <button
               type="button"
@@ -407,11 +631,12 @@ export default function SearchPalette() {
             </svg>
           </button>
         </div>
-        <div class="sr-body" classList={{ "tree-on": ui.searchScope() === "library" }}>
+        <div class="sr-body" classList={{ "tree-on": ui.searchScope() !== "current" }} ref={bodyEl}>
           <div
             class="sr-tree"
             id="search-tree"
-            hidden={ui.searchScope() !== "library"}
+            hidden={ui.searchScope() === "current"}
+            style={{ width: `${treeWidth()}px` }}
             role="group"
             aria-label={t("sr.fileTree")}
           >
@@ -446,11 +671,34 @@ export default function SearchPalette() {
               }
             </For>
           </div>
+          <Show when={ui.searchScope() !== "current"}>
+            <div
+              class="sr-split"
+              classList={{ dragging: treeDragging() }}
+              role="separator"
+              aria-orientation="vertical"
+              tabindex={0}
+              aria-valuenow={treeWidth()}
+              aria-valuemin={SR_TREE_MIN}
+              aria-valuemax={Math.max(treeWidth(), srTreeMax(bodyEl?.clientWidth ?? 0))}
+              title={t("sr.treeSplitter.hint")}
+              onPointerDown={onSplitDown}
+              onKeyDown={onSplitKey}
+              onDblClick={() => setTreeWidth(clampTree(SR_TREE_DEFAULT))}
+            >
+              <span class="grip" />
+            </div>
+          </Show>
           <div class="pal-list" id="search-results">
             <Show when={!query().trim()}>
               <div class="sr-empty">
                 {t("sr.empty.scope", {
-                  scope: ui.searchScope() === "library" ? t("sr.empty.scopeAll") : t("sr.empty.scopeCurrent"),
+                  scope:
+                    ui.searchScope() === "folder"
+                      ? t("sr.empty.scopeFolder")
+                      : ui.searchScope() === "library"
+                        ? t("sr.empty.scopeAll")
+                        : t("sr.empty.scopeCurrent"),
                 })}
                 <br />
                 {t("sr.empty.hint")}
@@ -461,12 +709,12 @@ export default function SearchPalette() {
                 query().trim() &&
                 !visibleHits().length &&
                 !fileLoading() &&
-                (ui.searchScope() !== "library" || query().trim() === libraryQuery())
+                (ui.searchScope() === "current" || query().trim() === libraryQuery())
               }
             >
               <div class="sr-empty">{t("sr.noResults", { query: escapeHtml(query().trim()) })}</div>
             </Show>
-            <Show when={ui.searchScope() === "library" && query().trim() && fileLoading()}>
+            <Show when={ui.searchScope() !== "current" && query().trim() && fileLoading()}>
               <div class="sr-empty">{t("sr.loadingFile")}</div>
             </Show>
             <For each={visibleHits()}>
@@ -484,7 +732,7 @@ export default function SearchPalette() {
                 </div>
               )}
             </For>
-            <Show when={ui.searchScope() === "library" && fileHits().length >= SEARCH_HIT_LIMIT}>
+            <Show when={ui.searchScope() !== "current" && fileHits().length >= SEARCH_HIT_LIMIT}>
               <div class="sr-empty">{t("sr.fileCapped", { limit: formatNumber(SEARCH_HIT_LIMIT) })}</div>
             </Show>
           </div>
@@ -503,6 +751,17 @@ export default function SearchPalette() {
           <span class="sp" />
           <span>{status()}</span>
         </div>
+        <div
+          class="pal-grip"
+          classList={{ dragging: palResizing() }}
+          role="separator"
+          tabindex={0}
+          title={t("sr.resizeHint")}
+          aria-label={t("sr.resizeHint")}
+          onPointerDown={onPalGripDown}
+          onKeyDown={onPalGripKey}
+          onDblClick={resetPalSize}
+        />
       </div>
     </div>
   );

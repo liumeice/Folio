@@ -11,6 +11,47 @@ export const SIDE_MAX_STATIC = 560;
 export const CENTER_MIN = 680;
 export const STEP = 16; // 键盘方向键步长
 
+/* 搜索对话框「打开的文件夹 / 全部文档」双栏：左树宽度可拖动。
+ * 约束按 .sr-body 的实际宽度算：右栏至少留 SR_LIST_MIN，左树本身不超过 SR_TREE_MAX_STATIC。 */
+export const SR_TREE_MIN = 140;
+export const SR_TREE_DEFAULT = 210; // 与 app.css 的 .sr-tree 初值一致
+export const SR_TREE_MAX_STATIC = 560;
+export const SR_LIST_MIN = 240;
+
+/** 当前对话框宽度下，搜索左树允许的最大宽度 */
+export function srTreeMax(bodyWidth: number): number {
+  return Math.max(SR_TREE_MIN, Math.min(SR_TREE_MAX_STATIC, Math.floor(bodyWidth) - SR_LIST_MIN));
+}
+
+/** 把任意来源的搜索左树宽度夹进合法区间 */
+export function clampSrTree(px: number | null | undefined, bodyWidth: number): number {
+  const v = Math.round(px ?? SR_TREE_DEFAULT);
+  return Math.min(Math.max(v, SR_TREE_MIN), srTreeMax(bodyWidth));
+}
+
+/* 搜索对话框本体尺寸：右下角拖动可同时改宽高。
+ * 边界跟着窗口走：左右各留 40px 遮罩边距、顶部 96 / 底部 40（与 .overlay 的 padding 一致），
+ * 再叠加 max-width:92vw 的旧约束；窄窗口时下限自动让位，避免 min > max。 */
+export const SR_PAL_MIN_W = 560;
+export const SR_PAL_MIN_H = 180;
+export interface SrPalBounds {
+  minW: number;
+  maxW: number;
+  minH: number;
+  maxH: number;
+}
+
+export function srPalBounds(vw: number, vh: number): SrPalBounds {
+  const maxW = Math.max(320, Math.min(Math.floor(vw - 80), Math.floor(vw * 0.92)));
+  const maxH = Math.max(220, Math.floor(vh - 136));
+  return {
+    minW: Math.min(SR_PAL_MIN_W, maxW),
+    maxW,
+    minH: Math.min(SR_PAL_MIN_H, maxH),
+    maxH,
+  };
+}
+
 /** 当前窗口宽度下，左侧面板允许的最大宽度 */
 export function sideMax(innerWidth: number): number {
   return Math.max(SIDE_MIN, Math.min(SIDE_MAX_STATIC, Math.floor(innerWidth) - CENTER_MIN));

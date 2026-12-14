@@ -494,14 +494,16 @@ pub fn search(db: &Arc<Db>, q: &SearchQuery) -> Result<Vec<SearchHit>> {
             };
             hits = folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, &src, &q.text, limit as usize);
         }
-        SearchScope::Library => {
-            // 全库概览：**每个文件只回一条**，count 改为该文件总出现次数。
-            // 这样大文件不会用逐行命中吃满 limit、把其他文件挤出左树；左树计数也随之准确。
-            // 选中文件后，前端用 Current 范围按 docId 单独加载完整逐行结果。
+        SearchScope::Folder | SearchScope::Library => {
+            // Folder（打开的文件夹）= 库成员概览：只回 in_library=1 的文档，与左侧目录树同口径；
+            // Library（全部文档）= 库成员 + 仅在最近打开里的文件。
+            // 两者都**每个文件只回一条**，count 改为该文件总出现次数；选中文件后前端用
+            // Current 范围按 docId 单独加载完整逐行结果。
+            let library_only = matches!(q.scope, SearchScope::Folder);
             match &p {
                 // ≥3 字走 FTS：概览计数直接用索引里的正文，不为 500 个文件逐篇读盘分节。
                 Plan::Fts { match_expr } => {
-                    for (id, total) in db.search_doc_counts(match_expr, &q.text, SEARCH_DOC_CANDIDATES)? {
+                    for (id, total) in db.search_doc_counts(match_expr, &q.text, library_only, SEARCH_DOC_CANDIDATES)? {
                         if hits.len() >= limit as usize {
                             break;
                         }
@@ -528,9 +530,9 @@ pub fn search(db: &Arc<Db>, q: &SearchQuery) -> Result<Vec<SearchHit>> {
                 // 1–2 字：先按字符位图预筛候选，避免 LIKE 全库正文；位图不支持时回退原 LIKE。
                 // 候选有限，保留分节精算（短查询通常候选少）。
                 Plan::Like { pattern, needle } => {
-                    let ids = match db.search_short_doc_ids(needle, SEARCH_DOC_CANDIDATES)? {
+                    let ids = match db.search_short_doc_ids(needle, library_only, SEARCH_DOC_CANDIDATES)? {
                         Some(ids) => ids,
-                        None => db.search_doc_ids(None, Some(pattern), SEARCH_DOC_CANDIDATES)?,
+                        None => db.search_doc_ids(None, Some(pattern), library_only, SEARCH_DOC_CANDIDATES)?,
                     };
                     for id in ids {
                         if hits.len() >= limit as usize {
@@ -954,6 +956,52 @@ mod tests {
         assert_eq!(ha.count, 230, "概览 count 是该文件总出现次数，不是首行次数");
         assert_eq!(hb.count, 1);
         assert_eq!(ha.line, 1, "概览保留首条命中的行号/片段（左树只取文件与计数）");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_search_only_returns_library_members() {
+        // 「打开的文件夹」= 目录树里的库成员（in_library=1）；
+        // 「全部文档」仍包含只打开过、没放进文件夹的文件。
+        let dir = std::env::temp_dir().join("folio-cmd-search-folder");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(&dir.join("f.db")).unwrap());
+        let inside = dir.join("inside.md");
+        let outside = dir.join("outside.md");
+        let inside_src = "# 库内\n\nCLAUDE 段落\n";
+        let outside_src = "# 库外\n\nCLAUDE 段落\n";
+        std::fs::write(&inside, inside_src).unwrap();
+        std::fs::write(&outside, outside_src).unwrap();
+        let a = db.upsert_document(&inside, inside_src, true).unwrap();
+        let b = db.upsert_document(&outside, outside_src, false).unwrap();
+
+        let folder = search(
+            &db,
+            &SearchQuery { text: "CLAUDE".into(), scope: SearchScope::Folder, limit: Some(10), ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(folder.len(), 1, "Folder 范围只回库成员");
+        assert_eq!(folder[0].doc_id, a.id);
+        assert_eq!(folder[0].count, 1);
+
+        // 1–2 字短查询走 doc_chars 位图：同样要按库成员过滤
+        let short = search(
+            &db,
+            &SearchQuery { text: "段落".into(), scope: SearchScope::Folder, limit: Some(10), ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(short.len(), 1, "短查询 Folder 范围也只回库成员");
+        assert_eq!(short[0].doc_id, a.id);
+
+        let all = search(
+            &db,
+            &SearchQuery { text: "CLAUDE".into(), scope: SearchScope::Library, limit: Some(10), ..Default::default() },
+        )
+        .unwrap();
+        let ids: HashSet<i64> = all.iter().map(|h| h.doc_id).collect();
+        assert!(ids.contains(&a.id) && ids.contains(&b.id), "全部文档两个文件都在");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -465,25 +465,36 @@ impl Db {
     }
 
     /// 圈定候选文档 id：FTS(bm25) 或 LIKE。片段由命令层现读文件装配（单点真相=磁盘）。
-    pub fn search_doc_ids(&self, fts_expr: Option<&str>, like: Option<&str>, limit: i64) -> Result<Vec<i64>> {
+    /// `library_only`：只取 `in_library = 1` 的成员（搜索「打开的文件夹」）。
+    pub fn search_doc_ids(
+        &self,
+        fts_expr: Option<&str>,
+        like: Option<&str>,
+        library_only: bool,
+        limit: i64,
+    ) -> Result<Vec<i64>> {
         self.with_read(|c| {
             if let Some(m) = fts_expr {
                 let mut st = c.prepare(
                     "SELECT CAST(doc AS INTEGER) FROM docs_fts WHERE docs_fts MATCH ?1
+                     AND (?3 = 0 OR CAST(doc AS INTEGER) IN (SELECT id FROM documents WHERE in_library = 1))
                      ORDER BY bm25(docs_fts) LIMIT ?2",
                 )?;
-                return st.query_map(params![m, limit], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>();
+                return st
+                    .query_map(params![m, limit, library_only as i64], |r| r.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>();
             }
             if let Some(l) = like {
                 // ESCAPE 字符用参数绑定：SQL 文本里写反斜杠字面量存在解析歧义
                 // （实测报 "ESCAPE expression must be a single character"）
                 let mut st = c.prepare(
                     "SELECT CAST(doc AS INTEGER) FROM docs_fts
-                     WHERE body LIKE ?1 ESCAPE ?3 OR title LIKE ?1 ESCAPE ?3
+                     WHERE (body LIKE ?1 ESCAPE ?3 OR title LIKE ?1 ESCAPE ?3)
+                     AND (?4 = 0 OR CAST(doc AS INTEGER) IN (SELECT id FROM documents WHERE in_library = 1))
                      ORDER BY rowid LIMIT ?2",
                 )?;
                 return st
-                    .query_map(params![l, limit, "\\"], |r| r.get::<_, i64>(0))?
+                    .query_map(params![l, limit, "\\", library_only as i64], |r| r.get::<_, i64>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>();
             }
             Ok(Vec::new())
@@ -493,7 +504,13 @@ impl Db {
     /// 全库概览计数（FTS 路径）：每个命中文档在正文里的出现次数。
     /// 只做统计、不构造片段；左树文件计数与状态栏用它，避免为几十万字库逐篇读盘分节。
     /// 正文列本身含标题行，所以不再叠加 title 列，避免标题被数两次。
-    pub fn search_doc_counts(&self, fts_expr: &str, needle: &str, limit: i64) -> Result<Vec<(i64, i64)>> {
+    pub fn search_doc_counts(
+        &self,
+        fts_expr: &str,
+        needle: &str,
+        library_only: bool,
+        limit: i64,
+    ) -> Result<Vec<(i64, i64)>> {
         let needle = needle.trim();
         if needle.is_empty() {
             return Ok(Vec::new());
@@ -504,10 +521,12 @@ impl Db {
                         (length(body) - length(replace(lower(body), lower(?2), ''))) / length(?2)
                  FROM docs_fts
                  WHERE docs_fts MATCH ?1
+                   AND (?4 = 0 OR CAST(doc AS INTEGER) IN (SELECT id FROM documents WHERE in_library = 1))
                  ORDER BY bm25(docs_fts)
                  LIMIT ?3",
             )?;
-            let rows = st.query_map(params![fts_expr, needle, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows =
+                st.query_map(params![fts_expr, needle, limit, library_only as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
     }
@@ -515,15 +534,25 @@ impl Db {
     /// 1–2 字短查询：按 doc_chars 位图预筛候选文档，避免 `body LIKE '%x%'` 全库扫描。
     /// `None` = 查询长度/字符超出位图范围（或表未就绪），调用方回退 LIKE。
     /// 候选只保证「字出现过」；顺序/完整词由命令层的精确 section 搜索继续验证。
-    pub fn search_short_doc_ids(&self, needle: &str, limit: i64) -> Result<Option<Vec<i64>>> {
+    /// `library_only`：只在库成员里预筛（搜索「打开的文件夹」）。
+    pub fn search_short_doc_ids(&self, needle: &str, library_only: bool, limit: i64) -> Result<Option<Vec<i64>>> {
         let Some(chars) = charbits::query_chars(needle) else { return Ok(None) };
         self.with_read(|c| {
-            let mut st = c.prepare("SELECT doc_id, bitmap FROM doc_chars ORDER BY doc_id")?;
-            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+            let mut st = c.prepare(
+                "SELECT doc_id, bitmap FROM doc_chars
+                 WHERE (?1 = 0 OR doc_id IN (SELECT id FROM documents WHERE in_library = 1))
+                 ORDER BY doc_id",
+            )?;
+            let rows =
+                st.query_map(params![library_only as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
             let all: Vec<(i64, Vec<u8>)> = rows.collect::<rusqlite::Result<_>>()?;
             if all.is_empty() {
                 // 无文档 = 合法空结果；有文档但位图表空 = 迁移未完成，回退 LIKE
-                let docs: i64 = c.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?;
+                let docs: i64 = if library_only {
+                    c.query_row("SELECT count(*) FROM documents WHERE in_library = 1", [], |r| r.get(0))?
+                } else {
+                    c.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?
+                };
                 return Ok(if docs == 0 { Some(Vec::new()) } else { None });
             }
             // 选命中文档最少的字做候选（两字查询取更稀有的那一个），再交给精确搜索
@@ -1109,16 +1138,16 @@ mod tests {
         let b = doc_file(&dir, "b.md", "# B\n\n只有文字");
         let ma = db.upsert_document(&a, "# A\n\n大纲与文档", true).unwrap();
         let mb = db.upsert_document(&b, "# B\n\n只有文字", true).unwrap();
-        assert_eq!(db.search_short_doc_ids("大纲", 64).unwrap().unwrap(), vec![ma.id]);
-        assert_eq!(db.search_short_doc_ids("纲", 64).unwrap().unwrap(), vec![ma.id]);
-        let both = db.search_short_doc_ids("文", 64).unwrap().unwrap();
+        assert_eq!(db.search_short_doc_ids("大纲", false, 64).unwrap().unwrap(), vec![ma.id]);
+        assert_eq!(db.search_short_doc_ids("纲", false, 64).unwrap().unwrap(), vec![ma.id]);
+        let both = db.search_short_doc_ids("文", false, 64).unwrap().unwrap();
         assert!(both.contains(&ma.id) && both.contains(&mb.id), "两篇都含「文」");
-        assert_eq!(db.search_short_doc_ids("猫", 64).unwrap().unwrap(), Vec::<i64>::new());
-        assert!(db.search_short_doc_ids("三字符", 64).unwrap().is_none(), "≥3 字交给 FTS");
+        assert_eq!(db.search_short_doc_ids("猫", false, 64).unwrap().unwrap(), Vec::<i64>::new());
+        assert!(db.search_short_doc_ids("三字符", false, 64).unwrap().is_none(), "≥3 字交给 FTS");
 
         let c = doc_file(&dir, "c.md", "# C\n\nHELLO");
         let mc = db.upsert_document(&c, "# C\n\nHELLO", true).unwrap();
-        assert!(db.search_short_doc_ids("he", 64).unwrap().unwrap().contains(&mc.id), "ASCII 大小写不敏感");
+        assert!(db.search_short_doc_ids("he", false, 64).unwrap().unwrap().contains(&mc.id), "ASCII 大小写不敏感");
     }
 
     #[test]
@@ -1142,13 +1171,13 @@ mod tests {
         let (db, dir) = tmp_db("fts");
         let p = doc_file(&dir, "t.md", "# 大纲与滚动\n\n大纲联动很好用\n");
         db.upsert_document(&p, "# 大纲与滚动\n\n大纲联动很好用\n", true).unwrap();
-        assert_eq!(db.search_doc_ids(Some("\"大纲联动\""), None, 50).unwrap().len(), 1);
-        assert_eq!(db.search_doc_ids(None, Some("%大纲%"), 50).unwrap().len(), 1);
-        assert!(db.search_doc_ids(None, Some("%不存在的词%"), 50).unwrap().is_empty());
+        assert_eq!(db.search_doc_ids(Some("\"大纲联动\""), None, false, 50).unwrap().len(), 1);
+        assert_eq!(db.search_doc_ids(None, Some("%大纲%"), false, 50).unwrap().len(), 1);
+        assert!(db.search_doc_ids(None, Some("%不存在的词%"), false, 50).unwrap().is_empty());
         // 概览计数：正文出现次数（大小写不敏感，标题行也计入正文）
         let p2 = doc_file(&dir, "u.md", "# CLAUDE\n\nCLAUDE and claude\n");
         let m2 = db.upsert_document(&p2, "# CLAUDE\n\nCLAUDE and claude\n", true).unwrap();
-        let counts = db.search_doc_counts("\"CLAUDE\"", "CLAUDE", 50).unwrap();
+        let counts = db.search_doc_counts("\"CLAUDE\"", "CLAUDE", false, 50).unwrap();
         assert_eq!(counts, vec![(m2.id, 3)], "标题 1 + 正文 2 = 3 次");
     }
 
@@ -1729,10 +1758,10 @@ mod tests {
         let (db, dir) = tmp_db("rmdoc");
         let p = doc_file(&dir, "gone.md", "# 待移除\n\n唯一内容ABC");
         db.upsert_document(&p, "# 待移除\n\n唯一内容ABC", true).unwrap();
-        assert_eq!(db.search_doc_ids(Some("\"唯一内容ABC\""), None, 10).unwrap().len(), 1);
+        assert_eq!(db.search_doc_ids(Some("\"唯一内容ABC\""), None, false, 10).unwrap().len(), 1);
         let id = db.doc_by_path(&p.to_string_lossy()).unwrap().id;
         db.remove_doc(id).unwrap();
-        assert!(db.search_doc_ids(Some("\"唯一内容ABC\""), None, 10).unwrap().is_empty());
+        assert!(db.search_doc_ids(Some("\"唯一内容ABC\""), None, false, 10).unwrap().is_empty());
         assert!(p.exists()); // 只删登记，不动磁盘
     }
 

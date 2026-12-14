@@ -78,11 +78,118 @@ test("搜索：命中条返回/隐藏对话框保留结果与高亮", async ({ p
   await expect(page.locator('[data-testid="reader-article"] mark.hit')).toHaveCount(0);
 });
 
+test("搜索：打开的文件夹只列库成员，全部文档含仅打开过、没放进文件夹的文件", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  // 没有打开文件夹时该段禁用（不摆无作用的范围）
+  await page.keyboard.press("Control+f");
+  await expect(page.locator(".pal-scope button").nth(1)).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem("folio-browser-mock") || "[]");
+    const docs = Array.isArray(raw) ? raw : [];
+    const extra = [
+      {
+        id: 901,
+        path: "demo/folder-hit.md",
+        fileName: "folder-hit.md",
+        src: "# 库内\n\nZQFOLDERSCOPE\n",
+        mtime: Date.now() / 1000,
+      },
+      {
+        id: 902,
+        path: "outside/recent-hit.md",
+        fileName: "recent-hit.md",
+        src: "# 库外\n\nZQFOLDERSCOPE\n",
+        mtime: Date.now() / 1000,
+      },
+    ];
+    localStorage.setItem("folio-browser-mock", JSON.stringify([...docs, ...extra]));
+    localStorage.setItem("folio-browser-mock:roots", JSON.stringify(["demo"]));
+  });
+  await page.reload();
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  await page.keyboard.press("Control+f");
+  const buttons = page.locator(".pal-scope button");
+  const input = page.locator("#search-input");
+  const files = page.locator("#search-tree .tfile");
+
+  // 打开的文件夹：只命中 demo/ 下的库成员
+  await buttons.nth(1).click();
+  await input.fill("ZQFOLDERSCOPE");
+  await expect(files).toHaveCount(1);
+  await expect(files.first()).toContainText("folder-hit.md");
+
+  // 全部文档：再带出库外仅最近打开的文件
+  await buttons.nth(2).click();
+  await expect(files).toHaveCount(2);
+  await expect(files.filter({ hasText: "recent-hit.md" })).toHaveCount(1);
+});
+
+test("搜索：对话框右下角可拖动调整宽高，双击恢复默认", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  await page.keyboard.press("Control+f");
+  const pal = page.locator("#search-overlay .pal");
+  const grip = page.locator(".pal-grip");
+  await expect(grip).toBeVisible();
+
+  const before = (await pal.boundingBox())!;
+  const g = (await grip.boundingBox())!;
+  const cx = g.x + g.width / 2;
+  const cy = g.y + g.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 120, cy + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await pal.boundingBox())!.width).toBeGreaterThan(before.width + 80);
+  await expect.poll(async () => (await pal.boundingBox())!.height).toBeGreaterThan(before.height + 60);
+
+  // 双击恢复默认宽度（当前文档范围 760）与自适应高度
+  await grip.dblclick();
+  await expect.poll(async () => Math.round((await pal.boundingBox())!.width)).toBe(760);
+
+  // 键盘微调：→ +16
+  await grip.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => Math.round((await pal.boundingBox())!.width)).toBe(776);
+});
+
+test("搜索：左侧目录树与右侧结果可拖动调整宽度", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
+  await page.keyboard.press("Control+f");
+  await page.locator(".pal-scope button").nth(2).click(); // 全部文档
+  await page.locator("#search-input").fill("Markdown");
+  const tree = page.locator("#search-tree");
+  const split = page.locator(".sr-split");
+  await expect(tree.locator(".tfile").first()).toBeVisible();
+  await expect(split).toBeVisible();
+
+  const box = await split.boundingBox();
+  expect(box).not.toBeNull();
+  const before = (await tree.boundingBox())!.width;
+  const cx = box!.x + box!.width / 2;
+  const cy = box!.y + box!.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 80, cy, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await tree.boundingBox())!.width).toBeGreaterThan(before + 60);
+
+  // 双击恢复默认 210；键盘 → 每次 16
+  await split.dblclick();
+  await expect.poll(async () => Math.round((await tree.boundingBox())!.width)).toBe(210);
+  await split.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => Math.round((await tree.boundingBox())!.width)).toBe(226);
+});
+
 test("搜索：全部文档按文件列出，选中文件再加载逐行结果", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("reader-article")).toHaveText(/\S/);
   await page.keyboard.press("Control+f");
-  await page.locator(".pal-scope button").nth(1).click(); // 全部文档
+  await page.locator(".pal-scope button").nth(2).click(); // 全部文档
   await page.locator("#search-input").fill("Markdown");
   const files = page.locator("#search-tree .tfile");
   await expect(files.first()).toBeVisible();

@@ -123,13 +123,41 @@ export function LibraryPanel() {
    * 用户在等待打开期间自己滚轮/拖滚动条/按键滚动则不回填（不跟用户抢滚动）。 */
   let bodyEl: HTMLDivElement | undefined;
   let openSeq = 0;
+  let rowAnchorSeq = 0;
   onCleanup(() => {
+    if (bodyEl) ui.unbindLibScrollHost(bodyEl);
     bodyEl = undefined;
   });
+  /** 行列表整批重建（展开/收起、全部展开）后的下一帧回填点击瞬间位置。
+   *  只在用户随后自己滚动时放弃；点击本身不算“用户在滚”。 */
+  function anchorRowRebuild(top: number) {
+    const el = bodyEl;
+    if (!el || top <= 0) return;
+    const seq = ++rowAnchorSeq;
+    let userMoved = false;
+    const mark = () => {
+      userMoved = true;
+    };
+    el.addEventListener("wheel", mark, { passive: true, once: true });
+    el.addEventListener("touchmove", mark, { passive: true, once: true });
+    el.addEventListener("pointerdown", mark, { once: true });
+    el.addEventListener("keydown", mark, { once: true });
+    requestAnimationFrame(() => {
+      el.removeEventListener("wheel", mark);
+      el.removeEventListener("touchmove", mark);
+      el.removeEventListener("pointerdown", mark);
+      el.removeEventListener("keydown", mark);
+      if (seq !== rowAnchorSeq || userMoved || !bodyEl) return;
+      if (bodyEl.scrollTop !== top) bodyEl.scrollTop = top;
+      ui.rememberLibScroll(curRoot(), bodyEl.scrollTop); // 读回实际值：内容变短时按浏览器的夹取结果记
+    });
+  }
   function openFromTree(d: DocMeta) {
     const seq = ++openSeq;
     const el = bodyEl;
     const top = el?.scrollTop ?? 0;
+    // 点击瞬间的位置就是用户位置：即使后续打开失败/被夹走，下一次重建也从这里恢复
+    ui.rememberLibScroll(curRoot(), top);
     if (!el || top <= 0) {
       void s.openMeta(d);
       return;
@@ -151,6 +179,7 @@ export function LibraryPanel() {
         el.removeEventListener("keydown", mark);
         if (seq !== openSeq || userMoved || !bodyEl) return;
         if (bodyEl.scrollTop !== top) bodyEl.scrollTop = top;
+        ui.rememberLibScroll(curRoot(), bodyEl.scrollTop); // 读回实际值（内容变短时可能被夹）
       });
     });
   }
@@ -170,14 +199,19 @@ export function LibraryPanel() {
     return flattenAll(tree(), dirState(), reveal());
   });
   function toggleDir(key: string, openNow: boolean) {
+    const top = bodyEl?.scrollTop ?? 0;
     ui.setLibExpand((prev) => new Map(prev).set(key, !openNow));
+    anchorRowRebuild(top);
   }
   /** 批量展开/收起：整批写显式记录，不留"跟随默认"的暧昧 */
   function setAll(open: boolean) {
+    const top = bodyEl?.scrollTop ?? 0;
     ui.setLibExpand(new Map(allDirKeys(tree()).map((k) => [k, open])));
+    anchorRowRebuild(top);
   }
   /** chip 代表"眼前这一个库"，所以刷新也只刷这一个 */
   async function rescanOne(r: string) {
+    ui.holdLibScroll(); // 重扫后的行重建与通知不改变用户当前浏览位置
     try {
       const rep = await api.scanFolder(r);
       s.toast(
@@ -194,6 +228,8 @@ export function LibraryPanel() {
       void s.refreshDocs();
     } catch (e) {
       s.toast(t("side.library.rescanFailed") + String(e)); // UI-15：旧版裸 await，失败无声无息
+    } finally {
+      ui.finishLibScrollHold();
     }
   }
   /** 当前库 = 正在读那篇文档所属的库根；没开文档（或文档不在任何库内）时退到第一个。
@@ -224,7 +260,7 @@ export function LibraryPanel() {
     s.current();
     ui.libSoftOpen();
     requestAnimationFrame(() => {
-      if (!bodyEl || ui.libScrollUserActive()) return;
+      if (!bodyEl || ui.libScrollScrolling()) return;
       const root = curRoot();
       const top = ui.libScrollFor(root);
       if (top == null) return;
@@ -392,18 +428,38 @@ export function LibraryPanel() {
       </div>
       <div
         class="side-body"
-        ref={(el) => (bodyEl = el)}
+        ref={(el) => {
+          bodyEl = el;
+          ui.bindLibScrollHost(el, curRoot);
+        }}
         onScroll={(e) => {
+          const el = e.currentTarget;
+          const root = curRoot();
+          // 对话框/重扫回填后的短时护栏：焦点延迟归还、扫描后布局重建等非用户滚动
+          // 一律拉回快照位置；用户真正滚动前 wheel/触摸/按键会先清掉护栏。
+          const guard = ui.libScrollGuardFor(root);
+          if (guard != null) {
+            const max = Math.max(0, el.scrollHeight - el.clientHeight);
+            const y = Math.min(guard, max);
+            if (Math.abs(el.scrollTop - y) > 1) el.scrollTop = y;
+            return;
+          }
           // 只有用户主动滚动产生的 scroll 才更新“用户位置”；
           // 行重建/夹取造成的 scroll 不覆盖，否则会记住被夹到的 0。
           if (!ui.libScrollUserActive()) return;
-          ui.rememberLibScroll(curRoot(), e.currentTarget.scrollTop);
+          ui.rememberLibScroll(root, el.scrollTop);
           ui.extendLibScrollUserWindow(); // 连续滚动/惯性期间续窗（不清选择框前快照）
         }}
-        onWheel={() => ui.markLibScrollUserInput()}
-        onTouchMove={() => ui.markLibScrollUserInput()}
-        onPointerDown={() => ui.markLibScrollUserInput()}
-        onKeyDown={() => ui.markLibScrollUserInput()}
+        onWheel={() => ui.markLibScrollUserScroll()}
+        onTouchMove={() => ui.markLibScrollUserScroll()}
+        onPointerDown={(e) => {
+          // 只有事件目标就是滚动容器（滚动条）才算滚动开始；点行/按钮不干扰快照与护栏
+          if (e.target === e.currentTarget) ui.markLibScrollUserScroll();
+        }}
+        onKeyDown={(e) => {
+          if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key))
+            ui.markLibScrollUserScroll();
+        }}
       >
         <Show when={filtered().length === 0}>
           <div class="ol-empty">
