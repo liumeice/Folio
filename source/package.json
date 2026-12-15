@@ -43,7 +43,7 @@
     "@tauri-apps/plugin-updater": "^2.14.1",
     "@zenuml/core": "^4.13.2",
     "highlight.js": "^11.12.0",
-    "mermaid": "^11.17.2",
+    "mermaid": "^12.4.0",
     "solid-js": "^1.9.3"
   },
   "devDependencies": {
