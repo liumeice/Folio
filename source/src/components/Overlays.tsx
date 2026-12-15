@@ -1,5 +1,5 @@
 /* 快捷键一览 / 关于 / 文档信息 / 排版弹层 / 命中浮动条 / 图片放大 / 拖放遮罩 */
-import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { revealInFolder } from "../lib/actions";
 import { api, isTauri } from "../lib/api";
 import { encLabel } from "../lib/encoding";
@@ -699,7 +699,9 @@ export function PropsModal() {
     // 可读原文（§10.9 v1.1）：中文标题/slug 不 percent 编码
     return "folio://open?doc=" + c.meta.slug + (o ? "&sec=" + o.text : "");
   }
-  const rows = (): [string, string][] => {
+  const rows = createMemo<[string, string][]>(() => {
+    // 弹窗关闭时不订阅 readPct/文档信号，避免阅读滚动驱动隐藏弹层重算。
+    if (!ui.propsOpen()) return [];
     const c = cur();
     if (!c) return [[t("props.status"), t("side.status.noDoc")]];
     return [
@@ -716,7 +718,7 @@ export function PropsModal() {
       [t("props.progress"), formatPercent(ui.readPct())],
       [t("props.docLink"), link()],
     ];
-  };
+  });
   return (
     <OverlayShell id="info-overlay" mid open={ui.propsOpen()} onClose={() => ui.setPropsOpen(false)}>
       <div class="modal" style={{ width: "480px" }}>

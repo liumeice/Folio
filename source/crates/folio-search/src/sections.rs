@@ -140,6 +140,66 @@ pub fn hits_for_sections(
     hits
 }
 
+/// 概览搜索专用：只保留首个命中（含片段）与全文档总次数，不构造其余命中片段。
+pub fn first_and_count_for_sections(
+    doc_id: i64,
+    doc_path: &str,
+    doc_title: &str,
+    sections: &[Section],
+    query: &str,
+) -> (Option<SearchHit>, i64) {
+    let ql = query.trim().to_lowercase();
+    if ql.is_empty() {
+        return (None, 0);
+    }
+    let mut first: Option<SearchHit> = None;
+    let mut total = 0i64;
+    for sec in sections {
+        if !sec.is_doc_start {
+            let count = crate::count_occurrences(&sec.title, &ql);
+            if count > 0 {
+                total += count;
+                if first.is_none() {
+                    let (snip, _) = crate::snippet(&sec.title, query);
+                    first = Some(SearchHit {
+                        doc_id,
+                        doc_path: doc_path.to_string(),
+                        doc_title: doc_title.to_string(),
+                        sec: sec.sec.clone(),
+                        sec_anchor: sec.anchor,
+                        snippet: snip,
+                        count,
+                        line: sec.title_line,
+                        is_heading: true,
+                    });
+                }
+            }
+        }
+        for (idx, line) in sec.body.lines().enumerate() {
+            let count = crate::count_occurrences(line, &ql);
+            if count == 0 {
+                continue;
+            }
+            total += count;
+            if first.is_none() {
+                let (snip, _) = crate::snippet(line, query);
+                first = Some(SearchHit {
+                    doc_id,
+                    doc_path: doc_path.to_string(),
+                    doc_title: doc_title.to_string(),
+                    sec: sec.sec.clone(),
+                    sec_anchor: sec.anchor,
+                    snippet: snip,
+                    count,
+                    line: sec.body_start + idx as i64,
+                    is_heading: false,
+                });
+            }
+        }
+    }
+    (first, total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +270,22 @@ mod tests {
                 (b.sec.as_str(), b.sec_anchor, b.count, b.line, b.is_heading, b.snippet.as_str())
             );
         }
+    }
+
+    #[test]
+    fn first_and_count_matches_full_hits() {
+        let src = "# 大纲\n\n这里讲大纲和大纲。\n\n## 第二节\n\n大纲又来了\n";
+        let ss = sections(src);
+        let all = hits_for_sections(1, "p.md", "doc", &ss, "大纲", usize::MAX);
+        let (first, total) = first_and_count_for_sections(1, "p.md", "doc", &ss, "大纲");
+        let first = first.expect("应有命中");
+        let expected_total: i64 = all.iter().map(|h| h.count).sum();
+        assert_eq!(total, expected_total);
+        let head = &all[0];
+        assert_eq!(
+            (first.sec.as_str(), first.sec_anchor, first.count, first.line, first.is_heading, first.snippet.as_str()),
+            (head.sec.as_str(), head.sec_anchor, head.count, head.line, head.is_heading, head.snippet.as_str())
+        );
     }
 
     #[test]

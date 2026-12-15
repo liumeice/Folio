@@ -23,8 +23,12 @@ import type {
 type AnyWin = Record<string, unknown>;
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as AnyWin);
 
+let coreModule: Promise<typeof import("@tauri-apps/api/core")> | null = null;
+function loadCore() {
+  return (coreModule ??= import("@tauri-apps/api/core"));
+}
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke } = await loadCore();
   return invoke<T>(cmd, args);
 }
 
@@ -44,7 +48,6 @@ function demoProvider(): ProviderProfile {
       apiStyle: "openai_chat",
       jsonMode: "json_object",
       supportsTemperature: true,
-      supportsStream: true,
       hasModelsEndpoint: true,
     },
     privacyAck: null,
@@ -112,7 +115,6 @@ interface MockJob {
   cancelled: boolean;
   results: FileEvent[];
   started: number;
-  failedOnly?: boolean;
 }
 let mockJob: MockJob | null = null;
 
@@ -185,7 +187,7 @@ function mockStart(req: StartRequest): { jobId: string } {
     } satisfies ProgressEvent);
     if (tick <= total) {
       const r = job.results[tick - 1];
-      const ok = !(r.fileName.includes("chapter-2") && !job.failedOnly);
+      const ok = !r.fileName.includes("chapter-2");
       const updated: FileEvent = {
         ...r,
         status: ok ? "done" : "failed",

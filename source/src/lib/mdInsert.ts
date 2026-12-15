@@ -209,7 +209,7 @@ export function prefixLinesOp(src: string, from: number, to: number, kind: "head
   const { a, b } = lineRange(src, from, to);
   const lines = src.slice(a.start, b.end).split("\n");
   let firstPrefix = "";
-  const out = lines.map((line, i) => {
+  const out = lines.map((line) => {
     const indent = leadingWs(line);
     let rest = line.slice(indent.length);
     if (kind === "heading") {

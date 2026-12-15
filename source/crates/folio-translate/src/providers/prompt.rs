@@ -381,7 +381,7 @@ pub fn parse_translated_text(text: &str, fixed: &[(String, String)]) -> crate::R
 /// 把 provider 返回的 id->text 映射组装成 TranslatedSegment。
 pub fn assemble(
     rendered: &RenderedChunk,
-    segments: &[Segment],
+    _segments: &[Segment],
     out: &SegmentsResponse,
 ) -> crate::Result<Vec<crate::TranslatedSegment>> {
     let mut by_id: HashMap<&str, &str> = HashMap::new();
@@ -404,7 +404,6 @@ pub fn assemble(
             format!("unexpected segment ids: {}", by_id.keys().cloned().collect::<Vec<_>>().join(",")),
         ));
     }
-    let _ = segments;
     Ok(result)
 }
 

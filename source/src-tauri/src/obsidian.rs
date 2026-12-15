@@ -133,7 +133,6 @@ fn is_hidden_dir(name: &str) -> bool {
 }
 
 pub struct VaultIndex {
-    pub root: PathBuf,
     pub files: Vec<PathBuf>,
 }
 
@@ -172,7 +171,7 @@ impl VaultIndex {
                 }
             }
         }
-        Self { root: root.to_path_buf(), files }
+        Self { files }
     }
 
     fn unique(&self, target: &str) -> Vec<PathBuf> {

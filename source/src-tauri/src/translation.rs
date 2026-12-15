@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -233,42 +233,36 @@ pub struct ErrorInfo {
 
 /* ── 任务管理 ─────────────────────────────────────────────────────────── */
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FailurePhase {
-    Chunk,
-    Assembly,
-    Write,
-}
-
 /// 失败文件已成功分块的暂存；`translation_retry_failed` 新建 job 时复用。
 /// 只按“源路径 + chunk index”缓存；源文件 mtime/size 变化时整文件失效。
 #[derive(Default)]
 struct RetryCache {
     chunks: HashMap<(String, usize), TranslatedChunk>,
-    phases: HashMap<String, FailurePhase>,
+    /// 上次失败发生在装配/质量检查：成功分块不可复用，重试时必须整篇重翻。
+    assembly_failed: HashSet<String>,
     stamps: HashMap<String, (i64, u64)>,
 }
 
 fn clear_cached_file(cache: &Mutex<RetryCache>, path: &str) {
     if let Ok(mut c) = cache.lock() {
         c.chunks.retain(|(p, _), _| p != path);
-        c.phases.remove(path);
+        c.assembly_failed.remove(path);
     }
 }
 
 fn mark_assembly_failure(cache: &Mutex<RetryCache>, path: &str) {
     clear_cached_file(cache, path);
     if let Ok(mut c) = cache.lock() {
-        c.phases.insert(path.to_string(), FailurePhase::Assembly);
+        c.assembly_failed.insert(path.to_string());
     }
 }
 
-fn cache_successes(cache: &Mutex<RetryCache>, path: &str, successes: &[(usize, TranslatedChunk)], phase: FailurePhase) {
+fn cache_successes(cache: &Mutex<RetryCache>, path: &str, successes: &[(usize, TranslatedChunk)]) {
     if let Ok(mut c) = cache.lock() {
         for (index, chunk) in successes {
             c.chunks.insert((path.to_string(), *index), chunk.clone());
         }
-        c.phases.insert(path.to_string(), phase);
+        c.assembly_failed.remove(path);
         if c.chunks.len() > 10_000 {
             // 只保留失败文件；极端情况下避免无界增长。
             c.chunks.clear();
@@ -282,7 +276,6 @@ pub struct JobSpec {
     pub scope: String,
     pub files: Vec<PathBuf>,
     pub source_root: Option<PathBuf>,
-    pub provider_id: String,
     pub provider: ProviderProfile,
     pub secret: Option<String>,
     pub target_lang: String,
@@ -305,10 +298,30 @@ struct LastJob {
     failed: Vec<String>,
 }
 
+/// 文件夹扫描快照键：与 translation_scan_folder 的参数一一对应，避免不同选项误复用。
+#[derive(Clone, PartialEq, Eq)]
+struct ScanKey {
+    folder: PathBuf,
+    include_subdirs: bool,
+    target_lang: String,
+    suffix_style: String,
+    output_mode: OutputMode,
+    output_dir: Option<PathBuf>,
+    preserve_structure: bool,
+}
+
+struct CachedScan {
+    key: ScanKey,
+    at: Instant,
+    folder_mtime: Option<SystemTime>,
+    scan: FolderScan,
+}
+
 #[derive(Default)]
 struct ManagerState {
     current: Option<RunningJob>,
     last: Option<LastJob>,
+    scan: Option<CachedScan>,
 }
 
 #[derive(Default)]
@@ -364,6 +377,23 @@ impl TranslationManager {
 
     fn is_busy(&self) -> bool {
         self.inner.lock().map(|g| g.current.is_some()).unwrap_or(false)
+    }
+
+    /// 缓存最近一次文件夹扫描；start 在 60 秒内且目录 mtime 未变时复用，避免同一批文件
+    /// 在「打开对话框扫描 → 点开始」之间被完整读两遍。
+    fn store_scan(&self, key: ScanKey, folder_mtime: Option<SystemTime>, scan: FolderScan) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.scan = Some(CachedScan { key, at: Instant::now(), folder_mtime, scan });
+        }
+    }
+
+    fn take_scan(&self, key: &ScanKey, folder_mtime: Option<SystemTime>) -> Option<FolderScan> {
+        let mut g = self.inner.lock().ok()?;
+        let cached = g.scan.take()?;
+        if &cached.key != key || cached.at.elapsed() > Duration::from_secs(60) || cached.folder_mtime != folder_mtime {
+            return None;
+        }
+        Some(cached.scan)
     }
 }
 
@@ -928,6 +958,7 @@ fn scan_folder_impl(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn translation_scan_folder(
+    state: State<'_, AppState>,
     folder_path: String,
     include_subdirs: bool,
     target_lang: String,
@@ -940,7 +971,18 @@ pub async fn translation_scan_folder(
     if !folder.is_dir() {
         return Err(CommandError::new("OUTPUT_DIR_UNAVAILABLE", "folder does not exist"));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let key = ScanKey {
+        folder: folder.clone(),
+        include_subdirs,
+        target_lang: target_lang.clone(),
+        suffix_style: suffix_style.clone(),
+        output_mode,
+        output_dir: output_dir.clone().map(PathBuf::from),
+        preserve_structure,
+    };
+    let folder_mtime = std::fs::metadata(&folder).and_then(|m| m.modified()).ok();
+    let manager = state.translation.clone();
+    let scan = tauri::async_runtime::spawn_blocking(move || {
         scan_folder_impl(
             &folder,
             include_subdirs,
@@ -953,7 +995,9 @@ pub async fn translation_scan_folder(
         .map_err(command_err)
     })
     .await
-    .map_err(|e| CommandError::new("internal", e.to_string()))?
+    .map_err(|e| CommandError::new("internal", e.to_string()))??;
+    manager.store_scan(key, folder_mtime, scan.clone());
+    Ok(scan)
 }
 
 #[tauri::command]
@@ -1176,27 +1220,42 @@ pub async fn translation_start(
             if !folder.is_dir() {
                 return Err(CommandError::new("OUTPUT_DIR_UNAVAILABLE", "folder does not exist"));
             }
-            let folder_for_scan = folder.clone();
-            let target_lang_for_scan = req.target_lang.clone();
             let suffix_style_for_scan =
                 req.suffix_style.clone().unwrap_or_else(|| settings.translation.suffix_style.clone());
-            let output_mode_for_scan = req.options.output_mode;
-            let output_dir_for_scan = req.options.output_dir.clone();
-            let preserve_structure_for_scan = req.options.preserve_structure;
-            let scan = tauri::async_runtime::spawn_blocking(move || {
-                scan_folder_impl(
-                    &folder_for_scan,
-                    true,
-                    &target_lang_for_scan,
-                    &suffix_style_for_scan,
-                    output_mode_for_scan,
-                    output_dir_for_scan.as_deref().map(Path::new),
-                    preserve_structure_for_scan,
-                )
-            })
-            .await
-            .map_err(|e| CommandError::new("internal", e.to_string()))?
-            .map_err(command_err)?;
+            let scan_key = ScanKey {
+                folder: folder.clone(),
+                include_subdirs: true,
+                target_lang: req.target_lang.clone(),
+                suffix_style: suffix_style_for_scan.clone(),
+                output_mode: req.options.output_mode,
+                output_dir: req.options.output_dir.clone().map(PathBuf::from),
+                preserve_structure: req.options.preserve_structure,
+            };
+            let folder_mtime = std::fs::metadata(&folder).and_then(|m| m.modified()).ok();
+            // 对话框扫描过且 60 秒内目录未变：直接复用路径/字数/冲突结果，不再整目录重读。
+            let scan = if let Some(scan) = manager.take_scan(&scan_key, folder_mtime) {
+                scan
+            } else {
+                let folder_for_scan = folder.clone();
+                let target_lang_for_scan = req.target_lang.clone();
+                let output_mode_for_scan = req.options.output_mode;
+                let output_dir_for_scan = req.options.output_dir.clone();
+                let preserve_structure_for_scan = req.options.preserve_structure;
+                tauri::async_runtime::spawn_blocking(move || {
+                    scan_folder_impl(
+                        &folder_for_scan,
+                        true,
+                        &target_lang_for_scan,
+                        &suffix_style_for_scan,
+                        output_mode_for_scan,
+                        output_dir_for_scan.as_deref().map(Path::new),
+                        preserve_structure_for_scan,
+                    )
+                })
+                .await
+                .map_err(|e| CommandError::new("internal", e.to_string()))?
+                .map_err(command_err)?
+            };
             if scan.file_count == 0 {
                 return Err(CommandError::new("NO_FILES", "folder contains no Markdown files"));
             }
@@ -1232,7 +1291,6 @@ pub async fn translation_start(
         scope,
         files,
         source_root,
-        provider_id: profile.id.clone(),
         provider: profile.clone(),
         secret: resolve_secret(&profile, None),
         target_lang: req.target_lang,
@@ -1807,12 +1865,12 @@ async fn translate_one(
     if let Ok(mut c) = cache.lock() {
         if c.stamps.get(&cache_path).copied() != Some(stamp) {
             c.chunks.retain(|(p, _), _| p != &cache_path);
-            c.phases.remove(&cache_path);
+            c.assembly_failed.remove(&cache_path);
             c.stamps.insert(cache_path.clone(), stamp);
-        } else if c.phases.get(&cache_path) == Some(&FailurePhase::Assembly) {
+        } else if c.assembly_failed.contains(&cache_path) {
             // 上次是装配/质量失败：成功分块不能复用，否则会瞬间再次失败。
             c.chunks.retain(|(p, _), _| p != &cache_path);
-            c.phases.remove(&cache_path);
+            c.assembly_failed.remove(&cache_path);
         }
     }
 
@@ -1963,7 +2021,7 @@ async fn translate_one(
     }
     if let Some(e) = first_error {
         if e.code != "CANCELLED" {
-            cache_successes(cache, &cache_path, &translated, FailurePhase::Chunk);
+            cache_successes(cache, &cache_path, &translated);
         }
         return Err(e);
     }
@@ -2009,7 +2067,7 @@ async fn translate_one(
     .map_err(|e| TranslationError::retryable("WRITE_FAILED", format!("write join: {e}")))
     .and_then(|r| r.map_err(|e| TranslationError::retryable("WRITE_FAILED", e.to_string())));
     if let Err(e) = write_result {
-        cache_successes(cache, &cache_path, &translated, FailurePhase::Write);
+        cache_successes(cache, &cache_path, &translated);
         return Err(e);
     }
     // 成功写盘后不再需要该文件的失败缓存。
@@ -2338,7 +2396,6 @@ mod tests {
             scope: "folder".into(),
             files,
             source_root: Some(root.clone()),
-            provider_id: "test".into(),
             provider: ProviderProfile {
                 id: "test".into(),
                 profile_key: "llm:test".into(),
@@ -2385,7 +2442,6 @@ mod tests {
             scope: "folder".into(),
             files: vec![root.join("guide.md")],
             source_root: Some(root.clone()),
-            provider_id: "test".into(),
             provider: ProviderProfile {
                 id: "test".into(),
                 profile_key: "llm:test".into(),

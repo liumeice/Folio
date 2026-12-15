@@ -89,30 +89,6 @@ pub async fn read_text_limited(resp: Response) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// 从缓冲区取出完整的 SSE 事件（以空行分隔），返回每个事件的 data 拼接串。
-pub fn take_sse_events(buf: &mut String) -> Vec<String> {
-    // 一次归一化 + 顺序扫描；旧实现对每个事件都重建整个残留 buffer，事件多时接近 O(n²)。
-    let normalized = buf.replace("\r\n", "\n");
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    while let Some(pos) = normalized[start..].find("\n\n") {
-        let end = start + pos;
-        let block = &normalized[start..end];
-        let mut data = Vec::new();
-        for line in block.lines() {
-            if let Some(v) = line.strip_prefix("data:") {
-                data.push(v.trim_start().to_string());
-            }
-        }
-        if !data.is_empty() {
-            out.push(data.join("\n"));
-        }
-        start = end + 2;
-    }
-    *buf = normalized[start..].to_string();
-    out
-}
-
 pub fn truncate(s: &str, n: usize) -> String {
     if s.len() <= n {
         return s.to_string();
@@ -208,13 +184,6 @@ pub fn retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sse_buffer_handles_crlf() {
-        let mut b = "data: {\"a\":1}\r\n\r\ndata: x\ndata: y\n\n".to_string();
-        let ev = take_sse_events(&mut b);
-        assert_eq!(ev, vec!["{\"a\":1}".to_string(), "x\ny".to_string()]);
-    }
 
     #[test]
     fn redacts_headers_and_query() {

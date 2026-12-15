@@ -285,6 +285,11 @@ export default function App() {
     if (typing) {
       if (mod && (k === "s" || k === "S")) {
         ev.preventDefault(); // 任何焦点下都不漏给浏览器「保存网页」（v2 N7）
+        // Ctrl+Shift+S 在输入焦点下也必须走「另存为」，不能被 Ctrl+S 分支吞掉。
+        if (ev.shiftKey) {
+          void s.saveAs();
+          return;
+        }
         // v1.1：编辑态与预览态都提交落盘；纯阅读态如实提示
         if (s.mode() === "edit" || s.editorSessionAlive()) void s.save();
         else s.toast(tr("app.toast.readingMode"));

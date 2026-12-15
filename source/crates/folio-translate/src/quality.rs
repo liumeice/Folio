@@ -199,6 +199,7 @@ pub fn validate_structure(source: &str, output: &str) -> Result<()> {
 }
 
 /// 轻量语言启发式：只用于警告，不阻止保存。
+#[cfg(test)]
 pub fn looks_target_language(text: &str, target: &str) -> bool {
     let mut cjk = 0usize;
     let mut latin = 0usize;

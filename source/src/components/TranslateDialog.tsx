@@ -1,6 +1,7 @@
 /* 翻译对话框（方案 v0.3 §7.7 / §7.8；界面严格对齐原型 2.2）。
  * 边翻边写：后端每完成一个文件即原子落盘；取消后保留已完成文件。 */
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { pickPaths, revealInFolder } from "../lib/actions";
 import { type MessageKey, t } from "../lib/i18n";
 import { rootOf } from "../lib/libtree";
@@ -431,52 +432,109 @@ export default function TranslateDialog() {
     return docPath() ? t("translation.dialog.routeSourceFile") : "";
   });
   const langMark = createMemo(() => targetLang().split("-")[0].slice(0, 2).toUpperCase());
-  const currentName = createMemo(() => {
-    const p = progress();
-    if (scope() === "doc") return p?.currentFile ?? docMeta()?.fileName ?? baseName(docPath());
-    return p?.currentFile ?? results().find((r) => r.status === "running")?.fileName ?? "";
-  });
-  const runRows = createMemo<RunRow[]>(() => {
-    if (scope() === "folder") {
-      const byPath = new Map(results().map((r) => [r.sourcePath, r]));
-      const rows = (scan()?.files ?? []).map((f, i) => {
-        const r = byPath.get(f.path);
-        let status: RunRowStatus = r?.status ?? "queued";
-        if (!r && phase() === "running" && currentName() === f.fileName) status = "running";
-        return {
+  /* 运行清单用可细粒度更新的 store：文件事件只改对应行，不再每次 results 变化都重造全表。
+   * 虚拟列表仍只 slice 视口附近的行；行内状态由 store 字段独立更新。 */
+  const [runRows, setRunRows] = createStore<RunRow[]>([]);
+  const runRowIndexByPath = new Map<string, number>();
+  const runRowIndexByName = new Map<string, number>();
+  const [runRunningIdx, setRunRunningIdx] = createSignal<number | null>(null);
+  let lastChunkDone = 0;
+
+  function installRunRows(rows: RunRow[]) {
+    runRowIndexByPath.clear();
+    runRowIndexByName.clear();
+    rows.forEach((r, i) => {
+      runRowIndexByPath.set(r.key, i);
+      if (!runRowIndexByName.has(r.name)) runRowIndexByName.set(r.name, i);
+    });
+    setRunRows(reconcile(rows, { key: "key" }));
+    const pending = rows.findIndex((r) => r.status === "running" || r.status === "queued");
+    setRunRunningIdx(pending >= 0 ? pending : null);
+    lastChunkDone = 0;
+  }
+
+  function buildFolderRows() {
+    const files = scan()?.files ?? [];
+    if (files.length) {
+      installRunRows(
+        files.map((f, i) => ({
           key: f.path,
           index: i,
           name: f.fileName,
           note: t("translation.dialog.wordsCount", { count: fmtWords(f.words) }),
-          status,
-          elapsedMs: r?.elapsedMs ?? 0,
-        };
-      });
-      if (rows.length) return rows;
-      return results().map((r, i) => ({
+          status: "queued" as RunRowStatus,
+          elapsedMs: 0,
+        })),
+      );
+      return;
+    }
+    // 兜底：扫描结果尚未到达时，用已有 results 建行（untrack 避免 results 更新反复重建）。
+    const list = untrack(() => results());
+    installRunRows(
+      list.map((r, i) => ({
         key: r.sourcePath,
         index: r.index ?? i,
         name: r.fileName,
         note: t("translation.dialog.wordsCount", { count: fmtWords(r.words) }),
         status: r.status,
         elapsedMs: r.elapsedMs,
-      }));
-    }
+      })),
+    );
+  }
+
+  function buildChunkRows() {
     const total = Math.max(1, chunkMeta()?.total ?? estimateChunks());
-    const done = chunkMeta()?.done ?? 0;
     const previews = chunkPreviews();
-    return Array.from({ length: total }, (_, i) => ({
-      key: `chunk-${i}`,
-      index: i,
-      name: t("translation.dialog.chunkN", { n: i + 1 }),
-      note: previews[i] ?? "",
-      status: i < done ? "done" : phase() === "running" && i === done ? "running" : "queued",
-      elapsedMs: 0,
-    }));
-  });
-  const currentRow = createMemo(
-    () => runRows().find((r) => r.status === "running") ?? runRows().find((r) => r.status === "queued") ?? null,
+    installRunRows(
+      Array.from({ length: total }, (_, i) => ({
+        key: `chunk-${i}`,
+        index: i,
+        name: t("translation.dialog.chunkN", { n: i + 1 }),
+        note: previews[i] ?? "",
+        status: "queued" as RunRowStatus,
+        elapsedMs: 0,
+      })),
+    );
+  }
+
+  createEffect(
+    on(
+      [scope, scan],
+      () => {
+        if (scope() === "folder") buildFolderRows();
+      },
+      { defer: true },
+    ),
   );
+  createEffect(
+    on(
+      [scope, () => chunkMeta()?.total, chunkPreviews, estimateChunks],
+      () => {
+        if (scope() !== "folder") buildChunkRows();
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(
+    on(phase, (p) => {
+      if (p === "running") {
+        if (scope() === "folder") buildFolderRows();
+        else buildChunkRows();
+        return;
+      }
+      if (p === "done" || p === "failed" || p === "cancelled") {
+        for (const r of untrack(() => results())) {
+          const i = runRowIndexByPath.get(r.sourcePath);
+          if (i !== undefined) setRunRows(i, { status: r.status, elapsedMs: r.elapsedMs });
+        }
+        setRunRunningIdx(null);
+      }
+    }),
+  );
+  const currentRow = createMemo(() => {
+    const i = runRunningIdx();
+    return i == null ? null : (runRows[i] ?? null);
+  });
   const activityTitle = createMemo(() =>
     scope() === "folder" ? t("translation.dialog.activity.files") : t("translation.dialog.activity.chunks"),
   );
@@ -496,7 +554,7 @@ export default function TranslateDialog() {
   /** 运行中是否跟随当前文件；用户手动滚离当前行后置 false，滚回当前行再恢复。 */
   let runFollow = true;
   const visibleRunRows = createMemo(() => {
-    const rows = runRows();
+    const rows = runRows;
     const view = runView();
     const header = view.header || 28;
     const height = view.height > 0 ? view.height : 420;
@@ -800,8 +858,25 @@ export default function TranslateDialog() {
           const done = p.fileDone ?? p.done;
           const total = p.fileTotal ?? p.total;
           if (total > 0) setChunkProgress({ done, total });
+          // 只推进新增完成的块，避免每个进度事件全表扫描。
+          if (done > lastChunkDone) {
+            for (let i = lastChunkDone; i < done && i < runRows.length; i++) setRunRows(i, { status: "done" });
+            lastChunkDone = done;
+          }
+          if (done < runRows.length) {
+            setRunRows(done, { status: "running" });
+            setRunRunningIdx(done);
+          } else {
+            setRunRunningIdx(null);
+          }
         } else if (p.phase === "preparing") {
           setChunkProgress(null);
+        } else if (p.currentFile) {
+          const idx = runRowIndexByName.get(p.currentFile);
+          if (idx !== undefined) {
+            setRunRows(idx, { status: "running" });
+            setRunRunningIdx(idx);
+          }
         }
       }),
       translationApi.onChunkPlan((p) => {
@@ -851,6 +926,12 @@ export default function TranslateDialog() {
           for (let i = at; i < next.length; i++) resultIndex.set(next[i].sourcePath, i);
           return next;
         });
+        const rowIdx = runRowIndexByPath.get(p.sourcePath);
+        if (rowIdx !== undefined) {
+          setRunRows(rowIdx, { status: p.status, elapsedMs: p.elapsedMs });
+          if (p.status === "running") setRunRunningIdx(rowIdx);
+          else if (runRunningIdx() === rowIdx) setRunRunningIdx(null);
+        }
       }),
       translationApi.onDone((p) => {
         if (p.jobId !== jobId()) return;

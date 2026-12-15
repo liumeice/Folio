@@ -74,14 +74,11 @@ function natCollator(): Intl.Collator {
   }
   return c;
 }
-const byName = (a: DirNode, b: DirNode) => natCollator().compare(a.name, b.name);
-const byFileName = (a: DocMeta, b: DocMeta) => natCollator().compare(a.fileName, b.fileName);
-
 /** 后序整理：先排序子节点，再汇总「含子目录的文档数」 */
-function prepTree(n: DirNode): void {
-  n.dirs.sort(byName);
-  n.files.sort(byFileName);
-  for (const c of n.dirs) prepTree(c);
+function prepTree(n: DirNode, coll: Intl.Collator): void {
+  n.dirs.sort((a, b) => coll.compare(a.name, b.name));
+  n.files.sort((a, b) => coll.compare(a.fileName, b.fileName));
+  for (const c of n.dirs) prepTree(c, coll);
   n.count = n.files.length + n.dirs.reduce((s, c) => s + c.count, 0);
 }
 
@@ -140,8 +137,9 @@ export function buildLibTree(roots: string[], libDocs: DocMeta[]): DirNode[] {
     const segs = normSlashes(trimSep(raw)).split("/");
     if (segs.length >= 2) n.name = `${segs[segs.length - 2]} / ${segs[segs.length - 1]}`;
   }
-  for (const n of arr) prepTree(n);
-  arr.sort(byName);
+  const coll = natCollator();
+  for (const n of arr) prepTree(n, coll);
+  arr.sort((a, b) => coll.compare(a.name, b.name));
   return arr;
 }
 

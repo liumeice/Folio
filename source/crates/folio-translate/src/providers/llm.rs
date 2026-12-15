@@ -1,11 +1,11 @@
 //! 外接大模型：OpenAI 兼容 / Anthropic 原生 / Gemini 原生（§5.1）。
 
-use super::http::{self, client, map_status, network_error, read_text_limited, send_with_first_byte, take_sse_events};
+use super::http::{self, client, map_status, network_error, read_text_limited, send_with_first_byte};
 use super::prompt::{self, RenderedChunk, SegmentsResponse};
 use super::require_secret;
 use crate::{
-    ApiStyle, JsonMode, LlmCaps, LlmConfig, ModelInfo, ProviderCapabilities, ProviderContext, ProviderKind,
-    ProviderStatus, Result, TranslateChunk, TranslatedChunk, TranslationError, TranslationProvider, Usage,
+    ApiStyle, JsonMode, LlmConfig, ModelInfo, ProviderContext, ProviderStatus, Result, TranslateChunk, TranslatedChunk,
+    TranslationError, TranslationProvider, Usage,
 };
 use async_trait::async_trait;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -26,8 +26,6 @@ struct RequestPlan {
     json_mode: JsonMode,
     temperature: bool,
     token_field: TokenField,
-    stream: bool,
-    stream_options: bool,
 }
 
 struct LlmOutput {
@@ -87,10 +85,6 @@ impl LlmProvider {
             json_mode,
             temperature: self.cfg.caps.supports_temperature && !rejected.contains("temperature"),
             token_field,
-            // v1.1：不再“收完整包再解析 SSE”；默认走非流式 JSON。
-            // 需要首 token 进度/真增量时再单独启用流式路径。
-            stream: false,
-            stream_options: false,
         }
     }
 
@@ -233,7 +227,6 @@ impl LlmProvider {
                 { "role": "system", "content": system },
                 { "role": "user", "content": user }
             ],
-            "stream": plan.stream,
         });
         if plan.temperature {
             body["temperature"] = json!(self.cfg.temperature);
@@ -241,9 +234,6 @@ impl LlmProvider {
         match plan.token_field {
             TokenField::MaxTokens => body["max_tokens"] = json!(self.cfg.max_tokens),
             TokenField::MaxCompletionTokens => body["max_completion_tokens"] = json!(self.cfg.max_tokens),
-        }
-        if plan.stream && plan.stream_options {
-            body["stream_options"] = json!({ "include_usage": true });
         }
         match plan.json_mode {
             JsonMode::JsonObject => body["response_format"] = json!({ "type": "json_object" }),
@@ -267,15 +257,8 @@ impl LlmProvider {
     ) -> Result<LlmOutput> {
         let body = self.openai_body(system, user, plan);
         let resp = self.post_json(&self.chat_url(), headers, &body).await?;
-        if plan.stream && is_sse(resp.headers()) {
-            let text = read_limited(resp).await?;
-            let mut out = parse_openai_sse(&text, self.cfg.caps.reasoning_delta_key.as_deref())?;
-            out.effective = Some(effective_label(self.cfg.api_style, plan.json_mode));
-            Ok(out)
-        } else {
-            let text = read_limited(resp).await?;
-            parse_openai_json(&text)
-        }
+        let text = read_limited(resp).await?;
+        parse_openai_json(&text)
     }
 
     async fn call_anthropic(
@@ -290,7 +273,6 @@ impl LlmProvider {
             "system": system,
             "messages": [{ "role": "user", "content": user }],
             "max_tokens": self.cfg.max_tokens,
-            "stream": plan.stream,
         });
         if plan.temperature {
             body["temperature"] = json!(self.cfg.temperature);
@@ -305,11 +287,7 @@ impl LlmProvider {
         }
         let resp = self.post_json(&self.chat_url(), headers, &body).await?;
         let text = read_limited(resp).await?;
-        let mut out = if plan.stream && (text.contains("event:") || text.contains("data:")) {
-            parse_anthropic_sse(&text)?
-        } else {
-            parse_anthropic_json(&text)?
-        };
+        let mut out = parse_anthropic_json(&text)?;
         out.effective = Some(effective_label(self.cfg.api_style, plan.json_mode));
         Ok(out)
     }
@@ -325,8 +303,6 @@ impl LlmProvider {
         let model = self.cfg.model.trim_start_matches("models/");
         let url = if base.contains(":generateContent") {
             base.to_string()
-        } else if plan.stream {
-            format!("{base}/models/{model}:streamGenerateContent?alt=sse")
         } else {
             format!("{base}/models/{model}:generateContent")
         };
@@ -356,8 +332,7 @@ impl LlmProvider {
         });
         let resp = self.post_json(&url, headers, &body).await?;
         let text = read_limited(resp).await?;
-        let mut out =
-            if plan.stream && text.contains("data:") { parse_gemini_sse(&text)? } else { parse_gemini_json(&text)? };
+        let mut out = parse_gemini_json(&text)?;
         out.effective = Some(effective_label(self.cfg.api_style, plan.json_mode));
         Ok(out)
     }
@@ -365,14 +340,6 @@ impl LlmProvider {
 
 async fn read_limited(resp: Response) -> Result<String> {
     read_text_limited(resp).await
-}
-
-fn is_sse(headers: &HeaderMap) -> bool {
-    headers
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.contains("text/event-stream"))
-        .unwrap_or(false)
 }
 
 fn json_name(m: JsonMode) -> &'static str {
@@ -454,48 +421,6 @@ fn openai_usage(v: &Value) -> Option<Usage> {
     Some(Usage { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion })
 }
 
-fn parse_openai_sse(text: &str, reasoning_key: Option<&str>) -> Result<LlmOutput> {
-    let mut buf = text.to_string();
-    let events = take_sse_events(&mut buf);
-    if events.is_empty() {
-        // 有些网关忽略 stream 返回普通 JSON
-        return parse_openai_json(text);
-    }
-    let mut out = String::new();
-    let mut usage = None;
-    let mut finish = String::new();
-    for ev in events {
-        if ev.trim() == "[DONE]" {
-            break;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(&ev) else { continue };
-        if let Some(u) = openai_usage(&v) {
-            usage = Some(u);
-        }
-        if let Some(choices) = v.get("choices").and_then(|x| x.as_array()) {
-            for ch in choices {
-                if let Some(delta) = ch.get("delta") {
-                    if let Some(s) = delta.get("content").and_then(|x| x.as_str()) {
-                        out.push_str(s);
-                    }
-                    if let Some(key) = reasoning_key {
-                        if let Some(s) = delta.get(key).and_then(|x| x.as_str()) {
-                            let _ = s; // 思考内容不拼进译文
-                        }
-                    }
-                }
-                if let Some(fr) = ch.get("finish_reason").and_then(|x| x.as_str()) {
-                    finish = fr.to_string();
-                }
-            }
-        }
-    }
-    if out.trim().is_empty() {
-        return Err(TranslationError::new("INVALID_RESPONSE", "openai stream has empty content"));
-    }
-    Ok(LlmOutput { text: out, usage, truncated: finish == "length", effective: None })
-}
-
 fn parse_anthropic_json(text: &str) -> Result<LlmOutput> {
     let v: Value = serde_json::from_str(text)
         .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("anthropic json: {e}")))?;
@@ -526,62 +451,6 @@ fn parse_anthropic_json(text: &str) -> Result<LlmOutput> {
         u.total_tokens = u.prompt_tokens + u.completion_tokens;
         u
     });
-    Ok(LlmOutput { text: out, usage, truncated: stop == "max_tokens", effective: None })
-}
-
-fn parse_anthropic_sse(text: &str) -> Result<LlmOutput> {
-    let mut buf = text.to_string();
-    let events = take_sse_events(&mut buf);
-    let mut out = String::new();
-    let mut tool_json = String::new();
-    let mut usage: Option<Usage> = None;
-    let mut stop = String::new();
-    for ev in events {
-        let Ok(v) = serde_json::from_str::<Value>(&ev) else { continue };
-        let ty = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
-        match ty {
-            "message_start" => {
-                if let Some(u) = v.get("message").and_then(|m| m.get("usage")) {
-                    usage = Some(Usage {
-                        prompt_tokens: u.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
-                        completion_tokens: 0,
-                        total_tokens: 0,
-                    });
-                }
-            }
-            "content_block_delta" => {
-                if let Some(delta) = v.get("delta") {
-                    match delta.get("type").and_then(|x| x.as_str()) {
-                        Some("text_delta") => {
-                            out.push_str(delta.get("text").and_then(|x| x.as_str()).unwrap_or(""));
-                        }
-                        Some("input_json_delta") => {
-                            tool_json.push_str(delta.get("partial_json").and_then(|x| x.as_str()).unwrap_or(""));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            "message_delta" => {
-                if let Some(s) = v.get("delta").and_then(|d| d.get("stop_reason")).and_then(|x| x.as_str()) {
-                    stop = s.to_string();
-                }
-                if let Some(u) = v.get("usage") {
-                    let completion = u.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
-                    let base = usage.get_or_insert(Usage::default());
-                    base.completion_tokens = completion;
-                    base.total_tokens = base.prompt_tokens + completion;
-                }
-            }
-            _ => {}
-        }
-    }
-    if !tool_json.trim().is_empty() {
-        out = tool_json;
-    }
-    if out.trim().is_empty() {
-        return Err(TranslationError::new("INVALID_RESPONSE", "anthropic stream has empty content"));
-    }
     Ok(LlmOutput { text: out, usage, truncated: stop == "max_tokens", effective: None })
 }
 
@@ -620,68 +489,8 @@ fn parse_gemini_json(text: &str) -> Result<LlmOutput> {
     Ok(LlmOutput { text: out, usage, truncated: finish == "MAX_TOKENS", effective: None })
 }
 
-fn parse_gemini_sse(text: &str) -> Result<LlmOutput> {
-    let mut buf = text.to_string();
-    let events = take_sse_events(&mut buf);
-    if events.is_empty() {
-        return parse_gemini_json(text);
-    }
-    let mut out = String::new();
-    let mut finish = String::new();
-    let mut usage: Option<Usage> = None;
-    for ev in events {
-        let Ok(v) = serde_json::from_str::<Value>(&ev) else { continue };
-        if let Some(cands) = v.get("candidates").and_then(|c| c.as_array()) {
-            if let Some(c) = cands.first() {
-                if let Some(parts) = c.get("content").and_then(|x| x.get("parts")).and_then(|x| x.as_array()) {
-                    for p in parts {
-                        if p.get("thought").and_then(|x| x.as_bool()).unwrap_or(false) {
-                            continue;
-                        }
-                        if let Some(t) = p.get("text").and_then(|x| x.as_str()) {
-                            out.push_str(t);
-                        }
-                    }
-                }
-                if let Some(f) = c.get("finishReason").and_then(|x| x.as_str()) {
-                    finish = f.to_string();
-                }
-            }
-        }
-        if let Some(u) = v.get("usageMetadata") {
-            let p = u.get("promptTokenCount").and_then(|x| x.as_u64()).unwrap_or(0);
-            let c = u.get("candidatesTokenCount").and_then(|x| x.as_u64()).unwrap_or(0);
-            usage = Some(Usage { prompt_tokens: p, completion_tokens: c, total_tokens: p + c });
-        }
-    }
-    if out.trim().is_empty() {
-        return Err(TranslationError::new("INVALID_RESPONSE", "gemini stream has empty content"));
-    }
-    Ok(LlmOutput { text: out, usage, truncated: finish == "MAX_TOKENS", effective: None })
-}
-
 #[async_trait]
 impl TranslationProvider for LlmProvider {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Llm
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities {
-            streaming: self.cfg.caps.supports_stream,
-            batch_text: false,
-            glossary: true,
-            model_list: self.cfg.caps.has_models_endpoint,
-            local: false,
-            requires_api_key: true,
-            inline_strategy: crate::InlineStrategy::Placeholders,
-        }
-    }
-
-    fn llm_caps(&self) -> Option<LlmCaps> {
-        Some(self.cfg.caps.clone())
-    }
-
     async fn probe(&self, ctx: &ProviderContext) -> Result<ProviderStatus> {
         let start = Instant::now();
         match self.list_models(ctx).await {
@@ -877,11 +686,6 @@ impl TranslationProvider for LlmProvider {
                             }
                             continue;
                         }
-                        if lower.contains("stream_options") {
-                            self.reject("stream_options");
-                            plan.stream_options = false;
-                            continue;
-                        }
                         if lower.contains("response_format")
                             || lower.contains("json_object")
                             || lower.contains("json_schema")
@@ -898,9 +702,6 @@ impl TranslationProvider for LlmProvider {
                                 "PARAM_REJECTED",
                                 "provider rejected JSON mode after downgrade",
                             ));
-                        }
-                        if lower.contains("think") && self.cfg.api_style == ApiStyle::GeminiGenerate {
-                            // Gemini 没有 think 字段；交给上层
                         }
                     }
                     // 网络/429/超时不在这里重试；任务层统一退避，避免 Provider 与任务层叠加。

@@ -122,17 +122,3 @@ export function newRangeBookmark(args: {
     updatedAt: now,
   };
 }
-
-/** 行书签（无选中文字，按源码行） */
-export function newLineBookmark(line: number, section?: string, sectionLine?: number): Bookmark {
-  const now = new Date().toISOString();
-  return {
-    id: newId(),
-    kind: "line",
-    anchor: { startLine: line, endLine: line, section, sectionLine },
-    note: "",
-    color: DEFAULT_BOOKMARK_COLOR,
-    createdAt: now,
-    updatedAt: now,
-  };
-}

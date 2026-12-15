@@ -155,7 +155,11 @@ pub(crate) enum Kind {
 /// 全文逐行分类：围栏配对 + 缩进代码/懒延续/Setext 的共用状态机。
 /// 与 md.ts 块层的分支顺序互为镜像，改一侧必须双跑（tests/md.test.ts ↔ 本模块 tests）。
 pub(crate) fn line_kinds(src: &str) -> Vec<Kind> {
-    let norm = normalize(src); // P2：裸 CR 分行 + NUL 替换（↔ md.ts lineKinds 的 splitSrcLines）
+    line_kinds_normalized(&normalize(src))
+}
+
+/// `norm` 必须已过 [`normalize`]；供 headings/stats 复用同一份规范化文本，避免重复全文复制。
+fn line_kinds_normalized(norm: &str) -> Vec<Kind> {
     let lines: Vec<&str> = norm.lines().collect();
     // YAML front matter（GitHub/Jekyll 非 GFM 扩展，2026-11-22）：首行恰为 `---` 且后随
     // `---`/`...` 收口 → 该区整体按 Blank 处理（不产标题/任务/Setext，也不把状态带进正文）。
@@ -320,9 +324,12 @@ fn is_hr(t: &str) -> bool {
 /// ATX 标题提取：围栏/缩进代码/Setext 下划线一律跳过；闭合 `#` 串去掉；
 /// Setext 标题的 line 记段落首行（与 md.ts 渲染块的 data-line-start 同值）。
 pub fn headings(src: &str) -> Vec<Heading> {
-    let norm = normalize(src);
+    headings_normalized(&normalize(src))
+}
+
+fn headings_normalized(norm: &str) -> Vec<Heading> {
     let lines: Vec<&str> = norm.lines().collect();
-    let kinds = line_kinds(&norm);
+    let kinds = line_kinds_normalized(norm);
     let mut out: Vec<Heading> = Vec::new();
     // 段落运行起点（连续 Para 行的第一行），供 Setext 引用
     let mut para_run: Option<usize> = None;
@@ -374,8 +381,10 @@ pub fn headings(src: &str) -> Vec<Heading> {
 /// 与前端 lib/wordcount.ts 逐行同规则——两侧钉桩测试用同一 fixture，改一边必须同步另一边。
 /// head_count = 大纲条目（h1~h6）；sec_count = 小节（h2~h6）——口径不受 word 跳过影响。
 pub fn stats(src: &str) -> (i64, i64, i64) {
-    let hs = headings(src);
-    let word_count = prose_chars(src);
+    // 一次 normalize 同时供标题分类与字数统计使用，避免同一正文被复制/扫描 3 次。
+    let norm = normalize(src);
+    let hs = headings_normalized(&norm);
+    let word_count = prose_chars_normalized(&norm);
     let head_count = hs.len() as i64;
     let sec_count = hs.iter().filter(|h| h.level >= 2).count() as i64;
     (word_count, head_count, sec_count)
@@ -386,9 +395,8 @@ fn is_skipped_fence(line: &str) -> bool {
     fence_info(line).to_lowercase() == "math" || fence_info(line).to_lowercase() == "mermaid"
 }
 
-/// 按 word 口径剔除非正文块后的非空白码点数
-fn prose_chars(src: &str) -> i64 {
-    let norm = normalize(src); // P2 输入预处理（↔ wordcount.ts）
+/// 按 word 口径剔除非正文块后的非空白码点数（`norm` 已过 normalize）
+fn prose_chars_normalized(norm: &str) -> i64 {
     let mut n = 0usize;
     let mut fence: Option<(char, usize)> = None;
     let mut code_skipped = false;

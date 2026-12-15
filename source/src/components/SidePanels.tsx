@@ -26,6 +26,7 @@ import {
 import { stripOwBlockIdText } from "../lib/obsidian";
 import { allOutlineFoldKeys, ancestorChain, buildOutlineTree, flattenOutline } from "../lib/oltree";
 import { type SideView, useStore } from "../lib/store";
+import { runWindow } from "../lib/translation/runwindow";
 import type { DocMeta, RecentDoc, RecentReport } from "../lib/types";
 import * as ui from "../lib/ui";
 import { countWords } from "../lib/wordcount";
@@ -104,7 +105,7 @@ export function LibraryPanel() {
   /** 正在读的文档所在目录链：默认展开，否则收起后当前文档在树里隐身 */
   const revealNow = createMemo(() => revealKeys(s.current()?.meta.dir, s.roots()));
   /** 软展开（ui.libSoftOpen）与当前链的并集：曾经 reveal 过的目录切走后不塌，
-   *  否则旧分支收起会抽走树高、把滚动位置夹回顶部（与大纲 olSoftOpen 同口径）。 */
+   *  否则旧分支收起会抽走树高、把滚动位置夹回顶部（与目录树 libSoftOpen 同口径）。 */
   const reveal = createMemo(() => {
     const chain = revealNow();
     const soft = ui.libSoftOpen();
@@ -197,6 +198,37 @@ export function LibraryPanel() {
         .filter((d) => !d.pinned)
         .map((doc) => ({ kind: "file", doc, depth: 0 }));
     return flattenAll(tree(), dirState(), reveal());
+  });
+  /* 目录树虚拟化：行高固定 27px；只渲染视口附近的行，其余用上下占位撑滚动条。
+   * 万级文件全展开时不再一次创建上万个 DOM 行。 */
+  const LIB_ROW_PITCH = 27;
+  const LIB_OVERSCAN = 8;
+  let treeWrapEl: HTMLDivElement | undefined;
+  const [treeView, setTreeView] = createSignal({ top: 0, height: 0 });
+  function measureTreeView() {
+    const body = bodyEl;
+    const wrap = treeWrapEl;
+    if (!body || !wrap) return;
+    const offset = wrap.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    setTreeView({ top: body.scrollTop - offset, height: body.clientHeight });
+  }
+  onMount(() => {
+    requestAnimationFrame(measureTreeView);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measureTreeView());
+    if (ro && bodyEl) ro.observe(bodyEl);
+    onCleanup(() => ro?.disconnect());
+  });
+  createEffect(() => {
+    rows();
+    requestAnimationFrame(measureTreeView);
+  });
+  const visibleTreeRows = createMemo(() => {
+    const all = rows();
+    // 小树直接全量渲染（≤200 行，保持既有行为/E2E 可定位性）；大树才窗口化。
+    if (all.length <= 200) return { first: 0, last: all.length, padTop: 0, padBottom: 0, rows: all };
+    const view = treeView();
+    const win = runWindow(all.length, view.top, view.height, 0, LIB_ROW_PITCH, LIB_OVERSCAN);
+    return { ...win, rows: all.slice(win.first, win.last) };
   });
   function toggleDir(key: string, openNow: boolean) {
     const top = bodyEl?.scrollTop ?? 0;
@@ -435,6 +467,7 @@ export function LibraryPanel() {
         onScroll={(e) => {
           const el = e.currentTarget;
           const root = curRoot();
+          measureTreeView();
           // 对话框/重扫回填后的短时护栏：焦点延迟归还、扫描后布局重建等非用户滚动
           // 一律拉回快照位置；用户真正滚动前 wheel/触摸/按键会先清掉护栏。
           const guard = ui.libScrollGuardFor(root);
@@ -485,19 +518,27 @@ export function LibraryPanel() {
           </div>
           <For each={pinnedList()}>{(d) => <LibItem d={d} showPath={!!kw()} onOpen={openFromTree} />}</For>
         </Show>
-        <For each={rows()}>
-          {(row) =>
-            row.kind === "dir" ? (
-              <DirRow
-                node={row.node}
-                open={isDirOpen(row.node, dirState(), reveal())}
-                onToggle={() => toggleDir(row.node.key, isDirOpen(row.node, dirState(), reveal()))}
-              />
-            ) : (
-              <LibItem d={row.doc} depth={row.depth} showPath={!!kw()} onOpen={openFromTree} />
-            )
-          }
-        </For>
+        <div ref={(el) => (treeWrapEl = el)}>
+          <Show when={visibleTreeRows().padTop > 0}>
+            <div style={{ height: `${visibleTreeRows().padTop}px` }} aria-hidden="true" />
+          </Show>
+          <For each={visibleTreeRows().rows}>
+            {(row) =>
+              row.kind === "dir" ? (
+                <DirRow
+                  node={row.node}
+                  open={isDirOpen(row.node, dirState(), reveal())}
+                  onToggle={() => toggleDir(row.node.key, isDirOpen(row.node, dirState(), reveal()))}
+                />
+              ) : (
+                <LibItem d={row.doc} depth={row.depth} showPath={!!kw()} onOpen={openFromTree} />
+              )
+            }
+          </For>
+          <Show when={visibleTreeRows().padBottom > 0}>
+            <div style={{ height: `${visibleTreeRows().padBottom}px` }} aria-hidden="true" />
+          </Show>
+        </div>
       </div>
       <div class="side-foot">
         <span class="dot-ok" />
@@ -1006,7 +1047,7 @@ export function OutlinePanel() {
   const s = useStore();
   let body!: HTMLDivElement;
   const tree = createMemo(() => buildOutlineTree(s.displayDoc()?.outline ?? []));
-  const rows = createMemo(() => flattenOutline(tree(), ui.olExpand(), ui.olSoftOpen()));
+  const rows = createMemo(() => flattenOutline(tree(), ui.olExpand()));
   const foldKeys = createMemo(() => allOutlineFoldKeys(tree()));
 
   /* 当前节落在收起的子树里时，高亮显示在最近可见的上级条目上

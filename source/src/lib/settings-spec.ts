@@ -71,8 +71,8 @@ export const GROUPS: readonly SettingGroup[] = [
   },
 ];
 
-const px = (d: number) => (v: number | string) => `${v} px`;
-const em = (d: number) => (v: number | string) => `${v} em`;
+const px = () => (v: number | string) => `${v} px`;
+const em = () => (v: number | string) => `${v} em`;
 
 /** 数值域直接引 typography 的单一来源，避免两处各写一份 min/max */
 const dom = (name: keyof typeof RANGE) => ({ min: RANGE[name][0], max: RANGE[name][1], step: STEP[name] });
@@ -191,7 +191,7 @@ export const ITEMS: readonly SettingItem[] = [
     domain: dom("letterSpacing"),
     get: (s) => s.letterSpacing,
     set: (_s, v) => ({ letterSpacing: clampNum("letterSpacing", Number(v)) }),
-    fmt: em(3),
+    fmt: em(),
   },
   {
     key: "paraSpacing",
@@ -202,7 +202,7 @@ export const ITEMS: readonly SettingItem[] = [
     domain: dom("paraSpacing"),
     get: (s) => s.paraSpacing,
     set: (_s, v) => ({ paraSpacing: clampNum("paraSpacing", Number(v)) }),
-    fmt: em(2),
+    fmt: em(),
   },
   {
     key: "align",
@@ -258,7 +258,7 @@ export const ITEMS: readonly SettingItem[] = [
     domain: dom("width"),
     get: (s) => s.width,
     set: (_s, v) => ({ width: clampNum("width", Number(v)) }),
-    fmt: px(0),
+    fmt: px(),
   },
 
   {
@@ -270,7 +270,7 @@ export const ITEMS: readonly SettingItem[] = [
     domain: dom("codeFs"),
     get: (s) => s.codeFs,
     set: (_s, v) => ({ codeFs: clampNum("codeFs", Number(v)) }),
-    fmt: px(1),
+    fmt: px(),
   },
   {
     key: "tableDensity",

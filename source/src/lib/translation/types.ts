@@ -11,9 +11,7 @@ export interface LlmCaps {
   apiStyle: ApiStyle;
   jsonMode: JsonMode;
   supportsTemperature: boolean;
-  supportsStream: boolean;
   hasModelsEndpoint: boolean;
-  reasoningDeltaKey?: string | null;
   chatPathTemplate?: string | null;
   authHeader?: string | null;
 }

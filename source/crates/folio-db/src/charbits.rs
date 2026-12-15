@@ -19,6 +19,7 @@ fn bit_set(bits: &mut [u8], ch: char) {
     }
 }
 
+#[cfg(test)]
 fn bit_has(bits: &[u8], ch: char) -> bool {
     let cp = ch as u32;
     if cp >= (BITMAP_BYTES * 8) as u32 || bits.len() < BITMAP_BYTES {
@@ -57,8 +58,19 @@ pub fn query_chars(q: &str) -> Option<Vec<char>> {
     Some(out)
 }
 
+#[cfg(test)]
 pub fn has(bits: &[u8], ch: char) -> bool {
     bit_has(bits, ch)
+}
+
+/// SQLite 标量函数 `charbits_has(bitmap, codepoint)` 的入口：让位图留在 SQLite 内判断，
+/// 避免短查询把全库 8 KB BLOB 搬进 Rust `Vec`。
+pub fn has_codepoint(bits: &[u8], cp: u32) -> bool {
+    if cp >= (BITMAP_BYTES * 8) as u32 || bits.len() < BITMAP_BYTES {
+        return false;
+    }
+    let i = cp as usize;
+    bits[i >> 3] & (1 << (i & 7)) != 0
 }
 
 #[cfg(test)]

@@ -78,9 +78,7 @@ function baseCaps(apiStyle: ApiStyle, jsonMode: LlmCaps["jsonMode"]): LlmCaps {
     apiStyle,
     jsonMode,
     supportsTemperature: true,
-    supportsStream: true,
     hasModelsEndpoint: true,
-    reasoningDeltaKey: null,
     chatPathTemplate: null,
     authHeader: null,
   };
@@ -93,9 +91,6 @@ function seedLlm(vendorId: string, apiStyle?: ApiStyle, label?: string): Provide
   const nativeGemini = style === "gemini_generate" && preset.protocolSwitch === "gemini";
   const model = preset.models[0] ?? "";
   const caps = baseCaps(style, nativeAnthropic || nativeGemini ? "json_schema_strict" : preset.jsonMode);
-  if (preset.id === "gemini" && !nativeGemini) {
-    caps.reasoningDeltaKey = "reasoning_content";
-  }
   if (preset.id === "azure") {
     caps.hasModelsEndpoint = false;
     caps.chatPathTemplate = "{base}/openai/deployments/{model}/chat/completions?api-version={apiVersion}";
@@ -381,7 +376,6 @@ export default function TranslationSettings() {
           ? "https://generativelanguage.googleapis.com/v1beta"
           : "https://generativelanguage.googleapis.com/v1beta/openai";
       caps.jsonMode = style === "gemini_generate" ? "json_schema_strict" : "json_object";
-      caps.reasoningDeltaKey = style === "openai_chat" ? "reasoning_content" : null;
     }
     updateLlm({ apiStyle: style, baseUrl, caps });
   }

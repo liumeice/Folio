@@ -39,10 +39,8 @@ pub fn parse_text(text: &str) -> ParsedGlossary {
                 if source.is_empty() || target.is_empty() {
                     invalid += 1;
                     warnings.push(format!("line {}: empty source or target", idx + 1));
-                } else if source == target {
-                    // 原文=译文 是合法条目（专有名词不翻译）
-                    entries.push(GlossaryEntry { source: source.into(), target: target.into() });
                 } else {
+                    // 原文=译文 是合法条目（专有名词不翻译），与普通条目同路写入。
                     entries.push(GlossaryEntry { source: source.into(), target: target.into() });
                 }
             }

@@ -6,10 +6,9 @@ import { DEFAULT_SETTINGS, normalizeSettings } from "./defaults";
 import type { MessageKey } from "./i18n/index.ts";
 import { locale, t } from "./i18n/index.ts";
 import type { ApiError, Locale } from "./i18n/types.ts";
-import { flipTaskInSrc, headingsOfSrc } from "./md";
+import { headingsOfSrc } from "./md";
 import type {
   BookmarkFile,
-  DirListing,
   DocFull,
   DocMeta,
   FormatOptions,
@@ -28,12 +27,6 @@ import type {
 import { clampNum, type RANGE } from "./typography";
 import { countWords } from "./wordcount";
 
-/** 目录列举：应用内选择对话框的数据源（§8.6）。浏览器回退层没有磁盘树——
- * 该环境的选择走遗留的原生 input（浏览器自身行为，不是产品形态），这里只兜空。 */
-async function apiListDir(path: string): Promise<DirListing> {
-  if (isTauri) return invoke<DirListing>("list_dir", { path });
-  return { parent: null, dirs: [], files: [] };
-}
 /** 确认框「里面有 M 篇」的递归计数（只统计，不登记） */
 async function apiMdCount(path: string): Promise<number> {
   return isTauri ? invoke<number>("md_count", { path }) : 0;
@@ -42,8 +35,12 @@ async function apiMdCount(path: string): Promise<number> {
 type AnyWin = Record<string, any>;
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as AnyWin);
 
+let coreModule: Promise<typeof import("@tauri-apps/api/core")> | null = null;
+function loadCore() {
+  return (coreModule ??= import("@tauri-apps/api/core"));
+}
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke } = await loadCore();
   return invoke<T>(cmd, args);
 }
 
@@ -116,11 +113,6 @@ async function apiListRoots(): Promise<string[]> {
 async function apiRemoveRoot(path: string): Promise<number> {
   return isTauri ? invoke("remove_root", { path }) : mock.removeRoot(path);
 }
-/** 另存为并写出（导出 HTML，FR-13.1）。返回目标路径或 "downloaded"（浏览器）或 null（取消） */
-async function apiResolveImage(docPath: string, url: string): Promise<string | null> {
-  if (!isTauri) return null;
-  return invoke("resolve_image", { docPath, url });
-}
 /** asset URL 备忘录（性能 P2-7）：路径 → URL 是纯字符串变换，同一文件进程内只算一次 */
 const assetUrlCache = new Map<string, string>();
 async function getConvert(): Promise<(p: string) => string> {
@@ -133,11 +125,6 @@ async function getConvert(): Promise<(p: string) => string> {
     }
     return u;
   };
-}
-/** 磁盘路径 → asset: 协议 URL（浏览器环境原样返回） */
-async function toAssetSrc(localPath: string): Promise<string> {
-  if (!isTauri) return localPath;
-  return (await getConvert())(localPath);
 }
 /** 批量解析本地图片 URL（性能 P1-7 + P2-3）：单 IPC 返回 (绝对路径,宽,高)｜null，宽 0 = 尺寸未知 */
 async function apiResolveImages(
@@ -224,11 +211,6 @@ async function apiExportPdf(path: string, bgColor: string): Promise<void> {
   window.print();
 }
 
-async function apiToggleTask(path: string, nth: number): Promise<DocFull> {
-  /* 已退役自 UI 调用（2026-11-18 手动保存定夺）：Reader 打勾改为 flipTaskInSrc 内存翻转 + 显式「保存」落盘。
-   * Rust 命令 toggle_task 与 folio-core 权威实现、api 层与 mock 均保留——flipTaskInSrc 的镜像测试以此函数为参照。 */
-  return isTauri ? invoke("toggle_task", { path, nth }) : mock.toggleTask(path, nth);
-}
 async function apiScanFolder(root: string): Promise<ScanReport> {
   return isTauri ? invoke("scan_folder", { root }) : mock.scan(root);
 }
@@ -402,27 +384,6 @@ async function apiDrainPending(): Promise<string[]> {
 /** 前端 folio-open 监听注册完成：领取注册前积压的外部唤起参数。 */
 async function apiFrontendReady(): Promise<string[]> {
   return isTauri ? invoke("frontend_ready") : [];
-}
-/** 日志目录（关于/设置页「打开日志目录」）；浏览器 mock 没有磁盘日志，返回空串。 */
-async function apiLogDir(): Promise<string> {
-  return isTauri ? invoke<string>("log_dir") : "";
-}
-/** 首启崩溃标记（只读；浏览器 mock 恒 false）。 */
-async function apiTakeCrashFlag(): Promise<boolean> {
-  return isTauri ? invoke<boolean>("take_crash_flag") : false;
-}
-function onOpenRequest(cb: (req: OpenRequest) => void): () => void {
-  if (!isTauri) return () => undefined;
-  let disposed = false;
-  import("@tauri-apps/api/event").then(({ listen }) => {
-    if (disposed) return;
-    listen<OpenRequest>("folio-open", (e) => cb(e.payload)).then((un) => {
-      if (disposed) un();
-    });
-  });
-  return () => {
-    disposed = true;
-  };
 }
 async function apiPickFile(): Promise<string | null> {
   if (isTauri) {
@@ -683,6 +644,7 @@ function statsOf(src: string) {
 }
 
 function toFull(d: MockDoc): DocFull {
+  const outline = headingsOf(d.src);
   return {
     meta: {
       id: d.id,
@@ -696,10 +658,12 @@ function toFull(d: MockDoc): DocFull {
       inLibrary: mockMembership(d),
       pinned: d.pinned === true,
       builtin: false,
-      ...statsOf(d.src),
+      wordCount: countWords(d.src),
+      headCount: outline.length,
+      secCount: outline.filter((h) => h.level >= 2).length,
     },
     src: d.src,
-    outline: headingsOf(d.src),
+    outline,
     encoding: "utf-8", // 浏览器回退层无编码检测：一律 utf-8
   };
 }
@@ -979,17 +943,6 @@ const mock = {
       /* 配额 */
     }
     return newDir;
-  },
-  async toggleTask(p: string, nth: number): Promise<DocFull> {
-    const docs = this.docs();
-    const d = docs.find((x) => x.path === p);
-    if (!d) throw new Error("not found: " + p);
-    // 第二档：mock 直接走 flipTaskInSrc（Rust toggle_task 的 TS 权威镜像）——
-    // 配对围栏 / 缩进代码 / 懒延续里的假任务与正式版同一套出局规则。
-    const flipped = flipTaskInSrc(d.src, nth);
-    if (flipped !== null) d.src = flipped;
-    this.persist(docs);
-    return toFull(d);
   },
   /** 单库策略（对齐 db.replace_root）：登记新目录就把其它库根一并关掉 */
   async scan(root: string): Promise<ScanReport> {
@@ -1336,12 +1289,10 @@ export const api = {
   isTauriRuntime,
   pathKind,
   importBrowserFile,
-  resolveImage: apiResolveImage,
   resolveImages: apiResolveImages,
   resolveObsidianTargets: apiResolveObsidianTargets,
   readEmbedDoc: apiReadEmbedDoc,
   openLocalFile: apiOpenLocalFile,
-  toAssetSrc,
   toAssetSrcs,
   listDocs: apiListDocs,
   openDoc: apiOpenDoc,
@@ -1349,7 +1300,6 @@ export const api = {
   saveDoc: apiSaveDoc,
   loadBookmarks,
   saveBookmarks,
-  deleteBookmarks,
   renameBookmarks,
   bmkErrorKey,
   watchDocument,
@@ -1368,7 +1318,6 @@ export const api = {
   pickSavePath: apiPickSavePath,
   exportImages: apiExportImages,
   exportPdf: apiExportPdf,
-  toggleTask: apiToggleTask,
   scanFolder: apiScanFolder,
   search: apiSearch,
   savePosition: apiSavePosition,
@@ -1380,16 +1329,12 @@ export const api = {
   importSettings: apiImportSettings,
   drainPending: apiDrainPending,
   frontendReady: apiFrontendReady,
-  logDir: apiLogDir,
-  takeCrashFlag: apiTakeCrashFlag,
-  listDir: apiListDir,
   mdCount: apiMdCount,
   newDocDraft: apiNewDocDraft,
   dbInfo: apiDbInfo,
   resetDatabase: apiResetDatabase,
   deleteScratch: apiDeleteScratch,
   writeFile: apiWriteFile,
-  onOpenRequest,
   pickFile: apiPickFile,
   pickFiles: apiPickFiles,
   pickSaveDoc: apiPickSaveDoc,
@@ -1429,14 +1374,6 @@ export async function saveBookmarks(path: string, data: BookmarkFile): Promise<v
   const name = path.split(/[/]/).pop() ?? path;
   const out = { ...data, format: "folio-bmk", version: 1, doc: name };
   localStorage.setItem(bmkKey(path), JSON.stringify(out, null, 2) + "\n");
-}
-
-export async function deleteBookmarks(path: string): Promise<void> {
-  if (isTauri) {
-    await invoke("delete_bookmarks", { path });
-    return;
-  }
-  localStorage.removeItem(bmkKey(path));
 }
 
 export async function renameBookmarks(oldPath: string, newPath: string): Promise<void> {

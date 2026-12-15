@@ -543,10 +543,6 @@ export function redoDocument(s: Store): boolean {
   return ui.getEditorBridge()?.runRedo() ?? false;
 }
 
-export function openSearchFromAnywhere() {
-  ui.setSearchOpen(true);
-}
-
 /** 系统原生确认框退役（2026-11-16）：一律走应用内询问框（§8.6）。
  *  多行 msg 原文进说明盒（CSS 保留换行）。取消=false，零副作用。 */
 export async function confirmBox(msg: string, title = "Folio"): Promise<boolean> {

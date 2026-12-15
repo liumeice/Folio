@@ -3,8 +3,8 @@
 use super::http::{self, client, map_status, network_error, read_text_limited, send_with_first_byte};
 use super::prompt::{self, SegmentsResponse};
 use crate::{
-    ModelInfo, OllamaConfig, ProviderCapabilities, ProviderContext, ProviderKind, ProviderStatus, Result,
-    TranslateChunk, TranslatedChunk, TranslationError, TranslationProvider, Usage,
+    ModelInfo, OllamaConfig, ProviderContext, ProviderStatus, Result, TranslateChunk, TranslatedChunk,
+    TranslationError, TranslationProvider, Usage,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -84,22 +84,6 @@ fn map_local_status(status: reqwest::StatusCode, text: &str) -> TranslationError
 
 #[async_trait]
 impl TranslationProvider for OllamaProvider {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Ollama
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities {
-            streaming: true,
-            batch_text: false,
-            glossary: true,
-            model_list: true,
-            local: true,
-            requires_api_key: false,
-            inline_strategy: crate::InlineStrategy::Placeholders,
-        }
-    }
-
     async fn probe(&self, _ctx: &ProviderContext) -> Result<ProviderStatus> {
         let start = Instant::now();
         let version = self.get_json("/api/version").await?;

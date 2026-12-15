@@ -323,13 +323,6 @@ const ESCAPED = String.fromCharCode(1);
 const BR_MARK = String.fromCharCode(2);
 const BR_RE = new RegExp(String.fromCharCode(2), "g"); // 剥除硬换行占位（Setext 取段落文本用）
 
-/** 段落行去掉行尾硬换行标记（imgOnly 之类的纯文本判定用） */
-const _paraBare = (l: string) => (l.endsWith(BR_MARK) ? l.slice(0, -1) : l);
-
-function _escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /* ══════════════ 内联引擎 ══════════════ */
 
 interface Def {
@@ -342,9 +335,13 @@ const normLabel = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
 const PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 
-function matchBracket(s: string, open: number): number {
-  let depth = 1;
-  let i = open + 1;
+/** 一次扫描预计算每个 `[` 的配对 `]`（-1=无配对）。
+ *  旧实现从每个 `[` 向后找 `]`，未闭合文本会退化成 O(n²)；这里用栈一次性配对，
+ *  并保持与旧实现相同的转义/行内代码跳过口径。 */
+function buildBracketMatches(s: string): number[] {
+  const match = new Array<number>(s.length).fill(-1);
+  const stack: number[] = [];
+  let i = 0;
   while (i < s.length) {
     const c = s[i];
     if (c === "\\") {
@@ -369,14 +366,14 @@ function matchBracket(s: string, open: number): number {
       i = ci === -1 ? i + run : ci + run;
       continue;
     }
-    if (c === "[") depth++;
+    if (c === "[") stack.push(i);
     else if (c === "]") {
-      depth--;
-      if (!depth) return i;
+      const open = stack.pop();
+      if (open !== undefined) match[open] = i;
     }
     i++;
   }
-  return -1;
+  return match;
 }
 
 function parseInlineTarget(s: string, k: number): { url: string; title: string; end: number } | null {
@@ -491,18 +488,6 @@ function flattenAlt(label: string): string {
   out = out.replace(/`([^`]*)`/g, "$1");
   out = out.replace(/(\*\*|__|\*|_|~~)/g, "");
   return out.trim();
-}
-
-function _emitLinkOrImg(isImg: boolean, label: string, url: string, title: string, defs: Defs): string {
-  // alt/title 是**文本语义**（GFM 6.2/6.7-a）：形如实体的串保留给浏览器解码，只转义字面
-  // & < > " ——此前一律 escapeHtml，![AT&amp;T](/u) 的 alt 变成 &amp;amp; 二次转义。
-  // URL 属性维持 escapeHtml 字面化（点击链路按字面取 href，不做实体解码）。
-  const tAttr = title ? ` title="${escapeText(title)}"` : "";
-  // 远程图片自动加载（需求方 2026-11-16 二次定夺：功能优先；此前的占位点击方案废弃）。
-  // loading=lazy 保留：浏览器按需就近加载，长文档不一次拉全部。协议相对 // 交给
-  // WebView 按当前 origin 解析（http: 文档 → http 图），CSP img-src 已放行 http(s)。
-  if (isImg) return `<img alt="${escapeText(flattenAlt(label))}" src="${escapeHtml(url)}"${tAttr} loading="lazy">`;
-  return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener"${tAttr}>${renderInline(label, defs)}</a>`;
 }
 
 /** 纯文本 run：先保护裸链接成自动链接，再做强调（强调内不再解析 URL，避免破坏属性）。
@@ -805,6 +790,36 @@ function tokenize(src: string, defs: Defs): Tok[] {
   let buf = "";
   let i = 0;
   const n = src.length;
+  const bracketMatch = buildBracketMatches(src);
+  /* 单行 `$` 闭界缓存：同一行只扫描一次，避免价格类文本里每个 `$` 都向后扫全文。
+   * 判定口径与旧实现一致：闭界 `$` 前一个字符非空白、后一个字符不是数字；
+   * 反斜杠转义对（含 \$）整体跳过。 */
+  let mathLineStart = -1;
+  let mathLineEnd = -1;
+  let mathCloses: number[] = [];
+  const mathClosers = (at: number): number[] => {
+    if (at >= mathLineStart && at < mathLineEnd) return mathCloses;
+    const start = at === 0 ? 0 : src.lastIndexOf("\n", at - 1) + 1;
+    const lineEnd = src.indexOf("\n", start);
+    const stop = lineEnd === -1 ? n : lineEnd;
+    const closes: number[] = [];
+    for (let k = start; k < stop; k++) {
+      const ch = src[k];
+      if (ch === "\\") {
+        k++;
+        continue;
+      }
+      if (ch === "$" && k > start) {
+        const prev = src[k - 1];
+        const next = src[k + 1];
+        if (!/\s/.test(prev) && !(next !== undefined && /\d/.test(next))) closes.push(k);
+      }
+    }
+    mathLineStart = start;
+    mathLineEnd = stop;
+    mathCloses = closes;
+    return closes;
+  };
   const flush = () => {
     if (buf) {
       toks.push({ k: "t", s: buf });
@@ -870,26 +885,19 @@ function tokenize(src: string, defs: Defs): Tok[] {
         continue;
       }
       if (i + 1 < src.length && !/\s/.test(src[i + 1])) {
-        let j = i + 1;
-        let hit = -1;
-        while (j < src.length) {
-          const ch = src[j];
-          if (ch === "\\") {
-            j += 2;
-            continue;
-          } // 反斜杠对（含 \$）整体跳过，不当闭界
-          if (ch === "$") {
-            const next = src[j + 1];
-            if (!/\s/.test(src[j - 1]) && !(next && /\d/.test(next))) {
-              hit = j;
-              break;
-            }
-          }
-          j++;
+        const closes = mathClosers(i);
+        // 二分找第一个位于 opener 之后的闭界；同一行只构建一次闭界表。
+        let lo = 0;
+        let hi = closes.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (closes[mid] <= i) lo = mid + 1;
+          else hi = mid;
         }
+        const hit = lo < closes.length ? closes[lo] : -1;
         if (hit !== -1) {
           const body = src.slice(i + 1, hit);
-          if (body.length > 0 && !body.includes("\n")) {
+          if (body.length > 0) {
             atom(`<span class="f-block" data-math="inline" data-lang="tex" data-code="${escapeHtml(body)}"></span>`);
             i = hit + 1;
             continue;
@@ -1002,7 +1010,7 @@ function tokenize(src: string, defs: Defs): Tok[] {
     const isImg = c === "!" && src[i + 1] === "[";
     if (c === "[" || isImg) {
       const open = isImg ? i + 1 : i;
-      const close = matchBracket(src, open);
+      const close = bracketMatch[open] ?? -1;
       if (close !== -1) {
         const label = src.slice(open + 1, close);
         // CommonMark 6.7：链接不得嵌进链接——label 含真链接时外层不成立，
@@ -1033,7 +1041,7 @@ function tokenize(src: string, defs: Defs): Tok[] {
             }
           }
         } else if (src[j] === "[") {
-          const rc = matchBracket(src, j);
+          const rc = bracketMatch[j] ?? -1;
           if (rc !== -1) {
             const rl = src.slice(j + 1, rc);
             const def = defs.get(normLabel(rl === "" ? label : rl));
@@ -1625,13 +1633,16 @@ export function nextKind(raw: string, st: KindState): LineKind {
   return k;
 }
 
-export function lineKinds(src: string): LineKind[] {
+export function lineKindsOfLines(ls: string[]): LineKind[] {
   const st = newKindState();
-  const ls = splitSrcLines(src);
   const fm = frontMatterEnd(ls); // 头部区整体 Blank 且不进状态机（↔ Rust line_kinds 跳头）
   const out: LineKind[] = new Array<LineKind>(ls.length).fill("blank");
   for (let i = fm >= 0 ? fm + 1 : 0; i < ls.length; i++) out[i] = nextKind(ls[i], st);
   return out;
+}
+
+export function lineKinds(src: string): LineKind[] {
+  return lineKindsOfLines(splitSrcLines(src));
 }
 
 /* ── P2 块 ID 预扫描（§18.1；解析层不改行种类，只在渲染层消费）────────────── */
@@ -1703,7 +1714,7 @@ function scanOwBlockIds(rawLines: string[], kinds: LineKind[], fmEnd: number): O
 /** 补全/导航用：文档顺序的块 ID 列表（重名标 dup）。 */
 export function blockIdsOfSrc(src: string): BlockRef[] {
   const lines = splitSrcLines(src);
-  const kinds = lineKinds(src);
+  const kinds = lineKindsOfLines(lines);
   const fmEnd = frontMatterEnd(lines);
   const scan = scanOwBlockIds(lines, kinds, fmEnd);
   const rows: BlockRef[] = [];
@@ -1722,7 +1733,7 @@ export interface HeadInfo {
 }
 export function headingsOfSrc(src: string): HeadInfo[] {
   const lines = splitSrcLines(src);
-  const kinds = lineKinds(src);
+  const kinds = lineKindsOfLines(lines);
   const out: HeadInfo[] = [];
   let paraRun = -1; // 连续 Para 行的首行（Blank/Head 等一律复位，↔ Rust headings 的 para_run）
   lines.forEach((raw, i) => {
@@ -1874,7 +1885,7 @@ function taskMarksIn(code: string): string {
 
 /* 公式/图表占位块（滚动同步方案 v1.2 §4.2 占位预估高度）：排版前高度≈0 会让首落整个错位、
  * 补偿层"稳定地保持错误"。按源码行数给 min-height 估算，f-ready/f-error 后由 CSS 归零；
- * 只影响首落体验，不影响最终精度（终局重放兜底）。lineAttrs=data-line-start/end 记账串。 */
+ * 只影响首落体验，不影响最终精度。lineAttrs=data-line-start/end 记账串。 */
 function mathMinH(lines: number): string {
   return ` style="min-height:${Math.min(160, Math.max(48, (lines + 2) * 20))}px"`;
 }
@@ -1903,7 +1914,7 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
   // 文档顶层独享：front matter 区间 + 脚注注册表（↔ Rust line_kinds 的 front_matter_end 跳头）
   const docTop = !nested && baseLine === 0;
   const fmEnd = docTop ? frontMatterEnd(lines) : -1;
-  if (docTop) FN = fnPrescan(lines, fmEnd >= 0 ? fmEnd + 1 : 0);
+  if (docTop) FN = src.includes("[^") ? fnPrescan(lines, fmEnd >= 0 ? fmEnd + 1 : 0) : null;
   // CommonMark 语义：链接定义全文预扫描（引用可以在定义之前出现）。围栏内的行不算定义
   // （第二档起走 nextKind：配对围栏，~~~ 同样屏蔽）；紧邻段落行之后的是懒延续正文，
   // 不构成定义（CC 4.7「定义不能打断段落」，第三档 audit 4.7-c——注册侧与渲染侧同门）。
@@ -1926,7 +1937,7 @@ function renderBlocks(src: string, defs: Defs, nested = false, baseLine = 0, lin
     }
   }
   const out: string[] = [];
-  const owScan = RO.obsidianSyntax ? scanOwBlockIds(lines, lineKinds(src), fmEnd) : null;
+  const owScan = RO.obsidianSyntax ? scanOwBlockIds(lines, lineKindsOfLines(lines), fmEnd) : null;
   const seenBid = new Map<string, number>();
   /** 块 ID 属性：首次出现不带 dup，后续同 ID 块标 data-block-id-dup（§18.4）。 */
   const bidAttrFor = (id?: string): string => {
@@ -2826,7 +2837,8 @@ export function mdToHtml(src: string, opts?: Partial<RenderOptions>): string {
     // NUL→U+FFFD（CommonMark 2.1 输入预处理，P2；仅显示层，内存/磁盘 src 不动）。
     // 尾随 \n：cmark 每块输出都以换行收尾——HTML 解析器的活跃格式元素重建（<a> 跨 </p>）
     // 依赖该换行落位，缺它会让 #476 一类官方例结构比对错位。空文档仍返回空串。
-    const body = renderBlocks(normalizeInput(src.split(ESCAPED).join("")), new Map());
+    const clean = src.indexOf(ESCAPED) === -1 ? src : src.split(ESCAPED).join("");
+    const body = renderBlocks(normalizeInput(clean), new Map());
     return body === "" ? "" : body + "\n";
   } finally {
     RO = prev; // 嵌套/外部调用交错也不串文案

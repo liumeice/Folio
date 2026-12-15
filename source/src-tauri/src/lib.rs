@@ -530,12 +530,6 @@ async fn save_bookmarks(path: String, data: folio_core::BookmarkFile) -> Result<
 }
 
 #[tauri::command]
-async fn delete_bookmarks(path: String) -> Result<(), String> {
-    reject_dotdot(&path).map_err(|e| e.detail)?;
-    commands::delete_bookmarks(&path)
-}
-
-#[tauri::command]
 async fn rename_bookmarks(old_path: String, new_path: String) -> Result<(), String> {
     reject_dotdot(&old_path).map_err(|e| e.detail)?;
     reject_dotdot(&new_path).map_err(|e| e.detail)?;
@@ -916,23 +910,6 @@ async fn write_file(path: String, content: String, encoding: Option<String>) -> 
     result
 }
 
-/// 日志目录（关于/设置页「打开日志目录」用）。
-#[tauri::command]
-fn log_dir(app: AppHandle) -> Result<String, String> {
-    app.path().app_log_dir().map(|p| p.to_string_lossy().into_owned()).map_err(errstr)
-}
-
-/// 首启检测是否存在崩溃日志；只读不删，供 UI 提示用户去日志目录查看。
-#[tauri::command]
-fn take_crash_flag(app: AppHandle) -> bool {
-    let Ok(dir) = app.path().app_log_dir() else {
-        return false;
-    };
-    std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("crash-")))
-        .unwrap_or(false)
-}
-
 /// 导出 HTML 图片随行（FR-13.1，需求方 2026-11-17）：本地按路径复制、远程 Rust 侧下载
 /// （webview CSP 只放行 IPC，前端 fetch 不了任意 https），统一落 <HTML 同级>/images/。
 /// 路径守卫与 write_file 同口径（拒 `..`、父目录存在则 canonical 化）；
@@ -966,20 +943,6 @@ async fn read_file(path: String) -> Result<String, CommandError> {
     .map_err(join_err)?
 }
 
-/// md 文档本地图片解析（FR-2.1）：返回磁盘绝对路径并动态放行 asset 协议
-#[tauri::command]
-async fn resolve_image(app: AppHandle, doc_path: String, url: String) -> Result<Option<String>, CommandError> {
-    let found = tauri::async_runtime::spawn_blocking(move || commands::resolve_image(&doc_path, &url))
-        .await
-        .map_err(join_err)?;
-    if let Some(p) = &found {
-        // 空 scope 起步：只把真实解析命中的文件加入 asset 白名单（不放通配）
-        use tauri::Manager;
-        let _ = app.asset_protocol_scope().allow_file(std::path::Path::new(p));
-    }
-    Ok(found)
-}
-
 /// 批量图片解析（性能 P1-7 + P2-3）：一次 IPC 解析整篇文档的本地图片并附带头部解析的像素尺寸；
 /// 返回与 urls 同序数组，元素 = (绝对路径, 宽, 高)，0 尺寸表示格式未知。
 #[tauri::command]
@@ -1005,12 +968,6 @@ async fn resolve_images(
         let _ = app.asset_protocol_scope().allow_file(std::path::Path::new(&it.0));
     }
     Ok(found)
-}
-
-#[tauri::command]
-async fn toggle_task(path: String, nth: i64, state: State<'_, AppState>) -> Result<DocFull, CommandError> {
-    reject_dotdot(&path)?; // SEC-02
-    spawn_db(&state, move |db| commands::toggle_task(db, &path, nth)).await
 }
 
 /// 扫描互斥守卫：无论成功、失败还是 panic，离开作用域即释放。
@@ -1097,46 +1054,6 @@ fn path_kind(path: String) -> &'static str {
     } else {
         "missing"
     }
-}
-
-// ── 应用内选择对话框的数据源（UI 规范 v1.1 §8.6：2026-11-16 起不再调起系统原生选择窗）──
-
-#[derive(Serialize)]
-struct FsEntryJson {
-    name: String,
-    path: String,
-}
-#[derive(Serialize)]
-struct FsFileJson {
-    name: String,
-    path: String,
-    mtime: i64,
-    supported: bool,
-}
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DirListingJson {
-    parent: Option<String>,
-    dirs: Vec<FsEntryJson>,
-    files: Vec<FsFileJson>,
-}
-
-/// 目录列举（只读一层）；path 传 folio_fs::MY_PC（"::my-pc"）= 「此电脑」盘符节点
-#[tauri::command]
-async fn list_dir(path: String) -> Result<DirListingJson, CommandError> {
-    let l = tauri::async_runtime::spawn_blocking(move || folio_fs::list_dir(&path))
-        .await
-        .map_err(join_err)?
-        .map_err(CommandError::from_core)?;
-    Ok(DirListingJson {
-        parent: l.parent,
-        dirs: l.dirs.into_iter().map(|folio_fs::FsEntry(n, p)| FsEntryJson { name: n, path: p }).collect(),
-        files: l
-            .files
-            .into_iter()
-            .map(|f| FsFileJson { name: f.name, path: f.path, mtime: f.mtime, supported: f.supported })
-            .collect(),
-    })
 }
 
 /// 确认框「里面有 M 篇」的递归计数（只统计，不登记；上限 5 万防呆）
@@ -1497,12 +1414,10 @@ pub fn run() {
             watch_document,
             load_bookmarks,
             save_bookmarks,
-            delete_bookmarks,
             rename_bookmarks,
             rename_doc,
             rename_dir,
             format_markdown,
-            toggle_task,
             scan_folder,
             search,
             save_position,
@@ -1513,12 +1428,9 @@ pub fn run() {
             drain_pending,
             frontend_ready,
             path_kind,
-            list_dir,
             md_count,
             new_doc_draft,
             db_info,
-            log_dir,
-            take_crash_flag,
             reset_database,
             delete_scratch,
             set_pinned,
@@ -1530,7 +1442,6 @@ pub fn run() {
             remove_root,
             write_file,
             read_file,
-            resolve_image,
             resolve_images,
             resolve_obsidian_targets,
             read_embed_doc,

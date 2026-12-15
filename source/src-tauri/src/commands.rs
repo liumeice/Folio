@@ -244,19 +244,6 @@ pub fn save(db: &Arc<Db>, path: &str, content: &str, force: bool, encoding: &str
     Ok(DocFull { src, outline, meta, encoding: enc.to_string() })
 }
 
-/// 复选框回写：nth 与渲染端同一围栏坐标系（folio-core::markdown 单点实现）
-pub fn toggle_task(db: &Arc<Db>, path: &str, nth: i64) -> Result<DocFull> {
-    if nth < 0 {
-        return Err(folio_core::CoreError::Invalid("nth < 0".into()));
-    }
-    let p = PathBuf::from(path);
-    let (src, enc) = fs::read_md_dec(&p)?;
-    let new_src = markdown::toggle_task(&src, nth as usize)
-        .ok_or_else(|| folio_core::CoreError::NotFound(format!("task #{nth}")))?;
-    // 勾选路径 = 读盘-改写-写盘，天然基于最新内容，不占冲突检测（FR-7.5 注）；编码随来源回写
-    save(db, path, &new_src, true, &enc)
-}
-
 /// 文件名校验（唯一权威口径，《Folio-目录树文件重命名方案》§3.1）：
 /// TS 镜像在 `src/lib/filename.ts`（错误码→人话文案），两侧规则一致——改一侧必双跑
 /// （tests/filename.test.ts 逐条镜像这里，测试向量同码）。
@@ -481,18 +468,20 @@ pub fn search(db: &Arc<Db>, q: &SearchQuery) -> Result<Vec<SearchHit>> {
         SearchScope::Current => {
             let Some(id) = q.doc_id else { return Ok(Vec::new()) };
             let meta = db.doc_by_id(id)?;
-            // 前端持有当前正文时优先用它：零读盘，且包含未保存的任务勾选/编辑缓冲
-            let src: String = match q.src.as_deref() {
-                Some(s) => s.to_string(),
-                None => {
-                    let Ok(s) = fs::read_md(Path::new(&meta.path)) else {
-                        // 索引在、文件没了：静默空结果（正式版这里应顺手清索引）
-                        return Ok(Vec::new());
-                    };
-                    s
-                }
-            };
-            hits = folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, &src, &q.text, limit as usize);
+            // 前端持有当前正文时优先用它：零读盘，且包含未保存的任务勾选/编辑缓冲。
+            // 干净阅读态优先复用搜索分节缓存（mtime+size 戳校验），miss 才读盘。
+            if let Some(src) = q.src.as_deref() {
+                hits = folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, src, &q.text, limit as usize);
+            } else if let Some(secs) = cached_sections(&meta) {
+                hits =
+                    folio_search::hits_for_sections(meta.id, &meta.path, &meta.title, &secs, &q.text, limit as usize);
+            } else {
+                let Ok(src) = fs::read_md(Path::new(&meta.path)) else {
+                    // 索引在、文件没了：静默空结果（正式版这里应顺手清索引）
+                    return Ok(Vec::new());
+                };
+                hits = folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, &src, &q.text, limit as usize);
+            }
         }
         SearchScope::Folder | SearchScope::Library => {
             // Folder（打开的文件夹）= 库成员概览：只回 in_library=1 的文档，与左侧目录树同口径；
@@ -540,22 +529,15 @@ pub fn search(db: &Arc<Db>, q: &SearchQuery) -> Result<Vec<SearchHit>> {
                         }
                         let Ok(meta) = db.doc_by_id(id) else { continue };
                         // 分节缓存命中 → 不再读盘/重新分节；miss 时现读（单点真相仍是磁盘，戳由 metadata 校验）
-                        let doc_hits = if let Some(secs) = cached_sections(&meta) {
-                            folio_search::hits_for_sections(
-                                meta.id,
-                                &meta.path,
-                                &meta.title,
-                                &secs,
-                                &q.text,
-                                usize::MAX,
-                            )
+                        let (first, total) = if let Some(secs) = cached_sections(&meta) {
+                            folio_search::first_and_count_for_sections(meta.id, &meta.path, &meta.title, &secs, &q.text)
                         } else {
                             let Ok(src) = fs::read_md(Path::new(&meta.path)) else { continue };
-                            folio_search::hits_for_doc(meta.id, &meta.path, &meta.title, &src, &q.text, usize::MAX)
+                            let secs = folio_search::sections(&src);
+                            folio_search::first_and_count_for_sections(meta.id, &meta.path, &meta.title, &secs, &q.text)
                         };
-                        let Some(first) = doc_hits.first() else { continue };
-                        let total = doc_hits.iter().map(|h| h.count).sum::<i64>();
-                        hits.push(SearchHit { count: total, ..first.clone() });
+                        let Some(first) = first else { continue };
+                        hits.push(SearchHit { count: total, ..first });
                     }
                 }
             }
@@ -1375,10 +1357,6 @@ pub fn save_bookmarks(path: &str, mut data: BookmarkFile) -> std::result::Result
         + "
 ";
     fs::bmk_write_text(md, &text).map(|_| ()).map_err(|e| bmk_err("BMK_IO", e))
-}
-
-pub fn delete_bookmarks(path: &str) -> std::result::Result<(), String> {
-    fs::bmk_delete(Path::new(path)).map_err(|e| bmk_err("BMK_IO", e))
 }
 
 /// 文档改名联动：书签文件同步改名，并把文件内 doc 更新为新文件名（目标已存在 → BMK_CONFLICT）。

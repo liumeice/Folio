@@ -18,10 +18,6 @@ export default function Icons() {
         <symbol id="i-chev-u" viewBox="0 0 24 24">
           <path d="M18 14.5l-6-6-6 6" />
         </symbol>
-        {/* 原型符号清单 §2.5 有左右向 chevron，正式版此前漏移植；子菜单父项（i-chev-r）依赖 */}
-        <symbol id="i-chev-l" viewBox="0 0 24 24">
-          <path d="M14.5 6l-6 6 6 6" />
-        </symbol>
         <symbol id="i-chev-r" viewBox="0 0 24 24">
           <path d="M9.5 6l6 6-6 6" />
         </symbol>
@@ -354,11 +350,6 @@ export default function Icons() {
           <circle cx="12" cy="12" r="8.5" />
           <path d="M12 7.4V12l3.2 2" />
         </symbol>
-        <symbol id="i-history" viewBox="0 0 24 24">
-          <path d="M3.7 12a8.4 8.4 0 1 0 2.7-6.2L3.5 8.3" />
-          <path d="M3.3 4.4v4h4" />
-          <path d="M12 7.7V12l3.1 1.9" />
-        </symbol>
         <symbol id="i-refresh" viewBox="0 0 24 24">
           <path d="M20.2 12a8.2 8.2 0 1 1-2.4-5.8" />
           <path d="M20.6 4.2v4.4h-4.4" />
@@ -380,9 +371,6 @@ export default function Icons() {
         <symbol id="i-cpu" viewBox="0 0 24 24">
           <rect x="7" y="7" width="10" height="10" rx="2" />
           <path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3" />
-        </symbol>
-        <symbol id="i-play" viewBox="0 0 24 24">
-          <path d="M8 5.5l10 6.5-10 6.5z" />
         </symbol>
         <symbol id="i-stop" viewBox="0 0 24 24">
           <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" />

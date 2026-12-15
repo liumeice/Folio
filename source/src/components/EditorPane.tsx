@@ -42,7 +42,7 @@ import {
   lineNumbers,
   rectangularSelection,
 } from "@codemirror/view";
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { formatSelectionOrDocument } from "../lib/actions";
 import { api } from "../lib/api";
 import { editLabel, historyDepths, redoOnce, undoOnce } from "../lib/editorHistory";
@@ -555,9 +555,9 @@ export default function EditorPane() {
     return view ? view.state.doc.toString() : s.draftSrc();
   }
   /** 分栏预览渲染选项：与阅读窗同口径（Obsidian 块级嵌入按 live 产出占位，再由 hydrateObsidian 填充）。 */
-  function previewRenderOptions() {
-    return buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "live" });
-  }
+  const previewRenderOptions = createMemo(() =>
+    buildRenderOptions({ obsidianSyntax: s.settings().obsidianSyntax === true, embed: "live" }),
+  );
   function renderPreview() {
     if (!split()) return;
     const el = previewEl;
@@ -1379,9 +1379,8 @@ export default function EditorPane() {
     const target = ln.from + Math.min(ln.length, Math.round(frac * ln.length));
     v.dispatch({ selection: { anchor: target }, effects: EditorView.scrollIntoView(target, { y: "start" }) });
     v.focus();
-    // 程序跳转：滚动落定后刷新交接基线；不计入“用户滚动过”，避免阅读⇄编辑像素还原漂移
+    // 程序跳转：不计入“用户滚动过”，避免阅读⇄编辑像素还原漂移
     ui.setEditorTouched(false);
-    requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
   }
   /** 阅读窗就地编辑：跳到整数行行首（0 起） */
   function jumpToLineStart(line: number) {
@@ -1409,12 +1408,10 @@ export default function EditorPane() {
           );
           v.scrollDOM.scrollTop = Math.max(0, Math.min(maxTop, block.top - off));
           ui.setEditorTouched(false);
-          requestAnimationFrame(() => ui.setEditorBaseline(topLine()));
         }),
       );
     } else {
       v.dispatch({ effects: EditorView.scrollIntoView(ln.from, { y: "nearest", yMargin: 20 }) });
-      requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
     }
     v.focus();
     ui.setEditorTouched(false);
@@ -1730,8 +1727,12 @@ export default function EditorPane() {
       for (let n = a; n <= b; n++) touchedDoc.add(n);
     }
     if (!touchedDoc.size) return false;
-    const first = Math.min(...touchedDoc);
-    const last = Math.max(...touchedDoc);
+    let first = Number.POSITIVE_INFINITY;
+    let last = Number.NEGATIVE_INFINITY;
+    for (const n of touchedDoc) {
+      if (n < first) first = n;
+      if (n > last) last = n;
+    }
     const isList = (n: number) => splitListLine(doc.line(n).text) !== null;
     let start = first,
       end = last;
@@ -1752,12 +1753,18 @@ export default function EditorPane() {
         break;
       }
     // 选区跨出了列表块 / 块内没有列表：退回 CodeMirror 的行缩进
-    if (!hasList || [...touchedDoc].some((n) => n < start || n > end)) {
-      return outdent ? indentLess(v) : indentMore(v);
+    let outside = false;
+    for (const n of touchedDoc) {
+      if (n < start || n > end) {
+        outside = true;
+        break;
+      }
     }
+    if (!hasList || outside) return outdent ? indentLess(v) : indentMore(v);
     const lines: string[] = [];
     for (let n = start; n <= end; n++) lines.push(doc.line(n).text);
-    const touched = new Set([...touchedDoc].map((n) => n - start));
+    const touched = new Set<number>();
+    for (const n of touchedDoc) touched.add(n - start);
     const indented = indentBlockLines(lines, touched, "\t", outdent);
     const text = renumberOrderedBlock(indented, touched).join("\n");
     v.dispatch({
@@ -1901,8 +1908,8 @@ export default function EditorPane() {
         }
         if (u.viewportChanged || u.selectionSet) syncOutline();
         if (u.selectionSet) schedulePreviewSelectionSync();
-        // 折叠占位胶囊文案（已折叠 N 行）随折叠/正文变化更新；每帧最多一次
-        if (!foldRaf) {
+        // 折叠占位胶囊文案（已折叠 N 行）只在正文或几何变化时更新；滚动 viewportChanged 不重写。
+        if ((u.docChanged || u.geometryChanged) && !foldRaf) {
           foldRaf = requestAnimationFrame(() => {
             foldRaf = 0;
             if (view) syncFoldPlaceholders(view);
@@ -2021,8 +2028,6 @@ export default function EditorPane() {
     // 就地编辑：视口同步完再补光标落点（等高对齐：行位与阅读窗口一致）
     const pc = ui.takePendingEditorCursor();
     if (pc && pc.line >= 0) focusLineStart(pc.line, pc.off);
-    // 基线：跳转落定后的顶行（用户没滚动前一直有效）
-    requestAnimationFrame(() => requestAnimationFrame(() => ui.setEditorBaseline(topLine())));
     // 用户真实滚动输入（滚轮/滚动条拖动/翻页键）才标记 touched；程序跳转与显隐测量不算
     const markTouched = () => ui.setEditorTouched(true);
     view.scrollDOM.addEventListener("wheel", markTouched, { passive: true });

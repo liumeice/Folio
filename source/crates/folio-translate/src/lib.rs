@@ -47,10 +47,6 @@ impl TranslationError {
         self.retry_after_ms = Some(ms);
         self
     }
-
-    pub fn is_code(&self, code: &str) -> bool {
-        self.code == code
-    }
 }
 
 impl std::fmt::Display for TranslationError {
@@ -77,16 +73,6 @@ pub enum ProviderKind {
     Ollama,
 }
 
-impl ProviderKind {
-    pub fn as_key(&self) -> &'static str {
-        match self {
-            ProviderKind::Llm => "llm",
-            ProviderKind::Engine => "engine",
-            ProviderKind::Ollama => "ollama",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ApiStyle {
@@ -106,48 +92,13 @@ pub enum JsonMode {
     PromptOnly,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum InlineStrategy {
-    Placeholders,
-    SplitText,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ProviderCapabilities {
-    pub streaming: bool,
-    pub batch_text: bool,
-    pub glossary: bool,
-    pub model_list: bool,
-    pub local: bool,
-    pub requires_api_key: bool,
-    pub inline_strategy: InlineStrategy,
-}
-
-impl Default for ProviderCapabilities {
-    fn default() -> Self {
-        Self {
-            streaming: true,
-            batch_text: false,
-            glossary: false,
-            model_list: true,
-            local: false,
-            requires_api_key: true,
-            inline_strategy: InlineStrategy::Placeholders,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LlmCaps {
     pub api_style: ApiStyle,
     pub json_mode: JsonMode,
     pub supports_temperature: bool,
-    pub supports_stream: bool,
     pub has_models_endpoint: bool,
-    pub reasoning_delta_key: Option<String>,
     /// Azure 等路径变体；`{base}` `{model}` `{apiVersion}` 占位。
     pub chat_path_template: Option<String>,
     /// 自定义认证头名；None 表示按协议默认。
@@ -160,9 +111,7 @@ impl Default for LlmCaps {
             api_style: ApiStyle::OpenAiChat,
             json_mode: JsonMode::JsonObject,
             supports_temperature: true,
-            supports_stream: true,
             has_models_endpoint: true,
-            reasoning_delta_key: None,
             chat_path_template: None,
             auth_header: None,
         }
@@ -423,8 +372,6 @@ pub enum SegmentKind {
     ListItem,
     Quote,
     TableCell,
-    LinkLabel,
-    ImageAlt,
     FrontMatterValue,
     Footnote,
 }
@@ -486,18 +433,6 @@ pub struct TranslatedSegment {
     pub pieces: Vec<TranslatedPiece>,
 }
 
-impl TranslatedSegment {
-    pub fn render(&self) -> String {
-        let mut s = String::new();
-        for p in &self.pieces {
-            match p {
-                TranslatedPiece::Text { text } | TranslatedPiece::Fixed { text } => s.push_str(text),
-            }
-        }
-        s
-    }
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
@@ -541,58 +476,11 @@ pub struct TranslateChunk {
 
 #[async_trait]
 pub trait TranslationProvider: Send + Sync {
-    fn kind(&self) -> ProviderKind;
-    fn capabilities(&self) -> ProviderCapabilities;
-    fn llm_caps(&self) -> Option<LlmCaps> {
-        None
-    }
     async fn probe(&self, ctx: &ProviderContext) -> Result<ProviderStatus>;
     async fn list_models(&self, _ctx: &ProviderContext) -> Result<Vec<ModelInfo>> {
         Ok(Vec::new())
     }
     async fn translate_chunk(&self, ctx: &ProviderContext, chunk: TranslateChunk) -> Result<TranslatedChunk>;
-}
-
-/* ── Noop（测试与恒等往返） ───────────────────────────────────────────── */
-
-pub struct NoopProvider;
-
-#[async_trait]
-impl TranslationProvider for NoopProvider {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Llm
-    }
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities { requires_api_key: false, model_list: false, ..Default::default() }
-    }
-    async fn probe(&self, _ctx: &ProviderContext) -> Result<ProviderStatus> {
-        Ok(ProviderStatus {
-            ok: true,
-            latency_ms: 0,
-            model: Some("noop".into()),
-            version: None,
-            warnings: Vec::new(),
-            effective: None,
-        })
-    }
-    async fn translate_chunk(&self, _ctx: &ProviderContext, chunk: TranslateChunk) -> Result<TranslatedChunk> {
-        let segments = chunk
-            .segments
-            .into_iter()
-            .map(|s| TranslatedSegment {
-                id: s.id,
-                pieces: s
-                    .pieces
-                    .into_iter()
-                    .map(|p| match p {
-                        Piece::Text { text, .. } => TranslatedPiece::Text { text },
-                        Piece::Fixed { text, .. } => TranslatedPiece::Fixed { text },
-                    })
-                    .collect(),
-            })
-            .collect();
-        Ok(TranslatedChunk { segments, usage: None, warnings: Vec::new() })
-    }
 }
 
 /* ── 共享小工具 ───────────────────────────────────────────────────────── */

@@ -24,6 +24,7 @@ pub struct SegmentResult {
 
 impl SegmentResult {
     /// 恒等渲染：把所有 segment 原样拼回，校验 pieces 恰好铺满 range。
+    #[cfg(test)]
     pub fn render_identity(&self, src: &str) -> String {
         let body = src.strip_prefix(BOM).unwrap_or(src);
         let mut out = String::with_capacity(body.len());
@@ -50,6 +51,7 @@ impl SegmentResult {
     }
 }
 
+#[cfg(test)]
 fn piece_range(p: &Piece) -> Range<usize> {
     match p {
         Piece::Text { range, .. } | Piece::Fixed { range, .. } => range.clone(),
@@ -81,11 +83,7 @@ fn split_lines(src: &str) -> Vec<Line> {
         out.push(Line { start, content_end: start + content_len });
         start = end;
     }
-    if src.is_empty() {
-        return out;
-    }
-    // split_inclusive 对末尾无换行的内容也会产出一项；这里只防御空输入。
-    let _ = start;
+    // split_inclusive 对末尾无换行的内容也会产出一项；空输入直接返回空。
     out
 }
 
@@ -217,7 +215,6 @@ fn quote_prefix(text: &str) -> Option<usize> {
 }
 
 fn list_item_content(text: &str) -> Option<usize> {
-    let indent = indent_len(text);
     let mut i = 0usize;
     for c in text.chars() {
         if c == ' ' || c == '\t' {
@@ -226,7 +223,6 @@ fn list_item_content(text: &str) -> Option<usize> {
             break;
         }
     }
-    let _ = indent;
     let rest = &text[i..];
     let mut marker_len = 0usize;
     if let Some(c) = rest.chars().next() {
@@ -893,10 +889,13 @@ fn scan_inline(text: &str, abs: usize) -> Vec<Piece> {
         if c == b'$' && i + 1 < len {
             let next = text[i + 1..].chars().next().unwrap_or(' ');
             if !next.is_whitespace() && next != '$' {
+                // 行内公式不允许跨行：扫描上限截到当前行尾，避免价格类文本每个 `$`
+                // 都向后扫完整篇（TS md.ts 的 mathClosers 同口径）。
+                let line_end = text[i..].find('\n').map(|q| i + q).unwrap_or(len);
                 let mut j = i + 1;
-                while j < len {
+                while j < line_end {
                     j = next_char(text, j);
-                    if j >= len {
+                    if j >= line_end {
                         break;
                     }
                     if bytes.get(j) == Some(&b'$') {

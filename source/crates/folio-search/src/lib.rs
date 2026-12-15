@@ -7,7 +7,7 @@
 
 pub mod sections;
 
-pub use sections::{hits_for_doc, hits_for_sections, sections, Section};
+pub use sections::{first_and_count_for_sections, hits_for_doc, hits_for_sections, sections, Section};
 
 pub enum Plan {
     /// 走 FTS5 MATCH：已构造好的安全短语（双引号包裹转义后的原查询）
@@ -39,6 +39,11 @@ pub fn plan(query: &str) -> Option<Plan> {
         }
         Some(Plan::Like { pattern: format!("%{esc}%"), needle: q.to_lowercase() })
     }
+}
+
+/// 只计数、不构造片段：概览搜索的第一条命中 + 总次数走这条轻量路径。
+pub(crate) fn count_occurrences(text: &str, lower_query: &str) -> i64 {
+    text.to_lowercase().match_indices(lower_query).count() as i64
 }
 
 /// 用 « » 包裹命中词（大小写不敏感，前端替换成 <em>），并给出命中次数。

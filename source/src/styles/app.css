@@ -935,8 +935,6 @@ svg{display:block}
 /* ---- status bar ---- */
 .status{flex:none;height:var(--h-status);display:flex;align-items:center;gap:2px;padding:0 8px;background:var(--bg-chrome);border-top:1px solid var(--line);font-size:11.5px;color:var(--text-3)}
 .status .si{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;min-width:0;border-radius:5px;white-space:nowrap}
-/* 阅读百分比定宽槽（tabular-nums）：9%→100% 不来回抖动，位数差在左侧留白（2026-11-16；5ch 容得下「100%」实测宽） */
-.pct-slot{display:inline-block;min-width:5ch;font-variant-numeric:tabular-nums;text-align:right}
 .status .sp{flex:1}
 .status b{font-weight:500;color:var(--text-2)}
 .status .acc{color:var(--accent)}
@@ -945,7 +943,6 @@ svg{display:block}
 #stat-sec{max-width:260px}#stat-sec .ellip{min-width:0}
 #stat-link-btn:hover,#stat-enc:hover{background:var(--bg-hover);color:var(--text);cursor:pointer}
 .dirtydot{width:7px;height:7px;border-radius:50%;background:var(--amber);flex:none}
-#status-dot{color:var(--amber)}
 .win.focus .rail,.win.focus .side,.win.focus .pane-bar,.win.focus .crumb-bar,.win.focus .status{display:none}
 /* ---- 搜索命中浮动条（跳转后保留，可循环） ---- */
 .hitnav{position:absolute;left:50%;transform:translateX(-50%);bottom:42px;z-index:150;display:flex;
@@ -969,9 +966,9 @@ svg{display:block}
 .overlay.mid{align-items:center;padding:40px}
 .overlay.open{display:flex}
 #search-overlay.overlay,#about-overlay.overlay,#keys-overlay.overlay,#info-overlay.overlay,
-#pick-overlay.overlay,#ask-overlay.overlay{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
+#ask-overlay.overlay{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
 #search-overlay .pal,#about-overlay .modal,#keys-overlay .modal,#info-overlay .modal,
-#pick-overlay .modal,#ask-overlay .modal{box-shadow:var(--shadow-win)}
+#ask-overlay .modal{box-shadow:var(--shadow-win)}
 /* 2026-11-16：640→760——pal-foot（4 组键位提示 + 右侧范围状态）在 640 下换行溢出固定 38px 行高 */
 .pal{width:760px;max-width:92vw;background:var(--bg-raise);border:1px solid var(--line-hi);border-radius:14px;box-shadow:var(--shadow-pop);overflow:hidden;position:relative}
 #search-overlay .pal.lib{width:860px}
@@ -1092,10 +1089,6 @@ body.sr-col-resizing{cursor:col-resize;user-select:none}
 .update-desc{margin:0;font-size:12.5px;line-height:1.8;color:var(--text-2)}
 /* 「暂不升级」说明不要外框，只保留弱化文字 */
 .update-modal .ask-note{border:0;padding:0;margin-top:10px;background:none;line-height:1.7}
-.update-status{margin-top:10px;font-size:11.5px;color:var(--accent)}
-.update-error{margin-top:10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line));
-  border-radius:var(--r-2);background:color-mix(in srgb,var(--warn) 6%,transparent);
-  font-size:11.5px;line-height:1.7;color:var(--warn)}
 /* ── 更新下载进度（2026-12-04，原型 prototype/update-progress.html）──
  * 下载中只保留：图标 / 标题+版本 / 进度条 / 百分比；图标直出，不套底色块。 */
 .update-progress-card{width:min(400px,94vw);padding:20px 22px 22px;display:flex;flex-direction:column;gap:16px}
@@ -1122,28 +1115,6 @@ body.sr-col-resizing{cursor:col-resize;user-select:none}
 }
 .krow{display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--text-2)}
 
-/* ── 关于对话框标签行（对齐原型 .about-stack；原 .about-tags 无样式定义，属死类）── */
-.about-stack{display:flex;flex-wrap:wrap;gap:6px}
-.about-stack .tag{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;
-  border-radius:11px;font-size:11.5px;background:var(--accent-bg);color:var(--accent);font-weight:550}
-.about-stack .tag.plain{background:var(--bg-side);color:var(--text-2);border:1px solid var(--line)}
-/* ── 关于对话框「支持与下载」整行卡片（2026-11-27）：只给动作，不显示裸链接 ── */
-.about-links{display:flex;flex-direction:column;gap:8px;margin-top:16px}
-.about-link{display:flex;align-items:center;gap:11px;width:100%;padding:10px 12px;text-align:left;
-  border:1px solid var(--line);border-radius:var(--r-2);background:var(--bg-raise);color:var(--text);cursor:pointer}
-.about-link:hover{border-color:var(--line-hi);background:var(--bg-hover)}
-.about-link .li-ic{width:30px;height:30px;border-radius:8px;flex:none;display:grid;place-items:center;
-  background:var(--bg-side);color:var(--text-2);border:1px solid var(--line)}
-.about-link .li-tx{display:flex;flex-direction:column;gap:1px;min-width:0}
-.about-link .li-t{font-size:12.5px;font-weight:600;color:var(--text)}
-.about-link .li-d{font-size:11.5px;color:var(--text-3)}
-.about-link .li-go{margin-left:auto;color:var(--text-3);flex:none}
-.about-link:hover .li-go{color:var(--accent)}
-/* 主行动（GitHub Star）用强调色描边和淡底，与次要行区分 */
-.about-link.primary{border-color:color-mix(in srgb,var(--accent) 38%,var(--line));
-  background:color-mix(in srgb,var(--accent) 7%,var(--bg-raise))}
-.about-link.primary .li-ic{background:var(--accent-bg);color:var(--accent);border-color:transparent}
-.about-link.primary .li-go{color:var(--accent)}
 .about-note{margin-top:12px;padding:8px 10px;border:1px dashed var(--line);border-radius:var(--r-2);
   font-size:11px;color:var(--text-3)}
 
@@ -1239,57 +1210,6 @@ body.sr-col-resizing{cursor:col-resize;user-select:none}
 .modal-b.plain-box .krow{border-bottom:none}
 .modal-b.plain-box .ask-note{border:none;padding:0;margin-top:6px}
 
-/* ── 文件/目录选择对话框（仿 Windows 通用对话框版式 · 规范皮肤 · §8.6）── */
-.pk-b{display:flex;flex-direction:column;gap:8px}
-#pick-overlay .modal-b.pk-b{height:min(430px,58vh);max-height:none;overflow:hidden}
-.pk-bar{display:flex;align-items:center;gap:6px;padding:2px 2px 8px;border-bottom:1px solid var(--line)}
-.pk-nav{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;flex:none;
-  color:var(--text-3);cursor:pointer;border:1px solid var(--line);background:var(--bg-raise);transition:background .12s,color .12s}
-.pk-nav:hover{color:var(--text);border-color:var(--line-hi);background:var(--bg-hover)}
-.pk-nav.off{opacity:.35;pointer-events:none}
-.pk-path{flex:1;min-width:0;display:flex;align-items:center;gap:2px;font-size:11.5px;color:var(--text-3);overflow:hidden;white-space:nowrap}
-.pk-path b{font-weight:400;color:var(--text-2);cursor:pointer;padding:2px 5px;border-radius:4px}
-.pk-path b:hover{background:var(--bg-hover);color:var(--text)}
-.pk-path i{font-style:normal;opacity:.55}
-.pk-search{width:150px;flex:none;height:24px;border-radius:6px}
-.pk-search input{font-size:11.5px !important;background:none;border:0;color:var(--text);flex:1;min-width:0}
-.pk-grid{display:flex;gap:8px;flex:1;min-height:240px}
-.pk-side{width:176px;flex:none;padding-right:7px;min-height:0;overflow:auto}
-.pk-split{width:7px;flex:none;cursor:col-resize;position:relative;border-radius:4px}
-.pk-split::before{content:"";position:absolute;left:3px;top:2px;bottom:2px;width:1px;background:var(--line)}
-.pk-split:hover::before{background:var(--accent)}
-.pk-side .tf{height:24px}
-.pk-grp{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);padding:7px 6px 2px}
-.pk-tg{width:16px;flex:none;display:grid;place-items:center;color:var(--text-3);cursor:pointer}
-.pk-tg-pad{width:16px;flex:none;display:inline-block}
-.pk-main{flex:1;min-width:0;display:flex;flex-direction:column}
-.pk-th{display:flex;gap:6px;padding:1px 6px 4px;font-size:10.5px;font-weight:600;letter-spacing:.03em;
-  text-transform:uppercase;color:var(--text-3);border-bottom:1px solid var(--line);margin-bottom:3px}
-.pk-th .c1{flex:1;min-width:0}
-.pk-th .c2{width:70px;flex:none;text-align:right}
-.pk-list{flex:1;min-height:0;overflow:auto;padding:0 0 2px}
-.pk-list .tf{height:26px}
-.pk-list .mt{width:70px;flex:none;text-align:right}
-.pk-off{opacity:.45;pointer-events:none}
-.pk-f{display:grid;grid-template-columns:auto 1fr;gap:9px 8px;align-items:center;position:relative}
-.pk-label{font-size:11.5px;color:var(--text-3);cursor:default}
-.pk-label u{text-decoration:none;border-bottom:1px dotted currentColor}
-.pk-fname{width:100%;min-width:0;height:26px;border-radius:var(--r-2);border:1px solid var(--line);
-  background:var(--bg-edit);padding:0 8px;font-size:12.5px;color:var(--text)}
-.pk-fname:focus{border-color:var(--accent)}
-/* 第二行整行落内容列 = 与文件名输入框左缘对齐；类型钮纯文本（无底色无描边） */
-.pk-r2{grid-column:2;position:relative;display:flex;align-items:center;gap:8px}
-.pk-r2 .sp{flex:1}
-.pk-fmt{position:relative;height:26px;background:none;border:0;padding:0 22px 0 0;
-  color:var(--text-2);font-size:11.5px;cursor:pointer;max-width:280px;flex:none;
-  display:inline-flex;align-items:center;overflow:visible;white-space:nowrap;text-overflow:ellipsis}
-.pk-fmt:hover{color:var(--text)}
-.pk-fmt .ico{position:absolute;right:4px;top:50%;transform:translateY(-50%);color:var(--text-3)}
-.pk-fmtmenu{position:absolute;left:0;bottom:calc(100% + 4px);min-width:266px;background:var(--bg-raise);
-  border:1px solid var(--line-hi);border-radius:var(--r-3);box-shadow:var(--shadow-pop);padding:5px;
-  z-index:61;display:none}
-.pk-fmtmenu.open{display:block}
-.pk-fmtmenu .mi{height:26px;font-size:11.5px}
 .krow:last-child{border-bottom:none}
 .krow .sp{flex:1}
 .krow kbd{font-family:var(--font-mono);font-size:11px;font-weight:500;padding:2px 7px;border-radius:5px;background:var(--bg-side);border:1px solid var(--line);border-bottom-width:2px;color:var(--text-2)}
@@ -1443,8 +1363,6 @@ html[lang="en-US"] .st-hint{line-height:1.5}
 @media (max-width:1180px){.brand-chip{display:none}}
 /* 需求反馈 #1：窄窗不再隐藏文件 Tab（原先 ≤1060px 整条消失，页签失去可达性）——改为收起品牌字，Tab 常驻 */
 @media (max-width:1060px){.brand-name{display:none}}
-@media (max-width:980px){.menu>b:not(#menu-ovf){display:none}}
-@media (min-width:981px){#menu-ovf{display:none}}
 @media (max-width:900px){.brand{padding-right:0}.brand .mark{display:none}}
 
 /* ---- 库条目 / 库根右键菜单（FR-10.2 / 10.4） ---- */

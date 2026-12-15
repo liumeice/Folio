@@ -463,7 +463,10 @@ export function StoreProvider(props: ParentProps): JSX.Element {
     setCurrent(doc);
     setDraftSrc(doc.src);
     setActiveSec(null);
-    setDocs((ds) => [doc.meta, ...ds.filter((d) => d.id !== doc.meta.id)]);
+    // 元信息对象未变（阅读态打勾等内存更新）时不动 docs 清单，避免库树整链重算。
+    if (!prev || prev.meta !== doc.meta) {
+      setDocs((ds) => [doc.meta, ...ds.filter((d) => d.id !== doc.meta.id)]);
+    }
     // 页签 upsert：已存在保持位次，否则追加；激活态跟随
     setTabs((ts) => {
       const hit = ts.find((t) => t.docId === doc.meta.id);
@@ -977,7 +980,6 @@ export function StoreProvider(props: ParentProps): JSX.Element {
           b?.jumpToLine(line);
           requestAnimationFrame(() =>
             requestAnimationFrame(() => {
-              ui.setEditorBaseline(b?.topLine() ?? null);
               ui.setEditorTouched(false); // 程序跳转不算用户滚动
             }),
           );

@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.6"
+version = "1.1.7"
 edition = "2021"
 rust-version = "1.100"
 license = "MIT"
@@ -19,7 +19,7 @@ license = "MIT"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
 urlencoding = "2"
 # 编码检测（GBK/GB18030 等非 UTF-8 中文文档）：chardetng 内部就吃 encoding_rs，版本对齐
 chardetng = "0.1"

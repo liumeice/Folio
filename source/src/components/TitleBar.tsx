@@ -39,7 +39,6 @@ export default function TitleBar() {
   const s = useStore();
   const bs: HTMLElement[] = []; // 注意：不能写 `let bs!:T`——运行时是 undefined，ref 赋值会炸
   let kb = -1;
-  const [_ovf, _setOvf] = createSignal(false);
 
   /* 菜单是模块加载时求值的重灾区（设计 §3.5）：改为 createMemo 依赖 locale()，
    * 语言切换即整体重建；撤销/重做的 enabled() 置灰逻辑原样保留。 */
@@ -498,6 +497,7 @@ export default function TitleBar() {
     let lineTarget = 0;
     let lineInit = false;
     let lineRaf = 0;
+    let moveRaf = 0;
 
     const drawLine = () => {
       // 兜底：极少数拖到页签条最左侧时，磁吸点可能跑到浮层右边，仍夹回浮层左侧
@@ -562,6 +562,8 @@ export default function TitleBar() {
       scrollRaf = 0;
       if (lineRaf) cancelAnimationFrame(lineRaf);
       lineRaf = 0;
+      if (moveRaf) cancelAnimationFrame(moveRaf);
+      moveRaf = 0;
       lineInit = false;
       try {
         if (el.hasPointerCapture(pid)) el.releasePointerCapture(pid);
@@ -606,15 +608,29 @@ export default function TitleBar() {
         closeTabMenu();
         ui.setMenuOpen(null);
       }
-      updateEdge();
-      sync();
+      // 指针事件合并到 rAF：一次拖动每帧只测一次页签布局。
+      if (!moveRaf) {
+        moveRaf = requestAnimationFrame(() => {
+          moveRaf = 0;
+          if (!dragging) return;
+          updateEdge();
+          sync();
+        });
+      }
     };
 
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
       lastX = ev.clientX;
       lastY = ev.clientY;
-      if (dragging) sync();
+      if (moveRaf) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = 0;
+      }
+      if (dragging) {
+        updateEdge();
+        sync();
+      }
       finish(true);
     };
     const cancel = (ev: PointerEvent) => {
@@ -815,24 +831,6 @@ export default function TitleBar() {
             </b>
           )}
         </For>
-        {/* 窄窗溢出（仅 ≤980px 显示；生产 minWidth=1000 下为休眠档位，保留以对齐原型降级链） */}
-        <b
-          id="menu-ovf"
-          data-menu="ovf"
-          classList={{ open: ui.menuOpen() === "ovf" }}
-          tabindex={0}
-          role="menuitem"
-          onClick={(e) => {
-            e.stopPropagation();
-            kb = -1;
-            ui.setMenuOpen(ui.menuOpen() === "ovf" ? null : "ovf");
-          }}
-        >
-          {t("app.menu.overflow")}
-          <div class="mdrop" id="ovf-drop" role="menu">
-            <For each={menus()}>{(m) => <MenuItems items={m.items} group={m.name} />}</For>
-          </div>
-        </b>
       </nav>
 
       {/* data-tauri-drag-region：Tauri 只对「被点中的那个元素」查属性（不冒泡）——tabs 条是

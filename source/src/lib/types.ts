@@ -228,23 +228,6 @@ export interface OpenRequest {
   source: OpenSource;
 }
 
-/* 应用内选择对话框的数据源（folio-fs::list_dir；UI 规范 v1.1 §8.6） */
-export interface FsEntry {
-  name: string;
-  path: string;
-}
-export interface FsFile extends FsEntry {
-  mtime: number;
-  /** 扩展名属于 .md/.markdown/.txt（对话框文件模式按类型下拉再过滤） */
-  supported: boolean;
-}
-export interface DirListing {
-  /** 上一级；"::my-pc" 为「此电脑」哨兵（盘符根的父级） */
-  parent: string | null;
-  dirs: FsEntry[];
-  files: FsFile[];
-}
-
 /* ── 源码自动格式化（《Folio 源码自动格式化方案》v1.0；权威实现 crates/folio-core/src/format.rs）── */
 export interface FormatOptions {
   /** 行尾风格：preserve = 保持原文件 CRLF/LF */

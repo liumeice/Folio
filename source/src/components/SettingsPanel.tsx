@@ -4,7 +4,7 @@
  * 抬头动作（需求方 2026-11-18 定名）：取消 / 确定（主按钮）/ 导入配置 · 导出配置（图标钮）。
  * 本视图不做数据判断：有哪几组、每组哪几行、每行吃什么控件、取值域、文案，全在 lib/settings-spec.ts（可单测）。
  * 即时写 SQLite 语义保留：改动即时落库；「取消」= 回滚到打开面板时的快照并关窗；「确定」= 直接关窗（早已即时保存）。 */
-import { createEffect, createSignal, For, on, Show, untrack } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { ACCENTS } from "../lib/accent";
 import { revealInFolder } from "../lib/actions";
 import { api } from "../lib/api";
@@ -227,7 +227,18 @@ export default function SettingsPanel() {
    * 滚到底时强制最后一组（末组内容短、标题永远到不了判定线的场景）。 */
   let bodyEl: HTMLDivElement | undefined;
   let spyMuteUntil = 0;
+  let scrollRaf = 0;
+  onCleanup(() => {
+    if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  });
   function onBodyScroll() {
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      measureBodyScroll();
+    });
+  }
+  function measureBodyScroll() {
     if (!bodyEl || isTranslation() || Date.now() < spyMuteUntil) return;
     const line = bodyEl.getBoundingClientRect().top + 12;
     const secs = [...bodyEl.querySelectorAll<HTMLElement>(".st-group")];

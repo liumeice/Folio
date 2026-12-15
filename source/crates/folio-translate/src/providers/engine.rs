@@ -4,8 +4,8 @@
 use super::http::{self, client, map_status, read_text_limited, send_with_first_byte};
 use super::require_secret;
 use crate::{
-    EngineConfig, ModelInfo, Piece, ProviderCapabilities, ProviderContext, ProviderKind, ProviderStatus, Result,
-    TranslateChunk, TranslatedChunk, TranslatedPiece, TranslatedSegment, TranslationError, TranslationProvider,
+    EngineConfig, ModelInfo, Piece, ProviderContext, ProviderStatus, Result, TranslateChunk, TranslatedChunk,
+    TranslatedPiece, TranslatedSegment, TranslationError, TranslationProvider,
 };
 use async_trait::async_trait;
 use md5::{Digest as Md5Digest, Md5};
@@ -125,7 +125,6 @@ impl EngineProvider {
                         .header("Authorization", format!("DeepL-Auth-Key {key}"))
                         .header("Content-Type", "application/x-www-form-urlencoded")
                         .body(form),
-                    true,
                 )
                 .await?;
             let text = read_text_limited(resp).await?;
@@ -159,16 +158,13 @@ impl EngineProvider {
         for t in texts {
             self.throttle(Duration::from_millis(250)).await;
             let resp = self
-                .request(
-                    self.client.get(&endpoint).query(&[
-                        ("client", "gtx"),
-                        ("sl", "auto"),
-                        ("tl", lang.as_str()),
-                        ("dt", "t"),
-                        ("q", t.as_str()),
-                    ]),
-                    true,
-                )
+                .request(self.client.get(&endpoint).query(&[
+                    ("client", "gtx"),
+                    ("sl", "auto"),
+                    ("tl", lang.as_str()),
+                    ("dt", "t"),
+                    ("q", t.as_str()),
+                ]))
                 .await?;
             let text = read_text_limited(resp).await?;
             let v: Value = serde_json::from_str(&text)
@@ -196,7 +192,7 @@ impl EngineProvider {
         let mut out = Vec::with_capacity(texts.len());
         for batch in texts.chunks(self.batch_limit()) {
             let body = json!({ "q": batch, "target": lang, "format": "text" });
-            let resp = self.request(self.client.post(&url).json(&body), true).await?;
+            let resp = self.request(self.client.post(&url).json(&body)).await?;
             let text = read_text_limited(resp).await?;
             let v: Value = serde_json::from_str(&text)
                 .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("google json: {e}")))?;
@@ -229,7 +225,7 @@ impl EngineProvider {
                 req = req.header("Ocp-Apim-Subscription-Region", region);
             }
         }
-        let resp = self.request(req.json(&body), true).await?;
+        let resp = self.request(req.json(&body)).await?;
         let text = read_text_limited(resp).await?;
         let v: Value = serde_json::from_str(&text)
             .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("microsoft json: {e}")))?;
@@ -319,17 +315,14 @@ impl EngineProvider {
         let sign = format!("{:x}", Md5::digest(format!("{appid}{text}{salt}{secret}").as_bytes()));
         // 单条路径保留原来的 GET 行为，避免批量开关关闭时改变现有用户路径。
         let resp = self
-            .request(
-                self.client.get(url).query(&[
-                    ("q", text),
-                    ("from", "auto"),
-                    ("to", lang),
-                    ("appid", appid),
-                    ("salt", salt_s.as_str()),
-                    ("sign", sign.as_str()),
-                ]),
-                true,
-            )
+            .request(self.client.get(url).query(&[
+                ("q", text),
+                ("from", "auto"),
+                ("to", lang),
+                ("appid", appid),
+                ("salt", salt_s.as_str()),
+                ("sign", sign.as_str()),
+            ]))
             .await?;
         let body = read_text_limited(resp).await?;
         let v: Value = serde_json::from_str(&body)
@@ -361,7 +354,7 @@ impl EngineProvider {
             ("salt", salt_s.as_str()),
             ("sign", sign.as_str()),
         ];
-        let resp = self.request(self.client.post(url).form(&form), true).await?;
+        let resp = self.request(self.client.post(url).form(&form)).await?;
         let body = read_text_limited(resp).await?;
         let v: Value = serde_json::from_str(&body)
             .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("baidu json: {e}")))?;
@@ -461,7 +454,7 @@ impl EngineProvider {
             ("signType", "v3"),
             ("curtime", curtime.as_str()),
         ];
-        let resp = self.request(self.client.post(url).form(&form), true).await?;
+        let resp = self.request(self.client.post(url).form(&form)).await?;
         let body = read_text_limited(resp).await?;
         let v: Value = serde_json::from_str(&body)
             .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("youdao json: {e}")))?;
@@ -503,7 +496,7 @@ impl EngineProvider {
             ("signType", "v3"),
             ("curtime", curtime.as_str()),
         ];
-        let resp = self.request(self.client.post(url).form(&form), true).await?;
+        let resp = self.request(self.client.post(url).form(&form)).await?;
         let body = read_text_limited(resp).await?;
         let v: Value = serde_json::from_str(&body)
             .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("youdao json: {e}")))?;
@@ -537,7 +530,7 @@ impl EngineProvider {
         for (k, v) in &self.cfg.extra_headers {
             req = req.header(k, v);
         }
-        let resp = self.request(req, true).await?;
+        let resp = self.request(req).await?;
         let text = read_text_limited(resp).await?;
         let v: Value = serde_json::from_str(&text)
             .map_err(|e| TranslationError::new("INVALID_RESPONSE", format!("custom json: {e}")))?;
@@ -552,7 +545,7 @@ impl EngineProvider {
         Ok(out)
     }
 
-    async fn request(&self, req: reqwest::RequestBuilder, _retry: bool) -> Result<reqwest::Response> {
+    async fn request(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         // 网络/429 重试统一由任务层负责；这里只发一次，避免重试栈层层放大。
         let resp = send_with_first_byte(req, self.cfg.first_byte_secs).await?;
         if resp.status().is_success() {
@@ -713,23 +706,6 @@ fn youdao_lang(tag: &str) -> String {
 
 #[async_trait]
 impl TranslationProvider for EngineProvider {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Engine
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        let batch = self.batch_enabled();
-        ProviderCapabilities {
-            streaming: false,
-            batch_text: batch,
-            glossary: self.engine() == "deepl",
-            model_list: false,
-            local: false,
-            requires_api_key: self.engine() != "google_free",
-            inline_strategy: crate::InlineStrategy::SplitText,
-        }
-    }
-
     async fn probe(&self, ctx: &ProviderContext) -> Result<ProviderStatus> {
         let start = Instant::now();
         let out = self.translate_units(ctx, &["Hello".to_string()], "zh-CN").await?;
@@ -768,6 +744,7 @@ impl TranslationProvider for EngineProvider {
             return Err(TranslationError::new("INVALID_RESPONSE", "translation unit count mismatch"));
         }
 
+        // 只复制 Fixed 原文；Text 位先占空串，下面直接用译文填入，避免先 clone 再覆盖。
         let mut by_seg: Vec<Vec<TranslatedPiece>> = chunk
             .segments
             .iter()
@@ -776,7 +753,7 @@ impl TranslationProvider for EngineProvider {
                     .iter()
                     .map(|p| match p {
                         Piece::Fixed { text, .. } => TranslatedPiece::Fixed { text: text.clone() },
-                        Piece::Text { text, .. } => TranslatedPiece::Text { text: text.clone() },
+                        Piece::Text { .. } => TranslatedPiece::Text { text: String::new() },
                     })
                     .collect()
             })
@@ -840,16 +817,5 @@ mod tests {
         assert_eq!(map_engine_code("411", "{}").code, "RATE_LIMIT");
         assert_eq!(map_engine_code("108", "{}").code, "AUTH");
         assert_eq!(map_engine_code("102", "{}").code, "UNSUPPORTED_LANG");
-    }
-
-    #[test]
-    fn engine_splits_text_and_keeps_fixed() {
-        let provider = EngineProvider::new(EngineConfig {
-            engine: "custom".into(),
-            endpoint: "http://127.0.0.1:1".into(),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(provider.capabilities().inline_strategy, crate::InlineStrategy::SplitText);
     }
 }

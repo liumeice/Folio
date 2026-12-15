@@ -116,9 +116,6 @@ export default function Reader() {
   /* ══ 滚动同步坐标设施（方案 v1.2 §4.1/§4.2）══
    * 一把尺：小数源码行号 lineFloat；阅读窗几何一律经 data-line-start/end 锚点块表换算。 */
   let layoutEpoch = 0; // 排版/主题/尺寸变化 → 锚点表几何失效
-  let _lastNav: ReturnType<typeof s.navRequest> = null; // 等待"终局重放"的定位请求
-  let _replayRounds = 0;
-  let _settleDeadline = 0;
   let scrollGuardUntil = 0; // 程序滚动豁免窗（ms）
   let pendingImages: Promise<void> = Promise.resolve();
   let pendingObsidian: Promise<void> = Promise.resolve();
@@ -247,12 +244,6 @@ export default function Reader() {
         view.scrollTop = Math.max(0, y - view.clientHeight * topFrac);
       });
   }
-  /** 勾选保存的"同文"判定：归一化行尾 + 抹平勾选状态（[ ] / [x]），其余字节必须一致。
-   *  保存链路可能因编码/写盘把 CRLF 归一成 LF；不归一化会被误判成整篇变化而重渲染（跳因）。 */
-  function _stripTaskMarks(src: string): string {
-    return src.replace(/\r\n?/g, "\n").replace(/^(\s*(?:[-*+]|\d+[.)])\s+)\[(?: |x|X)\]/gm, "$1[ ]");
-  }
-
   /** 视口顶（SYNC_TOP + 1px 亚像素 epsilon，与编辑侧对称）→ 小数行号 */
   function topLineOf(doc: DocFull): number | null {
     const A = anchors(doc);
@@ -481,8 +472,7 @@ export default function Reader() {
    * （math mode 标签），且同容器二次 innerHTML 会抹掉首次排版产物（易错点 #9/#10）。
    * 三道守卫：renderSeq（重渲丢弃）、el.isConnected（模块内，切文档静默中止）、visibilityState
    * （隐藏页 mermaid 测量文本尺寸需要布局，恢复可见再排——易错点 #4）。
-   * 链尾（含图片水合）= typesetDone：标记落定（ratio 门）+ 对 lastNav 做一次终局重放（第一层
-   * 补偿保证过程不跳，这一步保证终点对；采样稳定后再兜一轮，方案 §4.2 第二/三层）。 */
+   * 链尾（含图片水合）= typesetDone：标记落定（ratio 门）；过程位移由连续布局补偿承担。 */
   async function typesetDoc(doc: DocFull, seq: number) {
     performance.mark("folio:typeset:start");
     try {
@@ -502,7 +492,6 @@ export default function Reader() {
       void ui.waitArticleStable(350, 3, 4000).then(() => {
         if (seq === renderSeq && sameDoc(doc)) {
           layoutEpoch++;
-          replayNav(doc);
           if (pendingSearchFocus && pendingSearchFocus.seq === seq && pendingSearchFocus.docId === doc.meta.id) {
             const focus = pendingSearchFocus;
             pendingSearchFocus = null;
@@ -529,14 +518,6 @@ export default function Reader() {
     /* 不在这里立即重放（2026-11-24 修"切回阅读要跳一下"）：排版刚结束时字体/图片尺寸可能还在变，
      * 此时按锚点校正会先偏一段，等稳定采样再校正回来——两次可见位移。改为只由下方
      * waitArticleStable 的单次重放收口：布局本来就稳时位置不动，真有位移也只跳一次。 */
-  }
-
-  /** 终局重放：把最近一次定位请求在"已稳定布局"上再施加一次。
-   *  2026-11-24：连续布局补偿（ResizeObserver）接管后，这一步会把已稳定的位置再"纠"一次
-   *  （表现为切回阅读跳一下）——暂停调用，保留入口以便回滚。 */
-  function replayNav(doc: DocFull) {
-    void doc;
-    void 0;
   }
 
   function whenVisible(): Promise<void> {
@@ -573,13 +554,9 @@ export default function Reader() {
     return null;
   }
 
-  /** 定位请求入口：登记 lastNav（供排版完成后的终局重放）并立即施加。
-   *  即时首落不等排版完成——过程稳定由逐块补偿层负责，方案 §4.2 二轮评审 3.3 的取舍。 */
+  /** 定位请求入口：立即施加。即时首落不等排版完成——过程稳定由逐块补偿层负责。 */
   function applyNav(nav: ReturnType<typeof s.navRequest>, doc: DocFull) {
     if (!nav) return;
-    _lastNav = nav;
-    _replayRounds = 0;
-    _settleDeadline = Date.now() + 8000;
     navApply(nav, doc);
   }
 
@@ -646,14 +623,6 @@ export default function Reader() {
     window.setTimeout(() => el.classList.remove("flash"), 1600);
   }
 
-  /** 迟到解码防推挤（方案 §4.2 图片路）。
-   *  2026-11-24：停用——每次重渲染图片元素都会重建，load 补偿逐轮累计，表现为反复切换
-   *  阅读位置持续下移。尺寸已由 imgIntrinsic / imgCache 预占位；未知尺寸首轮到达可能有一次
-   *  轻微位移，但不再累计。 */
-  function watchLateShift(img: HTMLImageElement) {
-    void img;
-  }
-
   /* ── 本地图片资源水合（FR-2.1）：相对/根绝对路径按文档位置解析 → asset: 协议 ── */
   const IMG_CACHE_MAX = 300;
   const imgCache = new Map<string, { url: string; path: string; w: number; h: number } | null>(); // null = 未找到（P2-3：尺寸随 url 一起缓存）
@@ -681,8 +650,7 @@ export default function Reader() {
   }
   /** 远程/asset 图加载失败 → 可见占位态（不再空白）；缓存失败竞态用 complete 判定兜底 */
   /** 图片固有尺寸内存表（2026-11-24，本地/远程/data 通用，键=源码原始 src）：
-   *  重渲染时先写回宽高再加载，避免每轮"塌缩→加载撑开"被 watchLateShift 累计补偿，
-   *  导致反复切换阅读位置逐次下移。 */
+   *  重渲染时先写回宽高再加载，避免每轮"塌缩→加载撑开"累计补偿导致阅读位置下移。 */
   const imgIntrinsic = new Map<string, { w: number; h: number }>();
 
   function watchImg(img: HTMLImageElement, src: string) {
@@ -735,7 +703,6 @@ export default function Reader() {
           const known = imgIntrinsic.get(src);
           if (known) setSize(img, known.w, known.h);
           watchImg(img, src);
-          if (!known) watchLateShift(img); // 已知尺寸的图不再迟到，无需二次补偿
           return;
         }
         if (!s.isTauri) return; // 浏览器 mock 无本地文件系统，保留原样
@@ -796,7 +763,6 @@ export default function Reader() {
             l.img.title = r.path;
             l.img.dataset.folioLocal = r.path; // FR-13.1 导出随行：src 已被 asset URL 顶掉，磁盘路径留痕于此
             watchImg(l.img, l.src);
-            if (!(r.w > 0 && r.h > 0) && !know) watchLateShift(l.img);
           } else {
             markMissing(l.img, l.src);
           }
@@ -815,14 +781,15 @@ export default function Reader() {
     hidePencilNow();
     closeReaderCtx();
     // 让路判定：程序滚动豁免窗内续窗（平滑滚动/补偿连发的 scroll 事件异步到达，窗口太窄会误判）；
-    // 窗外的 scroll 事件才是用户滚动 → 作废终局重放（方案 §4.2；防"补偿滚动判成用户滚动→重放永不执行"）
+    // 窗外的 scroll 事件才是用户滚动。
     const t = Date.now();
     if (t <= scrollGuardUntil) scrollGuardUntil = t + 60;
-    else _lastNav = null;
     if (s.mode() === "edit") return;
     if (!s.current()) return;
+    renderLinenoWindow();
     const max = view.scrollHeight - view.clientHeight;
-    const pct = max > 0 ? Math.min(1, view.scrollTop / max) : 0;
+    // 1% 粒度：滚动时避免每帧写浮点信号、触发状态栏 Intl 格式化。
+    const pct = max > 0 ? Math.round(Math.min(1, view.scrollTop / max) * 100) / 100 : 0;
     ui.setReadPct(pct);
     // 高亮与滚动位置同帧：同步算（原 rAF 会让高亮晚一帧；快速滚动时肉眼可见）
     updateActive();
@@ -1048,6 +1015,10 @@ export default function Reader() {
    * 显示受设置 showLineNumbers 控制。图片/图表落定改变布局时由 ResizeObserver 重建。 */
   let linenoRaf = 0;
   let linenoTimer = 0;
+  /** 行号层窗口化：只挂视口附近的行号 span，避免万行文档常驻上万个节点。 */
+  let linenoRows: { n: number; top: number }[] = [];
+  let linenoLayer: HTMLDivElement | null = null;
+  const LINENO_OVERSCAN_PX = 200;
   function scheduleLineNumbers() {
     cancelAnimationFrame(linenoRaf);
     linenoRaf = requestAnimationFrame(buildLineNumbers);
@@ -1132,11 +1103,13 @@ export default function Reader() {
     const out: { idx: number; rect: DOMRect }[] = [];
     let off = 0;
     let idx = 0;
+    let nodeStart = 0; // 行/节点均按文档序前进：每行从上一行的节点继续，避免 O(行×节点)
     for (const ln of full.split("\n")) {
       if (ln.trim()) {
         const at = off + (ln.length - ln.trimStart().length);
-        let i = 0;
+        let i = nodeStart;
         while (i < nodes.length - 1 && starts[i] + (nodes[i].nodeValue?.length ?? 0) <= at) i++;
+        nodeStart = i;
         const len = nodes[i]?.nodeValue?.length ?? 0;
         const b = len > 0 ? rectAt(nodes[i], Math.max(0, Math.min(at - starts[i], len - 1))) : null;
         if (b) out.push({ idx, rect: b });
@@ -1182,6 +1155,8 @@ export default function Reader() {
 
   function buildLineNumbers() {
     view.querySelectorAll(":scope > .lineno-gutter").forEach((el) => el.remove());
+    linenoLayer = null;
+    linenoRows = [];
     const on = s.settings().showLineNumbers && s.mode() !== "edit";
     view.classList.toggle("has-lineno", on);
     if (!on || !article.firstElementChild) return;
@@ -1235,16 +1210,35 @@ export default function Reader() {
     layer.className = "lineno-gutter";
     layer.setAttribute("aria-hidden", "true");
     // 原型口径：行号层直接挂在阅读窗口里、left 由 CSS 固定 4px——窗口缩放不会漂
+    view.appendChild(layer);
+    linenoLayer = layer;
+    linenoRows = out;
+    renderLinenoWindow();
+  }
+
+  /** 只替换行号层可见区间；滚动时不再重建整层。 */
+  function renderLinenoWindow() {
+    const layer = linenoLayer;
+    if (!layer || !linenoRows.length) return;
+    const from = view.scrollTop - LINENO_OVERSCAN_PX;
+    const to = view.scrollTop + view.clientHeight + LINENO_OVERSCAN_PX;
+    let lo = 0;
+    let hi = linenoRows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (linenoRows[mid].top < from) lo = mid + 1;
+      else hi = mid;
+    }
     const frag = document.createDocumentFragment();
-    for (const r of out) {
+    for (let i = lo; i < linenoRows.length && linenoRows[i].top <= to; i++) {
+      const r = linenoRows[i];
       const cell = document.createElement("span");
       cell.className = "lineno";
       cell.textContent = String(r.n);
       cell.style.top = Math.max(0, Math.round(r.top)) + "px";
       frag.appendChild(cell);
     }
-    layer.appendChild(frag);
-    view.appendChild(layer);
+    layer.replaceChildren(frag);
   }
 
   /* ── 阅读标注书签 UI（方案 2026-11-30，交互与样式按原型 folio-annotation-bookmark-prototype）──

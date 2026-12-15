@@ -4,7 +4,6 @@ import { createSignal } from "solid-js";
 import type { BookmarkColor } from "./bookmarkColors";
 import { type MessageKey, t } from "./i18n";
 import type { ApiError } from "./i18n/types.ts";
-import { escapeHtml } from "./md";
 import type { EditorCmd } from "./mdInsert";
 import { stripOwBlockIdText } from "./obsidian";
 import type { DocMeta } from "./types";
@@ -49,13 +48,7 @@ export function showCopied(msg: string, link?: string) {
   copyPopTimer = setTimeout(() => setCopyPop(null), 2000);
 }
 
-/* ── 应用内询问框（Promise 桥=视图态）。选择对话框桥（pick/runSaveAs/finishPick）自
- * 2026-11-17 起休眠：打开文件/打开文件夹/另存为已恢复 Windows 原生系统对话框
- * （actions.pickPaths → api.pickFiles/pickFolder、store.save → api.pickSaveDoc）。
- * 桥与 pickReq 暂留（anyOverlayOpen/closeTopOverlay 仍引用）；应用内选择器已删除，
- * 文件/目录/另存为统一走 Windows 原生对话框。 */
-export type PickMode = "files" | "dir" | "save";
-export type PickVal = string[] | { path: string; name: string } | null;
+/* ── 应用内询问框（Promise 桥=视图态）。打开文件/打开文件夹/另存为统一走 Windows 原生对话框。 */
 export interface AskSpec {
   title: string;
   sub?: string;
@@ -73,33 +66,10 @@ export interface AskSpec {
   /** 行间无分隔线、note 无边框盒（清空数据库确认框，2026-11-25） */
   plainBox?: boolean;
 }
-export const [pickReq, setPickReq] = createSignal<{ mode: PickMode; name?: string; dir?: string | null } | null>(null);
 export const [askReq, setAskReq] = createSignal<AskSpec | null>(null);
 /** 查看→主题 子菜单展开态（菜单关闭时由 App 的 effect 复位） */
 export const [themeSubOpen, setThemeSubOpen] = createSignal(false);
-let pickResolve: ((v: PickVal) => void) | null = null;
 let askResolve: ((v: boolean | string) => void) | null = null;
-export function pick(mode: PickMode): Promise<string[] | null> {
-  if (pickResolve) finishPick(null); // 同 ask：覆盖前先把前一个按「取消」结算（UI-03）
-  return new Promise((res) => {
-    pickResolve = res as (v: PickVal) => void;
-    setPickReq({ mode });
-  });
-}
-/** 新建文档首次保存：对话框确认文件名+目录；resolve {path,name}，取消=null */
-export function runSaveAs(name: string, dir: string | null): Promise<{ path: string; name: string } | null> {
-  if (pickResolve) finishPick(null);
-  return new Promise((res) => {
-    pickResolve = res as (v: PickVal) => void;
-    setPickReq({ mode: "save", name, dir });
-  });
-}
-export function finishPick(vals: PickVal) {
-  const r = pickResolve;
-  pickResolve = null;
-  setPickReq(null);
-  r?.(vals);
-}
 /* 新建草稿路径登记（store.save 据此拦截首次保存走保存对话框；不落库、不进树直到保存确认） */
 const draftPaths = new Set<string>();
 export function markDraftPath(p: string) {
@@ -148,7 +118,7 @@ export const [libExpand, setLibExpand] = createSignal<Map<string, boolean>>(new 
 /* 文档库树的软展开集合（2026-12-12 缺陷修复）：当前文档的祖先链会自动展开；
  * 与目录树的显式 overrides 分开记，切到别的文档后**不自动收起**。
  * 否则旧分支在点击文件后的同一次更新里整段塌掉，树高瞬间缩短，滚动位置被夹到顶部
- * （与大纲 olSoftOpen「滚过不自动收起」同口径；用户显式收起仍由 libExpand 优先）。
+ * （用户显式收起仍由 libExpand 优先）。
  * 键是归一后的绝对目录路径，跨文档/跨面板切换都有效；树里不存在的键自然无副作用。 */
 export const [libSoftOpen, setLibSoftOpen] = createSignal<Set<string>>(new Set());
 
@@ -288,15 +258,12 @@ export function libScrollFor(root: string | null): number | null {
 
 /* 大纲树的展开状态（2026-11-18，方案《Folio 大纲折叠实现方案》）。与目录树同款三段优先级：
  * olExpand   = 用户显式点过的（含「全部展开 / 全部收起」整批写入），优先级最高；
- * olSoftOpen = 阅读/跳转过程中软展开过的祖先链（不写 overrides，滚过不自动收起）；
  * 默认       = 只展开第一层（depth 0）。
  * sec 是按文档顺序编号的瞬时键：切文档或大纲重建时整组清空（键失效比错位诚实）。 */
 export const [olExpand, setOlExpand] = createSignal<Map<number, boolean>>(new Map());
-export const [olSoftOpen, setOlSoftOpen] = createSignal<Set<number>>(new Set());
 
 export function resetOutlineFold() {
   setOlExpand(new Map<number, boolean>());
-  setOlSoftOpen(new Set<number>());
 }
 
 /** 单个节点显式展开 / 收起 */
@@ -306,19 +273,6 @@ export function setOutlineOpen(sec: number, open: boolean) {
     const n = new Map(m);
     n.set(sec, open);
     return n;
-  });
-}
-
-/** 软展开：记入 softOpen；已存在的键不重复写（返回原 Set，避免无谓重渲染） */
-export function softOpenOutline(secs: Iterable<number>) {
-  setOlSoftOpen((s) => {
-    let next: Set<number> | null = null;
-    for (const sec of secs) {
-      if (s.has(sec)) continue;
-      if (!next) next = new Set(s);
-      next.add(sec);
-    }
-    return next ?? s;
   });
 }
 
@@ -421,7 +375,6 @@ export function getArticleHtml(): string {
 
 let articleEl: HTMLElement | null = null;
 let marks: HTMLElement[] = [];
-let pendingQuery = "";
 
 export function registerArticle(el: HTMLElement | null) {
   articleEl = el;
@@ -510,7 +463,6 @@ export function anyOverlayOpen() {
     aboutOpen() ||
     propsOpen() ||
     imgSrc() != null ||
-    pickReq() != null ||
     askReq() != null ||
     settingsOpen() ||
     translateOpen() ||
@@ -537,13 +489,9 @@ export function closeTopOverlay(): boolean {
     setSettingsOpen(false);
     return true;
   }
-  // 询问框（Esc=取消，零副作用）→ 选择对话框（§11 裁决链 v1.1）
+  // 询问框（Esc=取消，零副作用）
   if (askReq()) {
     finishAsk(false);
-    return true;
-  }
-  if (pickReq()) {
-    finishPick(null);
     return true;
   }
   // 翻译对话框的取消确认也走 ask：ask 必须先于 translate 处理
@@ -618,7 +566,6 @@ export function highlightAll(q: string) {
   }
   marks = articleEl ? [...articleEl.querySelectorAll<HTMLElement>("mark.hit")] : [];
   setHitCount(marks.length);
-  pendingQuery = q;
 }
 
 /** 跨文档跳转：先声明待高亮查询与目标节，Reader 渲染完成后 take 并应用 */
@@ -753,15 +700,6 @@ let pendingEditorJump: number | null = null;
 export function setPendingEditorJump(line: number | null) {
   pendingEditorJump = line;
 }
-/** 编辑器挂载/跳转完成后的基线行（2026-11-24）：用来判断「用户是否在编辑里滚动过」。
- *  阅读⇄编辑未动时按像素还原阅读位置，避免 line↔px 往返的累计漂移。 */
-let editorBaselineLine: number | null = null;
-export function setEditorBaseline(line: number | null) {
-  editorBaselineLine = line;
-}
-export function getEditorBaseline(): number | null {
-  return editorBaselineLine;
-}
 /** 编辑器是否被用户滚动过（程序跳转/挂载不算）：false 时切回阅读按像素原地还原 */
 let editorTouched = false;
 export function setEditorTouched(v: boolean) {
@@ -810,10 +748,6 @@ export function cleanExportHtml(html: string): string {
       .replace(/ style="min-height:\d+px"/g, "")
   ); // 仅 f-block 占位预估用此形状（md.ts 单点产出）
 }
-export function currentQuery() {
-  return pendingQuery;
-}
-
 export function showHitNav(startIdx: number) {
   setHitIdx(Math.max(0, Math.min(startIdx, Math.max(0, marks.length - 1))));
   setHitNavVisible(marks.length > 0);
@@ -887,14 +821,9 @@ export function clearHits() {
     articleEl.normalize();
   }
   marks = [];
-  pendingQuery = "";
   setHitCount(0);
   setHitIdx(0);
   setHitNavVisible(false);
-}
-
-export function escapeAttr(s: string) {
-  return escapeHtml(s);
 }
 
 /* ── 阅读标注书签（方案 2026-11-30）：Reader 解析后的视图供侧栏展示；侧栏点击经桥回跳 ── */

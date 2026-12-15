@@ -19,6 +19,21 @@ pub struct Db {
     read: Mutex<Connection>,
 }
 
+/// 短查询位图判定下推到 SQLite：只回传命中 doc_id，不再把每篇 8 KB BLOB 收集到 Rust。
+fn register_charbits(c: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    c.create_scalar_function(
+        "charbits_has",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let bits = ctx.get_raw(0).as_blob()?;
+            let cp: i64 = ctx.get(1)?;
+            Ok(cp >= 0 && (cp as u64) <= u32::MAX as u64 && charbits::has_codepoint(bits, cp as u32))
+        },
+    )
+}
+
 /// 扫描提交结果：旧根切换统计 + 本次清理条数。
 #[derive(Debug, Clone)]
 pub struct ScanCommit {
@@ -133,7 +148,9 @@ impl Db {
         // 迁移/建表先在写连接上跑完，再开只读连接——保证读连接从第一眼起看到的就是
         // WAL 模式与完整 schema，不存在「先以旧 journal 打开、之后才切 WAL」的窗口。
         schema::setup(&conn).map_err(|e| CoreError::Db(e.to_string()))?;
+        register_charbits(&conn).map_err(|e| CoreError::Db(e.to_string()))?;
         let read = Connection::open(path).map_err(|e| CoreError::Db(e.to_string()))?;
+        register_charbits(&read).map_err(|e| CoreError::Db(e.to_string()))?;
         let db = Db { conn: Mutex::new(conn), read: Mutex::new(read) };
         // 读连接只读：防止未来误把写方法接到读连接上造成两套连接分叉；
         // busy_timeout 让 WAL checkpoint 瞬间的短暂占用自动等待，而不是立刻报 BUSY。
@@ -209,16 +226,6 @@ impl Db {
     ///   ② 未变但此前只是「单开文件」的条目补记库归属；
     ///   ③ 库根下未扫到的条目一次性 purge。
     /// 返回移除条数。文件读盘/统计都在调用方锁外完成，事务只持有 SQL 与 FTS 写入所需时间。
-    pub fn apply_scan(
-        &self,
-        root: &Path,
-        writes: &[DocUpsert],
-        mark_in_library: &[i64],
-        scanned: &HashSet<String>,
-    ) -> Result<usize> {
-        self.with_tx(|c| apply_scan_tx(c, root, writes, mark_in_library, scanned))
-    }
-
     /// 两阶段扫描的提交：**同一个事务**内完成库根切换、批量 upsert、库归属补记与清理。
     /// `complete=false`（IO 失败/读失败/截断）时只写不删：未扫到的旧登记原样保留。
     pub fn commit_scan(
@@ -441,6 +448,7 @@ impl Db {
 
     /// 扫描同步：root 之下、in_library=1、且不在 scanned 集合中的条目删除（连带历史/位置/fts）。
     /// root 之外的条目（只进「最近打开」的文件、内置文档）不受影响。
+    #[cfg(test)]
     pub fn sync_library(&self, root: &Path, scanned: &HashSet<String>) -> Result<usize> {
         // CON-05：统一用 schema::path_under（带分隔符边界）。此前手写 `starts_with(prefix)`
         // 会让库根 D:/docs 把 D:/docs2/a.md 误判为库内条目而回收——与 library_membership 两套口径。
@@ -538,16 +546,12 @@ impl Db {
     pub fn search_short_doc_ids(&self, needle: &str, library_only: bool, limit: i64) -> Result<Option<Vec<i64>>> {
         let Some(chars) = charbits::query_chars(needle) else { return Ok(None) };
         self.with_read(|c| {
-            let mut st = c.prepare(
-                "SELECT doc_id, bitmap FROM doc_chars
-                 WHERE (?1 = 0 OR doc_id IN (SELECT id FROM documents WHERE in_library = 1))
-                 ORDER BY doc_id",
-            )?;
-            let rows =
-                st.query_map(params![library_only as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
-            let all: Vec<(i64, Vec<u8>)> = rows.collect::<rusqlite::Result<_>>()?;
-            if all.is_empty() {
-                // 无文档 = 合法空结果；有文档但位图表空 = 迁移未完成，回退 LIKE
+            let scope =
+                if library_only { " AND doc_id IN (SELECT id FROM documents WHERE in_library = 1)" } else { "" };
+            // 位图表为空但仍有文档 = 迁移未完成，回退 LIKE（与旧实现同口径）。
+            let bitmap_rows: i64 =
+                c.query_row(&format!("SELECT count(*) FROM doc_chars WHERE 1=1{scope}"), [], |r| r.get(0))?;
+            if bitmap_rows == 0 {
                 let docs: i64 = if library_only {
                     c.query_row("SELECT count(*) FROM documents WHERE in_library = 1", [], |r| r.get(0))?
                 } else {
@@ -555,21 +559,26 @@ impl Db {
                 };
                 return Ok(if docs == 0 { Some(Vec::new()) } else { None });
             }
-            // 选命中文档最少的字做候选（两字查询取更稀有的那一个），再交给精确搜索
-            let mut best: Option<(char, usize)> = None;
+            // 选命中文档最少的字做候选（两字查询取更稀有的那一个），再交给精确搜索。
+            // 判定在 SQLite 内完成，不再把全库 bitmap BLOB 收进 Vec。
+            let mut best: Option<(char, i64)> = None;
             for ch in &chars {
-                let n = all.iter().filter(|(_, b)| charbits::has(b, *ch)).count();
+                let n: i64 = c.query_row(
+                    &format!("SELECT count(*) FROM doc_chars WHERE charbits_has(bitmap, ?1){scope}"),
+                    params![*ch as u32 as i64],
+                    |r| r.get(0),
+                )?;
                 if best.map(|(_, bn)| n < bn).unwrap_or(true) {
                     best = Some((*ch, n));
                 }
             }
             let Some((ch, _)) = best else { return Ok(Some(Vec::new())) };
-            let ids = all
-                .iter()
-                .filter(|(_, b)| charbits::has(b, ch))
-                .map(|(id, _)| *id)
-                .take(limit.max(1) as usize)
-                .collect();
+            let mut st = c.prepare(&format!(
+                "SELECT doc_id FROM doc_chars WHERE charbits_has(bitmap, ?1){scope} ORDER BY doc_id LIMIT ?2"
+            ))?;
+            let ids = st
+                .query_map(params![ch as u32 as i64, limit.max(1)], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Some(ids))
         })
     }
@@ -770,10 +779,12 @@ impl Db {
     /// 只动归属标记：磁盘、登记行、索引、进度、历史都不碰。
     /// **只关旧、不提新**：新根之下已有登记的入库由调用方紧接着的扫描负责
     /// （`commands::scan` 的 unchanged 分支会补 `in_library`），所以本方法必须早于扫描调用。
+    #[cfg(test)]
     pub fn replace_root(&self, path: &str) -> Result<(Option<String>, usize)> {
         self.with_tx(|c| replace_root_tx(c, path))
     }
 
+    /// 仅测试/迁移辅助：生产切根走 `commit_scan` 内的 `replace_root_tx`。
     pub fn add_root(&self, path: &str) -> Result<()> {
         self.with_conn(|c| {
             c.execute("INSERT OR IGNORE INTO roots(path) VALUES(?1)", params![path])?;
@@ -969,19 +980,8 @@ fn purge_unscanned_tx(c: &Connection, root: &Path, scanned: &HashSet<String>) ->
     Ok(removed)
 }
 
-fn apply_scan_tx(
-    c: &Connection,
-    root: &Path,
-    writes: &[DocUpsert],
-    mark_in_library: &[i64],
-    scanned: &HashSet<String>,
-) -> rusqlite::Result<usize> {
-    write_scan_rows(c, writes, mark_in_library)?;
-    purge_unscanned_tx(c, root, scanned)
-}
-
 /// 单篇写入的唯一 SQL 落点（普通保存与扫描批量共用）：
-/// 事务内可被 `apply_scan` 复用；所有语句走 `prepare_cached`，批量扫描不再逐篇重新编译。
+/// 所有语句走 `prepare_cached`，批量扫描不再逐篇重新编译。
 fn upsert_prepared(c: &Connection, d: &DocUpsert) -> rusqlite::Result<()> {
     let path_str = d.path.to_string_lossy();
     let existing: Option<(i64, String)> = c

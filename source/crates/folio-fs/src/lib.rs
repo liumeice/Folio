@@ -94,6 +94,7 @@ pub fn read_md(path: &Path) -> Result<String> {
 }
 
 /// 写回：先写临时文件再原子改名，避免半写状态丢原文。按来源编码回写（utf-8 默认）。
+#[cfg(test)]
 pub fn write_md(path: &Path, content: &str) -> Result<()> {
     write_md_enc(path, content, "utf-8")
 }
@@ -163,6 +164,7 @@ pub fn scan_dir(root: &Path, max: usize) -> Vec<PathBuf> {
 }
 
 /// 兼容旧调用：只返回 (文件列表, truncated)。
+#[cfg(test)]
 pub fn scan_dir_truncated(root: &Path, max: usize) -> (Vec<PathBuf>, usize) {
     let walk = scan_dir_checked(root, max);
     (walk.files, walk.overflow)
@@ -220,11 +222,6 @@ pub fn scan_dir_checked(root: &Path, max: usize) -> ScanWalk {
     }
     walk.files.sort();
     walk
-}
-
-/// 文档库列表排序：mtime 新→旧
-pub fn touch_sort_key(path: &Path) -> i64 {
-    mtime_secs(path)
 }
 
 /* ── 目录列举：应用内文件/目录选择对话框的数据源（UI 规范 v1.1 §8.6）──
