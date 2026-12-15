@@ -41,7 +41,7 @@
     "@tauri-apps/plugin-opener": "^2.2.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "@zenuml/core": "^4.13.2",
+    "@zenuml/core": "^4.15.2",
     "highlight.js": "^11.12.0",
     "mermaid": "^11.17.2",
     "solid-js": "^1.9.3"
